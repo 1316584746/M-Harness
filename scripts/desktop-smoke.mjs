@@ -2184,6 +2184,33 @@ else { console.error("unknown"); process.exit(2); }`,
       await until(`document.querySelector('[data-testid="db-query-view"]:not([hidden]) [data-testid="qv-count"]')`);
       ok("运行查询：结果表格 + 行数", (await ev(`document.querySelector('[data-testid="db-query-view"]:not([hidden]) [data-testid="qv-count"]').innerText.startsWith('3 行') && document.querySelectorAll('[data-testid="db-query-view"]:not([hidden]) [data-testid="qv-grid"] tbody tr').length === 3`)));
       await shot("0s-db-query");
+      // 选中一段 SQL 再运行：只运行选中的那一段（外层是 DELETE 也一样，这里用 SELECT 外套一层）
+      const selSql = "select * from wb_t where id in (\n  select id from wb_t where id > 1\n);\n";
+      const selPart = "select id from wb_t where id > 1";
+      const selRun = async how => {
+        await ev(setVal(qin, selSql, "HTMLTextAreaElement", "input"));
+        await ev(`(() => { const t = document.querySelector('${qin}'); t.focus(); const a = t.value.indexOf(${JSON.stringify(selPart)}); t.setSelectionRange(a, a + ${selPart.length}); t.dispatchEvent(new MouseEvent('mouseup', { bubbles: true })); return true; })()`);
+        await sleep(200);
+        // 真点按钮会让输入框失焦（选区还在）：先失焦、再让按钮拿到焦点，和手点一致
+        if (how === "button") await ev(`(() => { document.querySelector('${qin}').blur(); const b = document.querySelector('[data-testid="db-query-view"]:not([hidden]) [data-testid="qv-run"]'); b.focus(); b.click(); return true; })()`);
+        else if (how === "chip") {
+          await until(`document.querySelector('[data-testid="db-query-view"]:not([hidden]) [data-testid="qv-run-sel"]')`);
+          await ev(`document.querySelector('[data-testid="db-query-view"]:not([hidden]) [data-testid="qv-run-sel"]').click(); true`);
+        }
+        else await ev(`document.querySelector('${qin}').dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', ctrlKey: true, bubbles: true })); true`);
+        await sleep(1500);
+        return ev(`(() => { const v = document.querySelector('[data-testid="db-query-view"]:not([hidden])'); return v.querySelector('[data-testid="qv-count"]')?.innerText + '|' + [...v.querySelectorAll('[data-testid="qv-grid"] thead th')].map(x => x.innerText.trim()).join(',') + '|' + (v.querySelector('[data-testid="qv-err"]')?.innerText ?? ''); })()`);
+      };
+      const bySel = await selRun("button");
+      ok("选中一段 SQL 点运行：只运行选中的部分（2 行）" + (bySel.includes("2 行|") ? "" : " 实际：" + bySel), bySel.includes("2 行|"));
+      const byChip = await selRun("chip");
+      ok("选中文字后工具栏冒出「运行选中」，点它只运行选中的部分" + (byChip.includes("2 行|") ? "" : " 实际：" + byChip), byChip.includes("2 行|"));
+      await ev(`(() => { const t = document.querySelector('${qin}'); t.focus(); t.setSelectionRange(0, 0); t.dispatchEvent(new MouseEvent('mouseup', { bubbles: true })); return true; })()`);
+      await sleep(200);
+      ok("没选中文字时不显示「运行选中」", await ev(`!document.querySelector('[data-testid="db-query-view"]:not([hidden]) [data-testid="qv-run-sel"]')`));
+      const byKey = await selRun("key");
+      ok("选中一段 SQL 按 Ctrl+Enter：只运行选中的部分" + (byKey.includes("2 行|") ? "" : " 实际：" + byKey), byKey.includes("2 行|"));
+      await ev(setVal(qin, 'SELECT "id", name\nFROM public.wb_t\nWHERE id >= 1 -- 全部\nORDER BY id;\n', "HTMLTextAreaElement", "input")); // 还原，后面的用例接着用
       // 导出 Excel：拦住下载的 Blob，核对是个真 xlsx（zip，里面有工作表且包含查询结果的表头）
       await ev(`(() => { window.__xl = null; const o = URL.createObjectURL.bind(URL); URL.createObjectURL = b => { window.__xl = b; return o(b); }; document.querySelector('[data-testid="db-query-view"]:not([hidden]) [data-testid="qv-export-xlsx"]').click(); return true; })()`);
       await until(`window.__xl`);

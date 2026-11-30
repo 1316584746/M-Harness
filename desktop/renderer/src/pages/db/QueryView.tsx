@@ -39,6 +39,8 @@ export function QueryView({ conns, init, active, onSaved }: { conns: Connection[
   const [schemas, setSchemas] = useState<string[]>([]);
   const [sql, setSql] = useState(init.sql);
   const caret = useRef({ a: 0, b: 0 });
+  /** 编辑器里有没有选中文字：有就在工具栏冒出一个带文字的「运行选中」 */
+  const [hasSel, setHasSel] = useState(false);
   const editor = useRef<SqlEditorHandle>(null);
   const [res, setRes] = useState<DbQueryResult | null>(null);
   const [err, setErr] = useState("");
@@ -202,6 +204,12 @@ export function QueryView({ conns, init, active, onSaved }: { conns: Connection[
         <button className="qv-ib run" data-testid="qv-run-all" disabled={running} onClick={() => void runAll()} data-tip="依次运行全部语句，出错就停（Ctrl + Shift + Enter）" aria-label="运行全部">
           <Icon name="playAll" size={15} />
         </button>
+        {hasSel && (
+          // 按下时不抢走输入框的焦点和选区
+          <button className="btn sm qv-run-sel" data-testid="qv-run-sel" disabled={running} onMouseDown={e => e.preventDefault()} onClick={() => void run()} title="只运行选中的这一段（Ctrl + Enter）">
+            <Icon name="play" size={12} /> 运行选中
+          </button>
+        )}
         <button className="qv-ib" data-testid="qv-explain" disabled={running} onClick={() => void explain()} data-tip="查看执行计划（EXPLAIN，不会真的执行）" aria-label="执行计划">
           <Icon name="branch" size={15} />
         </button>
@@ -287,7 +295,10 @@ export function QueryView({ conns, init, active, onSaved }: { conns: Connection[
           onRun={() => void run()}
           onRunStatement={t => void runText(t)}
           onRunAll={() => void runAll()}
-          onCaret={(a, b) => (caret.current = { a, b })}
+          onCaret={(a, b) => {
+            caret.current = { a, b };
+            setHasSel(sql.slice(a, b).trim() !== "");
+          }}
           completion={completion}
           placeholder="写 SQL，Ctrl + Enter 运行光标所在的那条语句；输入时有表名、字段、关键字提示，Ctrl + 空格手动唤起"
         />

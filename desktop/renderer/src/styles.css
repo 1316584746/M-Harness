@@ -8993,3 +8993,4 @@ button.ft-row.tool:not(.can):hover{background:none}
 .cx-tab.on { background: var(--surface-2); border-color: var(--border); color: var(--text); font-weight: 600; }
 .cx-tab .num { color: var(--text-3); font-weight: 400; }
 .sc-title { min-width: 0; flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; padding-right: 12px; }
+.qv-run-sel { display: inline-flex; align-items: center; gap: 4px; color: var(--ok, #2aa05a); white-space: nowrap; }
