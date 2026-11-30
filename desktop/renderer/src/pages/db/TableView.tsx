@@ -5,6 +5,7 @@ import { api } from "../../api";
 import { Icon } from "../../components/Icon";
 import { download } from "../../lib/download";
 import { cellText, isLossy, isNull, safeName, toCsv, toInsertSql, toJson } from "../../lib/sqlText";
+import { toXlsx, XLSX_MIME } from "../../lib/xlsx";
 import { buildOrder, buildWhere, type Cond, type SortKey } from "../../lib/filterSql";
 import { DataGrid, type GridCol, type GridRow, type GridSort } from "./DataGrid";
 import { newSort, OrderPanel, WherePanel } from "./FilterBuilder";
@@ -243,7 +244,7 @@ export function TableView({ conn, database, schema, table, active, onDirty, init
   };
 
   // ───── 导出 ─────
-  const doExport = async (fmt: "csv" | "json" | "sql", all: boolean) => {
+  const doExport = async (fmt: "csv" | "json" | "sql" | "xlsx", all: boolean) => {
     setTool(null);
     let res: DbQueryResult | null = data;
     if (all) {
@@ -255,7 +256,8 @@ export function TableView({ conn, database, schema, table, active, onDirty, init
     }
     if (!res) return;
     const base = safeName(table);
-    if (fmt === "csv") download(`${base}.csv`, toCsv(res.columns, res.rows), "text/csv");
+    if (fmt === "xlsx") download(`${base}.xlsx`, toXlsx(res.columns, res.rows, table), XLSX_MIME);
+    else if (fmt === "csv") download(`${base}.csv`, toCsv(res.columns, res.rows), "text/csv");
     else if (fmt === "json") download(`${base}.json`, toJson(res.columns, res.rows), "application/json");
     else download(`${base}.sql`, toInsertSql(dialect, table, res.columns, res.rows));
   };
@@ -430,10 +432,12 @@ export function TableView({ conn, database, schema, table, active, onDirty, init
                 <div className="tv-away" onClick={() => setTool(null)} />
                 <div className="tv-pop">
                   <div className="tv-pop-h">当前页（{n} 行）</div>
+                  <button data-testid="tv-export-xlsx" onClick={() => void doExport("xlsx", false)}>导出 Excel</button>
                   <button onClick={() => void doExport("csv", false)}>导出 CSV</button>
                   <button onClick={() => void doExport("json", false)}>导出 JSON</button>
                   <button onClick={() => void doExport("sql", false)}>导出 INSERT 语句</button>
                   <div className="tv-pop-h">全部匹配的行（最多 5000）</div>
+                  <button data-testid="tv-export-all-xlsx" onClick={() => void doExport("xlsx", true)}>导出 Excel</button>
                   <button data-testid="tv-export-all-csv" onClick={() => void doExport("csv", true)}>导出 CSV</button>
                   <button onClick={() => void doExport("json", true)}>导出 JSON</button>
                   <button onClick={() => void doExport("sql", true)}>导出 INSERT 语句</button>

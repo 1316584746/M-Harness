@@ -291,7 +291,8 @@ try {
   ok("日历格子带农历", await ev(`[...document.querySelectorAll('.cal-cell .cal-lunar:not(.fest)')].some(e => /[初十廿三]/.test(e.innerText))`));
   await shot("0-home");
   await ev(click("calendar-next"));
-  ok("日历可以翻月", (await ev(`document.querySelectorAll('.cal-cell.today').length`)) === 0 && (await ev(`!!document.querySelector('[data-testid="calendar-today"]')`)));
+  // 翻到下个月：标题变了（不能数 .today——月底那天会作为上月尾巴出现在下个月的格子里）
+  ok("日历可以翻月", (await ev(`document.querySelector('[data-testid="calendar-title"]').innerText`)) !== `${nowD.getFullYear()}年${nowD.getMonth() + 1}月` && (await ev(`!!document.querySelector('[data-testid="calendar-today"]')`)));
   await ev(click("calendar-today"));
   ok("回到今天", (await ev(`document.querySelectorAll('.cal-cell.today').length`)) === 1);
   // 停在某一天上：弹出节日 / 休班 / 宜 / 忌（翻到 2026 年 10 月，国庆节放假、10 月 10 日补班）
@@ -2183,6 +2184,13 @@ else { console.error("unknown"); process.exit(2); }`,
       await until(`document.querySelector('[data-testid="db-query-view"]:not([hidden]) [data-testid="qv-count"]')`);
       ok("运行查询：结果表格 + 行数", (await ev(`document.querySelector('[data-testid="db-query-view"]:not([hidden]) [data-testid="qv-count"]').innerText.startsWith('3 行') && document.querySelectorAll('[data-testid="db-query-view"]:not([hidden]) [data-testid="qv-grid"] tbody tr').length === 3`)));
       await shot("0s-db-query");
+      // 导出 Excel：拦住下载的 Blob，核对是个真 xlsx（zip，里面有工作表且包含查询结果的表头）
+      await ev(`(() => { window.__xl = null; const o = URL.createObjectURL.bind(URL); URL.createObjectURL = b => { window.__xl = b; return o(b); }; document.querySelector('[data-testid="db-query-view"]:not([hidden]) [data-testid="qv-export-xlsx"]').click(); return true; })()`);
+      await until(`window.__xl`);
+      ok(
+        "查询结果能导出 Excel（.xlsx）",
+        await ev(`(async () => { const b = window.__xl; const u = new Uint8Array(await b.arrayBuffer()); const s = new TextDecoder().decode(u); return b.type.includes('spreadsheetml') && u[0] === 0x50 && u[1] === 0x4b && s.includes('xl/worksheets/sheet1.xml') && s.includes('<sheetData>'); })()`),
+      );
       // 保存查询：出现在左边「查询」里，点它切回这个标签，能删
       await ev(click("qv-save"));
       await until(`document.querySelector('[data-testid="qv-name"]')`);

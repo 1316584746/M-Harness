@@ -4,6 +4,7 @@ import type { Connection } from "../../../../shared/connections";
 import { api } from "../../api";
 import { Icon } from "../../components/Icon";
 import { download } from "../../lib/download";
+import { toXlsx, XLSX_MIME } from "../../lib/xlsx";
 import { saveQuery, type SavedQuery } from "../../lib/savedQueries";
 import { formatSql, isReadSql, splitStatements, statementAt, toCsv, toggleComment, toJson } from "../../lib/sqlText";
 import { DataGrid } from "./DataGrid";
@@ -318,6 +319,9 @@ export function QueryView({ conns, init, active, onSaved }: { conns: Connection[
             <span className="spacer" />
             {res.columns.length > 0 && (
               <>
+                <button className="btn sm" data-testid="qv-export-xlsx" title="导出成 Excel（.xlsx）" onClick={() => download("query.xlsx", toXlsx(res.columns, res.rows), XLSX_MIME)}>
+                  <Icon name="download" size={13} /> Excel
+                </button>
                 <button className="btn sm" onClick={() => download("query.csv", toCsv(res.columns, res.rows), "text/csv")}>
                   <Icon name="download" size={13} /> CSV
                 </button>

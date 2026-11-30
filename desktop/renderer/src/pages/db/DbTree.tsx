@@ -6,6 +6,7 @@ import { Icon, type IconName } from "../../components/Icon";
 import { download } from "../../lib/download";
 import { listQueries, onQueriesChanged, removeQuery, type SavedQuery } from "../../lib/savedQueries";
 import { safeName, toCsv, toInsertSql, toJson } from "../../lib/sqlText";
+import { toXlsx, XLSX_MIME } from "../../lib/xlsx";
 
 type Node<T> = { st: "loading" | "ok" | "err"; data?: T; err?: string };
 
@@ -268,13 +269,14 @@ export function DbTree({
       if (st) inQuery(fn(st.columns.map(x => x.name), st.columns.filter(x => x.pk).map(x => x.name)));
     };
     const where = (pk: string[]) => (pk.length ? pk.map(p => `${qi(p)} = NULL`).join(" AND ") : "1 = 0 /* 补上条件 */");
-    const exportRows = (fmt: "csv" | "json" | "sql") => async () => {
+    const exportRows = (fmt: "csv" | "json" | "sql" | "xlsx") => async () => {
       say(true, "正在取数据…");
       const r = await api.dbData({ ...ref, limit: 5000, offset: 0 });
       if (!r.ok) return say(false, `导出失败：${r.error}`);
       const d = r.data;
       const base = safeName(t.name);
-      if (fmt === "csv") download(`${base}.csv`, toCsv(d.columns, d.rows), "text/csv");
+      if (fmt === "xlsx") download(`${base}.xlsx`, toXlsx(d.columns, d.rows, t.name), XLSX_MIME);
+      else if (fmt === "csv") download(`${base}.csv`, toCsv(d.columns, d.rows), "text/csv");
       else if (fmt === "json") download(`${base}.json`, toJson(d.columns, d.rows), "application/json");
       else download(`${base}.sql`, toInsertSql(dialect, t.name, d.columns, d.rows));
       say(true, d.truncated || d.rows.length >= 5000 ? "已导出前 5000 行（行数太多，只取了这些）" : `已导出 ${d.rows.length} 行`);
@@ -319,6 +321,7 @@ export function DbTree({
         label: "数据工具",
         icon: "download",
         sub: [
+          { label: "导出 Excel（前 5000 行）", testid: "dt-tm-xlsx", run: exportRows("xlsx") },
           { label: "导出 CSV（前 5000 行）", testid: "dt-tm-csv", run: exportRows("csv") },
           { label: "导出 JSON（前 5000 行）", run: exportRows("json") },
           { label: "导出 INSERT（前 5000 行）", run: exportRows("sql") },
