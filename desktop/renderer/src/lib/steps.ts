@@ -138,11 +138,13 @@ export function buildRunView(events: HarnessEvent[], timestamps?: number[]): Run
         if (kind === "thinking" && last?.kind === "thinking") {
           // 思考是一小段一小段流过来的：接在上一段后面，合成一整段
           last.text = (last.text + e.line).slice(-THINK_MAX);
+        } else if ((kind === "thinking" || kind === "text") && !e.line.trim()) {
+          // 流式增量里的纯空白（换行）：不单独成一行
         } else {
           view.log.push({ kind, text: e.line });
           if (view.log.length > LOG_MAX) view.log.splice(0, view.log.length - LOG_MAX);
         }
-        view.activity = kind === "thinking" ? "思考中…" : kind === "error" ? "遇到错误…" : e.line.replace(/\s+/g, " ").trim().slice(0, 60);
+        if (kind === "thinking" || e.line.trim()) view.activity = kind === "thinking" ? "思考中…" : kind === "error" ? "遇到错误…" : e.line.replace(/\s+/g, " ").trim().slice(0, 60);
         break;
       }
       case "context_trim":

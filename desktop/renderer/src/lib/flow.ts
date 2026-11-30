@@ -69,6 +69,8 @@ export function buildFlow(events: HarnessEvent[], times: number[] | undefined, f
   const lineMode = events.some(e => e.type === "agent_progress" && e.kind === "status" && e.line.startsWith("已启动 "));
   const say = (text: string, t: number, sep: string) => {
     const c = segs[segs.length - 1];
+    // 纯空白（流式增量里的换行）：接在已有的话后面要留着，但不能单独起一段 / 开一个空白说明
+    if (!text.trim() && !(c && !c.items.length && c.say)) return;
     if (c && !c.items.length) c.say = c.say ? c.say + sep + text : text;
     else segs.push({ at: t, say: text, items: [] });
   };
@@ -100,7 +102,7 @@ export function buildFlow(events: HarnessEvent[], times: number[] | undefined, f
           const c = cur(t);
           const last = c.items[c.items.length - 1];
           if (last?.kind === "think") last.text = (last.text + e.line).slice(-6000);
-          else c.items.push({ kind: "think", at: t, text: e.line });
+          else if (e.line.trim()) c.items.push({ kind: "think", at: t, text: e.line });
         } else if (kind === "tool") {
           const ok = TOOL_OK.exec(e.line);
           const start = TOOL_START.exec(e.line);

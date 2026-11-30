@@ -316,11 +316,12 @@ export function describeMessage(m: any, seen?: Set<string>): Array<[string, "thi
   const out: Array<[string, "thinking" | "text" | "tool" | "status" | "error"]> = [];
   switch (m?.type) {
     case "thinking":
-      if (typeof m.text === "string" && m.text.trim()) out.push([m.text, "thinking"]);
+      // 流式增量里换行、空格这种纯空白的片段不能丢：段落、列表的换行就靠它们，丢了整段回复会糊成一团
+      if (typeof m.text === "string" && m.text.length) out.push([m.text, "thinking"]);
       break;
     case "assistant":
       for (const b of m.message?.content ?? []) {
-        if (b.type === "text" && b.text?.trim()) out.push([b.text, "text"]);
+        if (b.type === "text" && typeof b.text === "string" && b.text.length) out.push([b.text, "text"]);
         else if (b.type === "tool_use") {
           if (typeof b.id === "string") seen?.add(b.id);
           out.push([`🔧 ${b.name} ${clip(b.input, 400)}`, "tool"]);
