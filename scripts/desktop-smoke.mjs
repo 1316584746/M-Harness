@@ -2156,10 +2156,16 @@ else { console.error("unknown"); process.exit(2); }`,
       const aiText = await ev(`document.querySelector('[data-testid="assistant-panel"] [data-testid="msg-assistant"]').textContent`);
       ok("提问时带上了库的上下文：连接、schema、表清单、当前表的字段；密码不在里面", ["【数据库上下文】", "连接：测试库", "PostgreSQL", "schema：public", "wb_t", "id integer 主键 非空", "name character varying(20)", "统计 wb_t 有几行"].every(s => aiText.includes(s)) && !aiText.includes("secret"));
       ok("聊天里显示的还是用户打的那句话，上下文只发给 AI 不显示", await ev(`document.querySelector('[data-testid="assistant-panel"] .msg-u-card')?.textContent.trim() === '统计 wb_t 有几行'`));
-      await ev(click("assistant-delete"));
       await ev(click("nav-workbench"));
       await sleep(300);
       ok("离开数据库页，库选择就没了", await ev(`!document.querySelector('[data-testid="ai-ctx"]')`));
+      ok("离开数据库页，右侧助手里不再有数据库页的对话（是空的新对话）", await ev(`!!document.querySelector('[data-testid="assistant-empty"]') && !document.querySelector('[data-testid="assistant-panel"] [data-testid="msg-assistant"]')`));
+      await ev(click("nav-database"));
+      await until(`document.querySelector('[data-testid="assistant-panel"] [data-testid="msg-assistant"]')`);
+      ok("回到数据库页，之前的对话还在", await ev(`document.querySelector('[data-testid="assistant-panel"] .msg-u-card')?.textContent.trim() === '统计 wb_t 有几行'`));
+      await ev(click("assistant-delete"));
+      await ev(click("nav-workbench"));
+      await sleep(300);
       await ev(click("assistant-close"));
       await ev(click("nav-database"));
       await until(`document.querySelectorAll('[data-testid="db-tab"]').length >= 1`);

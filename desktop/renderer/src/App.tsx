@@ -74,7 +74,9 @@ export function App() {
 
 function Shell({ state, refresh }: { state: AppState; refresh: () => void }) {
   const store = useChatStore(state);
-  const assistant = useChatStore(state, "harness.assistant.v1");
+  const generalAssistant = useChatStore(state, "harness.assistant.v1");
+  // 数据库页的助手对话单独存：在数据页里聊的（带库 / 表上下文），离开数据页就不该出现在别的页面右侧
+  const dbAssistant = useChatStore(state, "harness.assistant.db.v1");
   /** 任务的对话单独存档，不和普通对话列表混在一起 */
   const taskChat = useChatStore(state, "harness.tasks.chat.v1");
   const tasks = useTaskStore();
@@ -182,6 +184,8 @@ function Shell({ state, refresh }: { state: AppState; refresh: () => void }) {
   /** 点左上角的图标 / 名字：回首页 */
   const onHomeClick = () => setTab("home");
   const [tab, setTab] = useState("home");
+  /** 右侧助手当前用哪一套对话：数据库页用数据库页自己的，其余页面用通用的（互不串） */
+  const assistant = tab === "database" ? dbAssistant : generalAssistant;
   const [dbMounted, setDbMounted] = useState(false);
   useEffect(() => {
     if (tab === "database") setDbMounted(true);
@@ -287,7 +291,7 @@ function Shell({ state, refresh }: { state: AppState; refresh: () => void }) {
     setTab("chat");
   };
   const toggle = (id: string) => setTab(t => (t === id ? mainTab.current : id));
-  const anyRunning = store.sessions.some(isRunning) || assistant.sessions.some(isRunning) || taskChat.sessions.some(isRunning);
+  const anyRunning = store.sessions.some(isRunning) || generalAssistant.sessions.some(isRunning) || dbAssistant.sessions.some(isRunning) || taskChat.sessions.some(isRunning);
 
   const openTask = (id: string, known?: Task) => {
     const t = known ?? tasks.tasks.find(x => x.id === id);
@@ -327,7 +331,7 @@ function Shell({ state, refresh }: { state: AppState; refresh: () => void }) {
   const onChat = tab === "chat";
   const showNav = onChat || ((tab === "workbench" || tab === "task") && tasks.tasks.length > 0);
   const curTask = tasks.tasks.find(t => t.id === activeTask) ?? null;
-  const assistantRunning = assistant.sessions.some(isRunning);
+  const assistantRunning = generalAssistant.sessions.some(isRunning) || dbAssistant.sessions.some(isRunning);
 
   // Ctrl+Alt+I 唤起 / 收起 AI 助手
   useEffect(() => {
@@ -711,7 +715,7 @@ function Shell({ state, refresh }: { state: AppState; refresh: () => void }) {
               }}
             />}
         </main>
-        {assistantOpen && <Assistant state={state} store={assistant} wide={assistantWide} onToggleWide={() => setAssistantWide(w => !w)} onClose={() => setAssistantOpen(false)} db={tab === "database" ? { focus: dbFocus, onRunSql: r => setDbRun({ ...r, n: Date.now() + Math.random() }) } : undefined} />}
+        {assistantOpen && <Assistant key={tab === "database" ? "db" : "general"} state={state} store={assistant} wide={assistantWide} onToggleWide={() => setAssistantWide(w => !w)} onClose={() => setAssistantOpen(false)} db={tab === "database" ? { focus: dbFocus, onRunSql: r => setDbRun({ ...r, n: Date.now() + Math.random() }) } : undefined} />}
       </div>
       {uiPlugins.length > 0 && <PluginRail plugins={uiPlugins} activeId={tab === "plugin" ? activePlugin : null} onOpen={openPlugin} onManage={() => setTab("plugins")} />}
       </div>
