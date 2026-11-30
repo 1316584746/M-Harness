@@ -2,6 +2,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { randomBytes } from "node:crypto";
+import { isReadOnlyTool } from "../../src/mcp/readonly";
 import { Sidecar } from "./sidecar";
 import { cleanScope, prepareScopeHome, sweepScopeRoot, type PluginScope } from "./plugin-scope";
 import { scanDbxPlugins } from "./dbx";
@@ -677,7 +678,7 @@ export class PluginHost {
       delete schema.$schema;
       schema.type = "object";
       if (!schema.properties || typeof schema.properties !== "object") schema.properties = {};
-      out.push({ name: x.name, description: typeof x.description === "string" ? x.description : "", inputSchema: schema, readOnly: x.annotations?.readOnlyHint === true });
+      out.push({ name: x.name, description: typeof x.description === "string" ? x.description : "", inputSchema: schema, readOnly: isReadOnlyTool(x.name, x.annotations?.readOnlyHint) });
     }
     return out;
   }

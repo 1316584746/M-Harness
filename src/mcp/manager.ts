@@ -6,6 +6,7 @@ import { SSEClientTransport } from "@modelcontextprotocol/sdk/client/sse.js";
 import type { Transport } from "@modelcontextprotocol/sdk/shared/transport.js";
 import type { McpServerConfig } from "../config";
 import type { Risk, Tool } from "../core/types";
+import { isReadOnlyTool } from "./readonly";
 
 export type McpState = "disabled" | "idle" | "connecting" | "ready" | "error";
 
@@ -192,7 +193,7 @@ export class McpManager {
           delete schema.$schema;
           if (schema.type !== "object") schema.type = "object";
           schema.properties ??= {};
-          tools.push({ name: t.name, description: t.description ?? t.title ?? "", inputSchema: schema, readOnly: t.annotations?.readOnlyHint === true });
+          tools.push({ name: t.name, description: t.description ?? t.title ?? "", inputSchema: schema, readOnly: isReadOnlyTool(t.name, t.annotations?.readOnlyHint) });
         }
         cursor = r.nextCursor;
       } while (cursor);
