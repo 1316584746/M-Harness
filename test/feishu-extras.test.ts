@@ -108,25 +108,29 @@ describe("卡片", () => {
     expect(JSON.parse(progressCard("hi", true, true)).header.template).toBe("red");
   });
   it("答案卡（2.0）：标题 = 任务名、副标题 = 状态，问题 → 折叠的工具面板 → 正文 → 耗时·模型", () => {
-    const c = JSON.parse(progressCard("| a | b |\n|---|---|\n| 1 | 2 |", true, false, { title: "Harness应用构想探讨", question: "为啥这边新建的分支 IDEA搜不到？", model: "claude-sonnet-5-5", toolCount: 8, tools: ["🔧 shell {\"command\":\"git branch\"}"], ms: 216_000 }));
+    const c = JSON.parse(progressCard("| a | b |\n|---|---|\n| 1 | 2 |", true, false, { title: "Harness应用构想探讨", question: "为啥这边新建的分支 IDEA搜不到？", model: "claude-sonnet-5-5", toolCount: 8, thinkCount: 3, tools: ["🔧 shell {\"command\":\"git branch\"}"], ms: 216_000 }));
     expect(c.schema).toBe("2.0");
     expect(c.header).toMatchObject({ template: "green", title: { content: "Harness应用构想探讨" }, subtitle: { content: "已完成" } });
     const els = c.body.elements;
     expect(els.map((e: any) => e.tag)).toEqual(["markdown", "collapsible_panel", "markdown", "markdown"]);
     expect(els[0].content).toContain("IDEA搜不到");
     expect(els[1].expanded).toBe(false); // 做完收起
-    expect(els[1].header.title.content).toContain("思考与工具 · 8 次工具调用");
+    expect(els[1].header.title.content).toContain("思考 3 · 工具 8");
     expect(els[2].content).toContain("| a | b |"); // 表格原样交给 markdown
-    expect(els[3].content).toContain("3m36s · claude-sonnet-5-5");
+    expect(els[3].content).toMatch(/claude-sonnet-5-5.*已完成.*耗时 3m36s/);
     expect(els[3].text_size).toBe("notation");
   });
-  it("答案卡：进行中面板展开、没有底部耗时；没有标题时标题就是状态；没有工具就没有面板", () => {
-    const running = JSON.parse(progressCard("⏳ 正在处理…", false, false, { toolCount: 1, tools: ["🔧 x"], ms: 5 }));
+  it("答案卡：进行中面板展开（标题带正在跑的那一步）、底部有模型 · 运行中 · 耗时；没有标题时标题就是状态；没有工具就没有面板", () => {
+    const running = JSON.parse(progressCard("⏳ 正在处理…", false, false, { toolCount: 1, thinkCount: 2, current: "shell mvn test", model: "m1", tools: ["🔧 x"], ms: 278_000 }));
     expect(running.header.subtitle).toBeUndefined();
     expect(running.header.title.content).toBe("处理中…");
     const panel = running.body.elements.find((e: any) => e.tag === "collapsible_panel");
     expect(panel.expanded).toBe(true);
-    expect(running.body.elements.at(-1).content).toBe("⏳ 正在处理…");
+    expect(panel.header.title.content).toContain("思考 2 · 工具 1 · ⏳ shell mvn test");
+    const foot = running.body.elements.at(-1);
+    expect(foot.content).toMatch(/m1.*运行中\.\.\..*耗时 4m38s/);
+    expect(foot.text_size).toBe("notation");
+    expect(running.body.elements.at(-2).content).toBe("⏳ 正在处理…");
     const plain = JSON.parse(progressCard("答案", true));
     expect(plain.body.elements.map((e: any) => e.tag)).toEqual(["markdown"]);
   });

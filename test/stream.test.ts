@@ -82,7 +82,7 @@ describe("ReplyStream 的卡片附加信息", () => {
     await s.finish("done");
     expect(seen[0]).toEqual({ kind: "send", meta: { title: "任务A", question: "问题" } });
     expect(seen[1].meta).toMatchObject({ title: "任务A", toolCount: 2 });
-    expect(seen[1].meta.ms).toBeUndefined();
+    expect(seen[1].meta.ms).toBe(100); // 进行中的编辑带上已用时间
     expect(seen[2]).toMatchObject({ kind: "final", meta: { title: "任务A", toolCount: 2, ms: 216_000 } });
   });
 });
@@ -105,6 +105,29 @@ describe("ProgressText 的工具清单", () => {
     expect(p.meta().toolCount).toBe(50);
     expect(p.meta().tools).toHaveLength(40);
     expect(p.meta().tools?.[39]).toContain("t49");
+  });
+});
+
+describe("ProgressText 的思考次数和当前步骤", () => {
+  it("连着的思考片段算一轮；工具开始后显示当前步骤，结果回来就清掉", () => {
+    const p = new ProgressText();
+    p.feed({ type: "agent_progress", line: "嗯", kind: "thinking" });
+    p.feed({ type: "agent_progress", line: "再想想", kind: "thinking" });
+    expect(p.meta().thinkCount).toBe(1);
+    p.feed({ type: "agent_progress", line: "🔧 shell mvn -B -o test", kind: "tool" });
+    expect(p.meta().current).toBe("shell mvn -B -o test");
+    p.feed({ type: "agent_progress", line: "   ✓ shell → ok", kind: "tool" });
+    expect(p.meta().current).toBe("");
+    p.feed({ type: "agent_progress", line: "又想", kind: "thinking" });
+    expect(p.meta().thinkCount).toBe(2);
+  });
+  it("自带 loop：每次调用模型算一轮，工具名就是当前步骤", () => {
+    const p = new ProgressText();
+    p.feed({ type: "model_call", step: 1 } as any);
+    p.feed({ type: "tool_call", step: 1, name: "read_file", args: {} } as any);
+    expect(p.meta()).toMatchObject({ thinkCount: 1, toolCount: 1, current: "read_file" });
+    p.feed({ type: "model_call", step: 2 } as any);
+    expect(p.meta()).toMatchObject({ thinkCount: 2, current: "" });
   });
 });
 

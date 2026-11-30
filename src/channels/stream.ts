@@ -13,7 +13,11 @@ export interface CardMeta {
   tools?: string[];
   /** 工具调用总次数 */
   toolCount?: number;
-  /** 这一轮耗时（毫秒），做完才有 */
+  /** 思考了几轮 */
+  thinkCount?: number;
+  /** 正在跑的那一步（进行中时显示在面板标题里） */
+  current?: string;
+  /** 这一轮已经用了多久（毫秒）：进行中每次刷新都带上，做完是总耗时 */
   ms?: number;
 }
 
@@ -107,7 +111,7 @@ export class ReplyStream implements StreamHandle {
     this.lastAt = this.now();
     this.sentText = text;
     const id = this.id;
-    const meta = { ...this.meta }; // 这一刻的快照（排队编辑期间 meta 可能又变了）
+    const meta = { ...this.meta, ms: this.now() - this.startedAt }; // 这一刻的快照（排队编辑期间 meta 可能又变了）
     this.chain = this.chain.then(async () => {
       if (this.broken) return;
       try {
@@ -146,10 +150,19 @@ export class ProgressText {
   private answer = "";
   private tools: string[] = [];
   private toolCount = 0;
+  private thinkCount = 0;
+  private current = "";
+  private thinking = false;
 
-  /** 工具调用清单（卡片里「思考与工具」折叠面板用）：只保留最近 40 条，总次数另算 */
+  /** 工具调用清单（卡片里「思考 / 工具」折叠面板用）：只保留最近 40 条，总次数另算 */
   meta(): CardMeta {
-    return { tools: this.tools.slice(-40), toolCount: this.toolCount };
+    return { tools: this.tools.slice(-40), toolCount: this.toolCount, thinkCount: this.thinkCount, current: this.current };
+  }
+
+  /** 进入「思考」状态算一轮（连着来的思考片段只算一轮） */
+  private think(): void {
+    if (!this.thinking) this.thinkCount++;
+    this.thinking = true;
   }
 
   private addTool(line: string): void {
@@ -165,22 +178,37 @@ export class ProgressText {
         if (e.kind === "text") {
           this.answer += e.line;
           this.status = "✍️ 正在回答…";
-        } else if (e.kind === "thinking") this.status = "💭 思考中…";
-        else if (e.kind === "tool") {
+          this.thinking = false;
+          this.current = "";
+        } else if (e.kind === "thinking") {
+          this.status = "💭 思考中…";
+          this.think();
+        } else if (e.kind === "tool") {
           this.status = `🔧 ${short(e.line, 80)}`;
+          this.thinking = false;
           // 外部 Agent 的工具行：「🔧 名字 参数」是一次新调用；「✓ / ✗」是上一次的结果，不另计（失败的记一笔）
           const t = e.line.trim();
-          if (t.startsWith("🔧")) this.addTool(t);
-          else if (t.startsWith("✗")) this.tools.push(short(`⚠️ ${t}`, 140));
-        }
-        else if (e.kind === "status") this.status = `⏳ ${short(e.line, 80)}`;
+          if (t.startsWith("🔧")) {
+            this.addTool(t);
+            this.current = short(t.replace(/^🔧\s*/, ""), 60);
+          } else if (t.startsWith("✗")) {
+            this.tools.push(short(`⚠️ ${t}`, 140));
+            this.current = "";
+          } else if (t.startsWith("✓")) this.current = "";
+          else if (!this.current) this.current = short(t, 60);
+        } else if (e.kind === "status") this.status = `⏳ ${short(e.line, 80)}`;
         break;
       case "tool_call":
         this.status = `🔧 调用 ${e.name}`;
+        this.thinking = false;
         this.addTool(`🔧 ${e.name}`);
+        this.current = e.name;
         break;
       case "model_call":
         this.status = "💭 思考中…";
+        this.thinking = false; // 每次调用模型都是新的一轮
+        this.current = "";
+        this.think();
         break;
       default:
         break;

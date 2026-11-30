@@ -30,9 +30,9 @@ export function fmtDuration(ms: number): string {
 /**
  * 处理过程 / 最终答案卡（卡片 JSON 2.0，因为折叠面板和 markdown 表格只有 2.0 支持）：
  * - 标题 = 任务名，副标题 = 状态；进行中蓝色「处理中…」，做完变绿「已完成」，没做完（失败 / 中断）变红「未完成」
- * - 先引用一行被问的问题，再是折叠的「思考与工具 · N 次工具调用」（进行中展开看实时进度，做完自动收起）
+ * - 先引用一行被问的问题，再是折叠的「思考 N · 工具 N · ⏳ 正在跑的那一步」（进行中展开看实时进度，做完自动收起）
  * - 然后是正文（markdown：表格、行内代码、列表都能渲染）
- * - 底部一行小灰字：耗时 · 模型
+ * - 底部一行小字：模型 · 运行中... / 已完成 · 耗时（进行中也显示，随每次刷新往前走）
  */
 export function progressCard(text: string, done = false, failed = false, meta: CardMeta = {}): string {
   const state = failed ? "未完成" : done ? "已完成" : "处理中…";
@@ -46,14 +46,17 @@ export function progressCard(text: string, done = false, failed = false, meta: C
 
   const tools = meta.tools ?? [];
   const n = meta.toolCount ?? tools.length;
-  if (n > 0) {
+  const thinks = meta.thinkCount ?? 0;
+  if (n > 0 || thinks > 0) {
     const hidden = n - tools.filter(t => t.startsWith("🔧")).length;
     const lines = tools.map(t => `\`${t.replace(/[`<>]/g, "'")}\``);
     if (hidden > 0 && tools.length > 0) lines.unshift(`<font color='grey'>（更早的 ${hidden} 次调用已省略）</font>`);
+    // 折叠面板的标题：思考 13 · 工具 19 · ⏳ 正在跑的那一步（做完不带最后一项）
+    const head = [thinks > 0 ? `思考 ${thinks}` : "", n > 0 ? `工具 ${n}` : "", !finished && meta.current ? `⏳ ${oneLine(meta.current, 60)}` : ""].filter(Boolean).join(" · ");
     elements.push({
       tag: "collapsible_panel",
       expanded: !finished,
-      header: { title: md(`<font color='grey'>思考与工具 · ${n} 次工具调用</font>`) },
+      header: { title: md(`<font color='grey'>${head}</font>`) },
       border: { color: "grey", corner_radius: "6px" },
       vertical_spacing: "4px",
       padding: "4px 8px 4px 8px",
@@ -63,9 +66,12 @@ export function progressCard(text: string, done = false, failed = false, meta: C
 
   elements.push(md(clip(text) || "…"));
 
-  if (finished && (meta.ms !== undefined || meta.model)) {
-    const foot = [meta.ms !== undefined ? fmtDuration(meta.ms) : "", meta.model ? oneLine(meta.model, 60) : ""].filter(Boolean).join(" · ");
-    elements.push(md(`<font color='grey'>${foot}</font>`, { text_size: "notation" }));
+  // 底部一行小字：模型 · 状态 · 耗时。进行中也显示（耗时随每次刷新往前走），做完 / 失败时给出结论
+  if (!finished || meta.ms !== undefined || meta.model) {
+    const grey = (s: string) => `<font color='grey'>${s}</font>`;
+    const status = failed ? "<font color='red'>未完成</font>" : done ? "<font color='green'>已完成</font>" : "<font color='green'>运行中...</font>";
+    const foot = [meta.model ? grey(oneLine(meta.model, 60)) : "", status, grey(`耗时 ${fmtDuration(meta.ms ?? 0)}`)].filter(Boolean).join(grey(" · "));
+    elements.push(md(foot, { text_size: "notation" }));
   }
 
   return JSON.stringify({
