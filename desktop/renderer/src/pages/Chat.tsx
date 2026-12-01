@@ -5,6 +5,7 @@ import { api } from "../api";
 import { AskForm } from "../components/AskCard";
 import { Icon } from "../components/Icon";
 import { Markdown } from "../components/Markdown";
+import { repairFlatMarkdown } from "../lib/flatMarkdown";
 import { QueuedList } from "../components/QueuedList";
 import { ModelPicker } from "../components/ModelPicker";
 import { ProviderPicker } from "../components/ProviderPicker";
@@ -338,7 +339,7 @@ export function AssistantMsg({ t, onRunSql }: { t: Turn; onRunSql?: (sql: string
           {view.activity ?? "准备中…"}
         </div>
       )}
-      {t.text && (failed ? <div className="errtext">{t.text}</div> : <Markdown text={t.text} onRunSql={onRunSql} />)}
+      {t.text && (failed ? <div className="errtext">{t.text}</div> : <Markdown text={repairFlatMarkdown(t.text)} onRunSql={onRunSql} />)}
       {!!t.changes?.length && <ChangesCard runId={t.runId} changes={t.changes} />}
 
       {t.events.length > 0 && (

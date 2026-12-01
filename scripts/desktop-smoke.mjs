@@ -2354,6 +2354,8 @@ else { console.error("unknown"); process.exit(2); }`,
       await ev(click("qv-comment"));
       await until(`${qEl}.value.startsWith('-- SELECT')`);
       ok("注释按钮：给光标所在行加 --，再点取消", true);
+      // 编辑器要等下一帧才把选区恢复成整行；抢在这之前再点，光标还在末尾，取消注释就落到最后一行去了（只在机器慢时偶发）
+      await until(`${qEl}.selectionStart === 0 && ${qEl}.selectionEnd > 0`);
       await ev(click("qv-comment"));
       await until(`${qEl}.value.startsWith('SELECT')`);
       ok("再点一次取消注释", true);

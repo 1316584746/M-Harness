@@ -5,6 +5,7 @@ import { api } from "../api";
 import { BranchPicker } from "../components/BranchPicker";
 import { Icon } from "../components/Icon";
 import { Markdown } from "../components/Markdown";
+import { repairFlatMarkdown } from "../lib/flatMarkdown";
 import { ModelPicker } from "../components/ModelPicker";
 import { ProviderPicker } from "../components/ProviderPicker";
 import { FlowLive, FlowTranscript } from "../components/FlowRun";
@@ -655,7 +656,7 @@ export function TaskPage({
                 {cur.ai && (cur.ai.status === "error" || cur.ai.status === "aborted") ? (
                   <RunFailure text={cur.ai.text ?? ""} aborted={cur.ai.status === "aborted"} onRetry={!running && cur.n === lastRound?.n ? () => retry(cur) : undefined} />
                 ) : cur.ai?.text ? (
-                  <Markdown text={cur.ai.text} />
+                  <Markdown text={repairFlatMarkdown(cur.ai.text)} />
                 ) : cur.ai?.status === "running" ? null : (
                   <div className="out-empty">这一轮还没有产出</div>
                 )}
