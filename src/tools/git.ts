@@ -3,6 +3,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { z } from "zod";
 import type { Tool } from "../core/types";
+import { manualMrUrl, parseRemote, type MrRequest, type MrResult } from "./git-hosts";
 
 /**
  * Git 工具：让模型读代码仓库的状态/历史/差异（只读），以及在确认后提交、切分支、推送（写类）。
@@ -147,7 +148,12 @@ function fmt(r: { code: number | null; out: string; err: string }): string {
 }
 
 /** authEnv：按远端地址给出认证用的环境变量（令牌来自设置里的托管平台账号） */
-export function gitTools(repos: Record<string, RepoConfig> = {}, authEnv?: (remoteUrl: string) => Record<string, string>): Tool[] {
+export function gitTools(
+  repos: Record<string, RepoConfig> = {},
+  authEnv?: (remoteUrl: string) => Record<string, string>,
+  /** 在托管平台上建合并请求（没传就只给手动新建链接） */
+  createMr?: (remoteUrl: string, req: MrRequest) => Promise<MrResult>,
+): Tool[] {
   const names = Object.keys(repos);
   const hint = names.length ? `已登记仓库：${names.join("、")}。` : "";
   return [
@@ -187,6 +193,40 @@ export function gitTools(repos: Record<string, RepoConfig> = {}, authEnv?: (remo
           env = authEnv(origin);
         }
         return fmt(await runGit(argv, cwd, ctx.signal, 300, env));
+      },
+    },
+    {
+      name: "git_mr",
+      description: `在代码托管平台（GitLab / GitHub / Gitee）上创建 source → target 的合并请求（MR / PR），返回它的网页地址 url。这对分支已经有打开的合并请求时返回原来的（existing=true），不重复建。source 分支要先推到远端。失败时返回 error 和 manualUrl（让用户手动点开新建）。${hint}`,
+      risk: "write",
+      schema: z.object({
+        source: z.string().min(1).describe("来源分支（feature 分支）"),
+        target: z.string().min(1).describe("目标分支（联调是 master，提测是该仓的提测分支）"),
+        title: z.string().min(1).describe("合并请求标题"),
+        description: z.string().optional().describe("合并请求描述（Markdown）"),
+        repo: RepoField,
+      }),
+      jsonSchema: {
+        type: "object",
+        properties: {
+          source: { type: "string", description: "来源分支（feature 分支）" },
+          target: { type: "string", description: "目标分支（联调是 master，提测是该仓的提测分支）" },
+          title: { type: "string", description: "合并请求标题" },
+          description: { type: "string", description: "合并请求描述（Markdown）" },
+          repo: { type: "string", description: "已登记的仓库名；不填则使用当前工作区所在仓库" },
+        },
+        required: ["source", "target", "title"],
+      },
+      async run({ source, target, title, description, repo }, ctx) {
+        const cwd = resolveRepoDir(ctx.root, repos, repo);
+        const ro = repoByDir(repos, cwd);
+        if (ro?.[1].readOnly) throw new Error(`仓库「${ro[0]}」被设为只读，不能为它创建合并请求`);
+        for (const b of [source, target]) if (!validBranchName(b)) throw new Error(`分支名不合法：${b}`);
+        if (source === target) throw new Error("来源分支和目标分支相同，没法建合并请求");
+        const origin = (await runGit(["remote", "get-url", "origin"], cwd, ctx.signal, 15)).out.trim() || ro?.[1].url || "";
+        if (!origin) return JSON.stringify({ ok: false, error: "这个仓库没有 origin 远端" });
+        if (!createMr) return JSON.stringify({ ok: false, error: "当前环境不能自动创建合并请求", manualUrl: manualMrUrl(detectPlatform(origin), (() => { const r = parseRemote(origin); return r ? `${r.proto}//${r.host}` : undefined; })(), parseRemote(origin)?.project, source, target) });
+        return JSON.stringify(await createMr(origin, { source, target, title, description }));
       },
     },
   ];

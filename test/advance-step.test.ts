@@ -71,6 +71,12 @@ describe("自带动作：提示词文件", () => {
     }
     expect(by("dev")).toContain("branches.integration");
     expect(by("ship")).toContain("branches.test");
+    // 联调：合进 master 直推、先建 MR；提测：没有合并权限，只建 MR
+    expect(by("dev")).toContain("master");
+    expect(by("dev")).toContain("git_mr");
+    expect(by("dev")).not.toContain("提 PR");
+    expect(by("ship")).toContain("git_mr");
+    expect(by("ship")).toContain("没有合并权限");
   });
   it("方案设计：按团队模板分章（一到八），含库表 / 接口 / 灰度 / 配置与分支", () => {
     const p = steps.find(s => s.id === "plan")!.prompt;
@@ -135,13 +141,13 @@ describe("自定义动作：绑定技能 + 产出要求", () => {
   });
 });
 
-describe("推进任务：联调要有联调分支才能选", () => {
+describe("推进任务：联调要有关联仓库才能选（联调分支默认 master）", () => {
   const cfg = { repos: { web: { branches: { integration: "develop" } }, api: { branches: { test: "test" } } } };
-  it("关联的仓库里有一个配了联调分支就放行", () => {
+  it("关联了仓库就放行，没配联调分支也行（默认 master）", () => {
     expect(blockedSteps(cfg, ["api", "web"])).toEqual({});
+    expect(blockedSteps(cfg, ["api"])).toEqual({});
   });
-  it("都没配：联调置灰并说明原因；没关联仓库也一样", () => {
-    expect(blockedSteps(cfg, ["api"]).dev).toContain("联调分支");
+  it("没关联仓库：联调置灰并说明原因", () => {
     expect(blockedSteps(cfg, []).dev).toContain("关联");
   });
   it("提测不拦（没配测试分支会回退到 test）", () => {

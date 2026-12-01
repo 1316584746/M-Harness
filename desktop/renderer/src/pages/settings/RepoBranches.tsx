@@ -8,8 +8,8 @@ type Saved = { branches?: { base?: string; test?: string; integration?: string }
 
 const BRANCHES: Array<{ key: "base" | "test" | "integration"; label: string; hint: string; placeholder: string }> = [
   { key: "base", label: "线上分支", hint: "feature 从这个分支拉；留空则自动探测默认分支", placeholder: "留空自动探测" },
-  { key: "test", label: "提测分支", hint: "提测时合入 / 提 MR 的目标分支", placeholder: "留空默认 test" },
-  { key: "integration", label: "联调分支", hint: "联调环境对应的分支；没填就不能推联调", placeholder: "选填" },
+  { key: "test", label: "提测分支", hint: "提测时 MR 的目标分支（没有合并权限，只建 MR）", placeholder: "留空默认 test" },
+  { key: "integration", label: "联调分支", hint: "联调时把开发分支合进它并直接推送；留空默认 master", placeholder: "留空默认 master" },
 ];
 
 const draftOf = (s?: Saved): Draft => ({

@@ -213,5 +213,155 @@ export function hostOriginsFromUrls(urls: Array<string | undefined>, platform: s
 function detectPlatformFromHost(host: string): string {
   if (/github/i.test(host)) return "github";
   if (/gitlab/i.test(host)) return "gitlab";
+  if (/gitee/i.test(host)) return "gitee";
   return "other";
+}
+
+// ───────────── 合并请求（MR / PR） ─────────────
+
+export interface MrRequest {
+  source: string;
+  target: string;
+  title: string;
+  description?: string;
+}
+
+export interface MrResult {
+  ok: boolean;
+  /** 合并请求的网页地址 */
+  url?: string;
+  /** 这对分支之前已经有一个打开的合并请求，这次没有新建 */
+  existing?: boolean;
+  platform?: string;
+  project?: string;
+  error?: string;
+  /** 没法自动创建时给用户点开手动建的链接 */
+  manualUrl?: string;
+}
+
+/** 把 git 远端地址拆成 主机 / 项目路径 / 协议（支持 https、ssh://、git@host:group/proj.git） */
+export function parseRemote(remoteUrl: string): { host: string; project: string; proto: "http:" | "https:" } | undefined {
+  const u = (remoteUrl ?? "").trim();
+  if (!u) return undefined;
+  const scp = /^[\w.-]+@([\w.-]+):(?!\/\/)(.+)$/.exec(u);
+  const tidy = (p: string) => p.replace(/^\/+/, "").replace(/\.git$/i, "").replace(/\/+$/, "");
+  if (scp) return { host: scp[1], project: tidy(scp[2]), proto: "https:" };
+  try {
+    const x = new URL(u);
+    const port = x.port && /^https?:$/.test(x.protocol) ? `:${x.port}` : "";
+    return { host: x.hostname + port, project: tidy(x.pathname), proto: x.protocol === "http:" ? "http:" : "https:" };
+  } catch {
+    return undefined;
+  }
+}
+
+/** 创建合并请求时要用的：平台、网页地址前缀、API 地址前缀、令牌、项目路径 */
+export function mrTargetFor(remoteUrl: string, hosts: HostsConfig = {}, env: NodeJS.ProcessEnv = process.env): { ok: true; platform: string; web: string; api: string; token: string; project: string } | { ok: false; error: string; platform?: string; web?: string; project?: string } {
+  const r = parseRemote(remoteUrl);
+  if (!r || !r.project) return { ok: false, error: `看不懂远端地址：${remoteUrl || "（空）"}` };
+  const hostLc = r.host.toLowerCase();
+  let def: HostDef | undefined;
+  let web = "";
+  for (const d of HOSTS) {
+    const bases = [d.defaultBase, trimBase(hosts[d.id]?.baseURL)].filter(Boolean);
+    const m = bases.find(b => {
+      try {
+        return new URL(b).host.toLowerCase() === hostLc;
+      } catch {
+        return false;
+      }
+    });
+    if (m) {
+      def = d;
+      web = m;
+      break;
+    }
+  }
+  if (!def) {
+    // 没在设置里配过实例地址：按主机名猜（公司自建的 gitlab.xx.net 之类）
+    const p = detectPlatformFromHost(hostLc);
+    def = hostDef(p);
+    web = `${r.proto}//${r.host}`;
+  }
+  if (!def) return { ok: false, error: `不认识的代码托管平台（${r.host}）`, web: `${r.proto}//${r.host}`, project: r.project };
+  if (!hostEnabled(hosts, def.id)) return { ok: false, error: `${def.label} 的令牌在设置里被停用了`, platform: def.id, web, project: r.project };
+  const token = (env[def.tokenEnv] ?? "").trim();
+  if (!token) return { ok: false, error: `没有配置 ${def.label} 令牌（设置 → 代码托管平台）`, platform: def.id, web, project: r.project };
+  let api: string;
+  if (def.id === "github") api = web === "https://github.com" ? "https://api.github.com" : `${web}/api/v3`;
+  else if (def.id === "gitlab") api = `${web}/api/v4`;
+  else if (def.id === "gitee") api = `${web}/api/v5`;
+  else return { ok: false, error: `${def.label} 暂不支持自动创建合并请求`, platform: def.id, web, project: r.project };
+  return { ok: true, platform: def.id, web, api, token, project: r.project };
+}
+
+/** 用户手动新建合并请求的链接（自动创建不了时兜底） */
+export function manualMrUrl(platform: string | undefined, web: string | undefined, project: string | undefined, source: string, target: string): string | undefined {
+  if (!web || !project) return undefined;
+  if (platform === "github") return `${web}/${project}/compare/${encodeURIComponent(target)}...${encodeURIComponent(source)}?expand=1`;
+  if (platform === "gitee") return `${web}/${project}/pulls/new?source_branch=${encodeURIComponent(source)}&target_branch=${encodeURIComponent(target)}`;
+  return `${web}/${project}/-/merge_requests/new?merge_request[source_branch]=${encodeURIComponent(source)}&merge_request[target_branch]=${encodeURIComponent(target)}`;
+}
+
+type FetchLike = (url: string, init?: any) => Promise<{ ok: boolean; status: number; json(): Promise<any>; text(): Promise<string> }>;
+
+/**
+ * 在代码托管平台上建一个 source → target 的合并请求，返回它的网页地址。
+ * 这对分支已经有打开的合并请求就直接返回它（不重复建、不改它的描述）。支持 GitLab / GitHub / Gitee；别的平台返回手动新建链接。
+ */
+export async function createMergeRequest(remoteUrl: string, req: MrRequest, hosts: HostsConfig = {}, env: NodeJS.ProcessEnv = process.env, fetchImpl: FetchLike = fetch as any): Promise<MrResult> {
+  const t = mrTargetFor(remoteUrl, hosts, env);
+  if (!t.ok) return { ok: false, error: t.error, platform: t.platform, project: t.project, manualUrl: manualMrUrl(t.platform ?? detectPlatformFromHost(parseRemote(remoteUrl)?.host ?? ""), t.web, t.project, req.source, req.target) };
+  const manualUrl = manualMrUrl(t.platform, t.web, t.project, req.source, req.target);
+  const headers: Record<string, string> = { "user-agent": "m-harness", accept: "application/json", "content-type": "application/json" };
+  if (t.platform === "gitlab") headers["private-token"] = t.token;
+  else if (t.platform === "github") headers.authorization = `Bearer ${t.token}`;
+  else headers.authorization = `token ${t.token}`;
+  const q = encodeURIComponent;
+  const owner = t.project.split("/")[0];
+
+  const call = async (method: "GET" | "POST", url: string, body?: unknown) => {
+    const ac = new AbortController();
+    const timer = setTimeout(() => ac.abort(), TIMEOUT_MS);
+    try {
+      const res = await fetchImpl(url, { method, headers, signal: ac.signal, ...(body ? { body: JSON.stringify(body) } : {}) });
+      if (res.ok) return { ok: true as const, data: await res.json().catch(() => ({})) };
+      const text = await res.text().catch(() => "");
+      let msg = text.slice(0, 300);
+      try {
+        const j = JSON.parse(text);
+        const m = j.message ?? j.error ?? j.errors;
+        if (m) msg = typeof m === "string" ? m : JSON.stringify(m);
+      } catch {
+        /* 不是 JSON */
+      }
+      return { ok: false as const, status: res.status, msg };
+    } finally {
+      clearTimeout(timer);
+    }
+  };
+  const fail = (error: string): MrResult => ({ ok: false, error, platform: t.platform, project: t.project, manualUrl });
+  const done = (url: string | undefined, existing: boolean): MrResult => (url ? { ok: true, url, existing, platform: t.platform, project: t.project } : fail("平台没有返回合并请求地址"));
+
+  try {
+    if (t.platform === "gitlab") {
+      const base = `${t.api}/projects/${q(t.project)}/merge_requests`;
+      const list = await call("GET", `${base}?state=opened&source_branch=${q(req.source)}&target_branch=${q(req.target)}`);
+      if (list.ok && Array.isArray(list.data) && list.data[0]?.web_url) return done(list.data[0].web_url, true);
+      const c = await call("POST", base, { source_branch: req.source, target_branch: req.target, title: req.title, description: req.description ?? "" });
+      if (c.ok) return done(c.data?.web_url, false);
+      if (c.status === 401 || c.status === 403) return fail(`GitLab 令牌无效或没有 api 权限（HTTP ${c.status}）`);
+      return fail(`GitLab 创建合并请求失败（HTTP ${c.status}）：${c.msg}`);
+    }
+    const repoBase = `${t.api}/repos/${t.project}/pulls`;
+    const head = t.platform === "github" ? `${owner}:${req.source}` : req.source;
+    const list = await call("GET", `${repoBase}?state=open&head=${q(head)}&base=${q(req.target)}`);
+    if (list.ok && Array.isArray(list.data) && list.data[0]?.html_url) return done(list.data[0].html_url, true);
+    const c = await call("POST", repoBase, { title: req.title, head: req.source, base: req.target, body: req.description ?? "" });
+    if (c.ok) return done(c.data?.html_url, false);
+    if (c.status === 401 || c.status === 403) return fail(`令牌无效或权限不足（HTTP ${c.status}）`);
+    return fail(`创建合并请求失败（HTTP ${c.status}）：${c.msg}`);
+  } catch (e: any) {
+    return fail(e?.name === "AbortError" ? "请求超时" : (e?.message ?? String(e)));
+  }
 }

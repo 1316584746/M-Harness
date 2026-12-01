@@ -30,7 +30,7 @@ export const BUILTIN_STEPS: BuiltinStep[] = [
   { id: "plan", slug: "plan", name: "方案设计", description: "读需求扫仓库，按团队模板出技术方案：背景、库表、接口、变更、灰度、风险、配置（不改代码）", prompt: builtinPrompt("plan"), file: "action-plan.md" },
   { id: "build", slug: "build", name: "进行开发", description: "按方案或指令改代码并自检", prompt: builtinPrompt("build"), file: "action-build.md" },
   { id: "review", slug: "review", name: "代码CR", description: "换个视角对账、找问题（不改代码）", prompt: builtinPrompt("review"), file: "action-review.md" },
-  { id: "dev", slug: "dev", name: "联调", description: "推改动到联调分支（直推）或生成 PR 链接", prompt: builtinPrompt("dev"), file: "action-dev.md" },
+  { id: "dev", slug: "dev", name: "联调", description: "把开发分支合到 master 并推送，返回代码 MR", prompt: builtinPrompt("dev"), file: "action-dev.md" },
   { id: "ship", slug: "ship", name: "提测", description: "推分支并准备提测 MR（目标是测试分支）", prompt: builtinPrompt("ship"), file: "action-ship.md" },
   { id: "release", slug: "release", name: "上线检查", description: "列出本次改动涉及服务要新增的配置：xxl-job、MQ、数据库字段、Nacos / 机器配置文件等（不改代码）", prompt: builtinPrompt("release"), file: "action-release.md" },
 ];
@@ -123,10 +123,8 @@ export function branchNote(rs: Array<{ name: string; ok: boolean; branch?: strin
   return `## 开发分支（软件已处理好，不用再新建、不用再问用户）\n\n${lines.join("\n")}\n\n在这个分支上开发，不要切回基线分支改代码。`;
 }
 
-/** 现在做不了的自带步骤：id → 原因。联调要送到联调分支，关联的仓库里一个都没配就没法做 */
-export function blockedSteps(cfg: Cfg, repoNames: string[]): Record<string, string> {
-  const repos = (cfg?.repos ?? {}) as Record<string, { branches?: { integration?: string } }>;
+/** 现在做不了的自带步骤：id → 原因。联调要把开发分支合进仓库的 master（或配置的联调分支），没关联仓库就没法做 */
+export function blockedSteps(_cfg: Cfg, repoNames: string[]): Record<string, string> {
   if (!repoNames.length) return { dev: "还没有关联代码仓库，联调不知道往哪个仓库送" };
-  if (!repoNames.some(n => repos[n]?.branches?.integration?.trim())) return { dev: "关联的仓库里都没有配联调分支（设置 → 代码仓库 → 分支约定）" };
   return {};
 }

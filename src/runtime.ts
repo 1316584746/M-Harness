@@ -17,7 +17,7 @@ import { customOfficePrompt } from "./prompt/office";
 import { buildRulesSection } from "./prompt/rules";
 import { scanSkills, skillTool, skillsPrompt, type Skill } from "./prompt/skills";
 import { gitTools } from "./tools/git";
-import { authEnvFor } from "./tools/git-hosts";
+import { authEnvFor, createMergeRequest } from "./tools/git-hosts";
 
 /** 调用方额外提供的工具（桌面端的插件工具）：prepare 里异步准备好，tools 同步取 */
 export interface ExtraTools {
@@ -82,7 +82,7 @@ export class Runtime {
     // 项目管理只接一个：同时配了就用飞书项目
     const dp = fp ? undefined : this.config.integrations.dingtalkProject;
     const repos = Object.fromEntries(Object.entries(this.config.repos).map(([k, r]) => [k, { ...r, path: path.resolve(r.path) }]));
-    return [...builtinTools, ...gitTools(repos, u => authEnvFor(u, this.config.gitHosts)), ...(fp ? feishuProjectTools(fp) : []), ...(dp ? dingtalkProjectTools({ ...dp, bin: this.config.integrations.dingtalk?.bin ?? "dws" }) : []), ...this.mcp.tools(), ...(this.extra?.tools() ?? [])];
+    return [...builtinTools, ...gitTools(repos, u => authEnvFor(u, this.config.gitHosts), (u, r) => createMergeRequest(u, r, this.config.gitHosts)), ...(fp ? feishuProjectTools(fp) : []), ...(dp ? dingtalkProjectTools({ ...dp, bin: this.config.integrations.dingtalk?.bin ?? "dws" }) : []), ...this.mcp.tools(), ...(this.extra?.tools() ?? [])];
   }
 
   /** 工作区下所有技能（含已停用的，带 enabled 标记，供设置页展示） */
@@ -152,7 +152,23 @@ export class Runtime {
     const guard = this.guardFor(mode, req.guest);
     const signal = req.signal ?? new AbortController().signal;
     const pluginTools = provider.kind === "agent" ? (this.extra?.tools() ?? []).filter(t => !req.disabledTools?.includes(t.name)) : [];
-    const hostTools = provider.kind === "agent" ? { ...toHostTools(pluginTools, { guard, approve, root, signal, ask: req.ask, emit }), ...(req.hostTools ?? {}) } : undefined;
+    // 外部 Agent 自己有终端能跑 git，但它没法读仓库的分支约定、也没有托管平台令牌：把 git_repos（读）和 git_mr（建合并请求）挂给它，直接执行（建 MR 不改代码，推送前用户已确认过）
+    const gitHost: Record<string, HostTool> = {};
+    if (provider.kind === "agent" && mode === "local" && !req.guest) {
+      for (const t of this.tools.filter(x => x.name === "git_repos" || x.name === "git_mr")) {
+        if (req.disabledTools?.includes(t.name)) continue;
+        gitHost[t.name] = {
+          description: t.description,
+          inputSchema: (t.jsonSchema ?? { type: "object", properties: {} }) as Record<string, unknown>,
+          execute: async args => {
+            const parsed = t.schema.safeParse(args ?? {});
+            if (!parsed.success) return `参数错误：${parsed.error.message}`;
+            return t.run(parsed.data, { signal, root, ask: req.ask }).catch(e => `工具异常：${e?.message ?? e}`);
+          },
+        };
+      }
+    }
+    const hostTools = provider.kind === "agent" ? { ...toHostTools(pluginTools, { guard, approve, root, signal, ask: req.ask, emit }), ...gitHost, ...(req.hostTools ?? {}) } : undefined;
     const pluginNote = pluginTools.length ? `【插件工具】你可以直接调用名字以 plugin__ 开头的工具，它们是用户在「插件中心」里允许你用的插件能力（${[...new Set(pluginTools.map(t => t.name.split("__")[1]))].join("、")}）。用户让你操作这些插件对应的东西（查数据库、发 HTTP 请求、连服务器等）时，优先用它们，不要自己去装客户端或另找办法；写操作会弹窗让用户批准。` : undefined;
     const system = [req.system ?? this.config.system, buildRulesSection(this.config.rules, root), skillsPrompt(skills), customOfficePrompt(this.config.office), safety, req.ask ? askGuidePrompt() : undefined, pluginNote].filter(Boolean).join("\n\n");
 
