@@ -151,6 +151,10 @@ export function formatSql(sql: string): string {
     ws = false;
   }
 
+  return layout(toks);
+
+  /** 把分好词的一段排版；括号里较长的子查询（含 WITH 的 CTE）会递归排成多行、缩进两格 */
+  function layout(toks: T[]): string {
   let out = "";
   let depth = 0;
   let clause = "";
@@ -160,10 +164,17 @@ export function formatSql(sql: string): string {
   };
   const atLineStart = () => out === "" || /\n *$/.test(out);
   const kwAt = (i: number) => (toks[i]?.k === "kw" ? toks[i].lc : "");
+  const withScript = toks[0]?.k === "kw" && toks[0].lc === "with";
 
   for (let i = 0; i < toks.length; i++) {
     const t = toks[i];
     const prev = toks[i - 1];
+    // WITH a AS (...), b AS (...)：每个 CTE 另起一行
+    if (t.s === "," && depth === 0 && clause === "" && withScript && prev?.s === ")") {
+      out = out.trimEnd() + ",";
+      nl();
+      continue;
+    }
     if (t.s === ";") {
       out = out.trimEnd() + ";";
       depth = 0;
@@ -178,6 +189,7 @@ export function formatSql(sql: string): string {
     }
     if (t.k === "kw" && depth === 0) {
       const next = kwAt(i + 1);
+      if (t.lc === "select" && out.trim() !== "" && (prev?.s === ")" || (prev?.k === "kw" && ["union", "all", "intersect", "except"].includes(prev.lc)))) nl();
       if (t.lc === "join") {
         if (!(prev?.k === "kw" && JOIN_MOD.has(prev.lc))) nl();
       } else if (JOIN_MOD.has(t.lc)) {
@@ -205,12 +217,29 @@ export function formatSql(sql: string): string {
       if (space) out += " ";
     }
     out += t.s;
+    if (t.s === "(" && depth === 0 && (kwAt(i + 1) === "select" || kwAt(i + 1) === "with")) {
+      let d = 0;
+      let j = i;
+      for (; j < toks.length; j++) {
+        if (toks[j].s === "(") d++;
+        else if (toks[j].s === ")" && --d === 0) break;
+      }
+      const inner = toks.slice(i + 1, j);
+      if (j < toks.length && inner.map(x => x.s).join(" ").length > 60) {
+        const base = /(?:^|\n)( *)[^\n]*$/.exec(out)?.[1].length ?? 0;
+        const pad = " ".repeat(base + 2);
+        out += "\n" + layout(inner).split("\n").map(l => (l ? pad + l : l)).join("\n") + "\n" + " ".repeat(base) + ")";
+        i = j;
+        continue;
+      }
+    }
     if (t.s === "(") depth++;
     else if (t.s === ")") depth = Math.max(0, depth - 1);
     else if (t.s === "," && depth === 0 && (clause === "select" || clause === "set")) nl(2);
     if (t.k === "com" && t.s.startsWith("--")) nl();
   }
   return out.trim();
+  }
 }
 
 /** 写语句要先让用户确认；这里只看第一个词 */

@@ -84,4 +84,38 @@ describe("formatSql", () => {
     expect(once).toBe(["UPDATE t", "SET", "  a=1,", "  b=2", "WHERE id=3"].join("\n"));
     expect(formatSql(once)).toBe(once);
   });
+
+  it("WITH / 长子查询：括号里排成多行、缩进两格，每个 CTE 另起一行，主 SELECT 单独一行", () => {
+    const q =
+      "WITH RECURSIVE tree AS (SELECT d.uuid, d.name FROM dept AS d WHERE d.name = '教务' UNION ALL SELECT c.uuid, c.name FROM dept AS c JOIN tree AS t ON c.pid = t.uuid), o AS (select 1 as x) SELECT t.uuid FROM tree AS t ORDER BY t.uuid;";
+    const out = formatSql(q);
+    expect(out).toBe(
+      [
+        "WITH RECURSIVE tree AS (",
+        "  SELECT",
+        "    d.uuid,",
+        "    d.name",
+        "  FROM dept AS d",
+        "  WHERE d.name = '教务'",
+        "  UNION ALL",
+        "  SELECT",
+        "    c.uuid,",
+        "    c.name",
+        "  FROM dept AS c",
+        "  JOIN tree AS t ON c.pid = t.uuid",
+        "),",
+        "o AS (SELECT 1 AS x)",
+        "SELECT",
+        "  t.uuid",
+        "FROM tree AS t",
+        "ORDER BY t.uuid;",
+      ].join("\n"),
+    );
+    expect(formatSql(out)).toBe(out);
+  });
+
+  it("字段列表里的长子查询缩进到字段下面", () => {
+    const out = formatSql("select a, (select count(*) from big_table b where b.a_id = a.id and b.deleted = false) as cnt from a");
+    expect(out).toBe(["SELECT", "  a,", "  (", "    SELECT", "      count(*)", "    FROM big_table b", "    WHERE b.a_id = a.id", "      AND b.deleted = FALSE", "  ) AS cnt", "FROM a"].join("\n"));
+  });
 });
