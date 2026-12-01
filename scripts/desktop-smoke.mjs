@@ -2149,6 +2149,16 @@ else { console.error("unknown"); process.exit(2); }`,
       await until(`document.querySelector('[data-testid="ai-ctx"]')`);
       await until(`document.querySelector('[data-testid="ai-ctx-schema"]') && document.querySelector('[data-testid="ai-ctx-schema"]').value === 'public'`);
       ok("数据库页的助手：输入框上方跟着当前表选好了 连接 / 库 / schema", await ev(`(() => { const sel = n => document.querySelector('[data-testid="' + n + '"]'); return sel('ai-ctx-conn').selectedOptions[0].innerText === '测试库' && sel('ai-ctx-db').value === 'postgres' && sel('ai-ctx-schema').value === 'public'; })()`));
+      // 点左边树里的另一个库：右边助手的库选择要跟着换（不用先打开那个库的表）
+      const otherDb = await ev(`[...document.querySelectorAll('[data-testid="dt-db"]')].map(e => e.getAttribute('data-db')).find(d => d && d !== 'postgres') ?? null`);
+      if (otherDb) {
+        await ev(`document.querySelector('[data-testid="dt-db"][data-db="${otherDb}"]').click()`);
+        await until(`document.querySelector('[data-testid="ai-ctx-db"]').value === ${JSON.stringify(otherDb)}`);
+        ok("点左边树里的另一个库，右边助手的库选择跟着换", true);
+        // 点回 wb_t，后面的提问仍然在原来的库和表上
+        await ev(`document.querySelector('[data-testid="dt-table"][data-table="wb_t"]').click()`);
+        await until(`document.querySelector('[data-testid="ai-ctx-db"]').value === 'postgres' && document.querySelector('[data-testid="ai-ctx-schema"]')?.value === 'public'`);
+      }
       await shot("0s-db-assistant");
       await ev(setVal('[data-testid="assistant-input"]', "统计 wb_t 有几行", "HTMLTextAreaElement", "input"));
       await ev(click("assistant-send"));

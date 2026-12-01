@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { isWritableEnv, quoteIdent, type DbDialect, type DbEventTrigger, type DbExtension, type DbResp, type DbSchemaInfo, type DbStructure, type DbTableInfo } from "../../../../shared/db";
+import { isWritableEnv, quoteIdent, type DbDialect, type DbEventTrigger, type DbExtension, type DbFocus, type DbResp, type DbSchemaInfo, type DbStructure, type DbTableInfo } from "../../../../shared/db";
 import type { Connection } from "../../../../shared/connections";
 import { api } from "../../api";
 import { Icon, type IconName } from "../../components/Icon";
@@ -100,6 +100,7 @@ export function DbTree({
   onDefaultQuery,
   onOpenSaved,
   onManage,
+  onPick,
 }: {
   conns: Connection[];
   /** 连接设置变了就换一个值，树会清空重来 */
@@ -112,6 +113,8 @@ export function DbTree({
   onDefaultQuery: (c: Connection, database?: string, schema?: string) => void;
   onOpenSaved: (q: SavedQuery) => void;
   onManage: () => void;
+  /** 点了树里的连接 / 库 / schema / 表：把位置告诉右边的 AI 助手（它默认跟着这里走） */
+  onPick?: (f: DbFocus) => void;
 }) {
   // 右键菜单（新建查询 / 打开默认查询 / 粘贴 SQL）：对着连接、库、schema、「查询」都能点
   const [menu, setMenu] = useState<{ x: number; y: number; at: Place } | null>(null);
@@ -119,6 +122,14 @@ export function DbTree({
   const [pins, setPins] = useState<Set<string>>(readPins);
   const [flash, setFlash] = useState<{ ok: boolean; text: string } | null>(null);
   const [sel, setSel] = useState<Place | null>(null);
+  // 点了树里的位置：告诉 AI 助手（点的是表时带上表名）
+  const pickTbl = useRef<string | undefined>(undefined);
+  useEffect(() => {
+    if (!sel) return;
+    onPick?.({ connId: sel.c.id, database: sel.db, schema: sel.schema, table: pickTbl.current });
+    pickTbl.current = undefined;
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [sel]);
   const [open, setOpen] = useState<Set<string>>(new Set());
   const [dbs, setDbs] = useState<Record<string, Node<string[]>>>({});
   const [schemas, setSchemas] = useState<Record<string, Node<DbSchemaInfo[]>>>({});
@@ -426,7 +437,7 @@ export function DbTree({
       // MySQL 的树里库名放在 schema 这一格；做 SQL 时要换回「库」
       const here: Place = { c, db: c.fields.dbType === "postgresql" ? db : schema, schema: c.fields.dbType === "postgresql" ? schema : undefined, tbl: { name: t.name, kind: t.kind, tdb: db, tschema: schema } };
       return (
-        <div key={t.name} className={`dt-row d${depth} tbl ${activeKey === key ? "active" : ""}`} data-testid="dt-table" data-table={t.name} title={t.comment ? `${t.name} — ${t.comment}` : t.name} onClick={e => (setSel({ c, db, schema }), onTable(c, db, schema, t.name, e.altKey ? { newTab: true } : undefined))} onContextMenu={e => openMenu(e, here)}>
+        <div key={t.name} className={`dt-row d${depth} tbl ${activeKey === key ? "active" : ""}`} data-testid="dt-table" data-table={t.name} title={t.comment ? `${t.name} — ${t.comment}` : t.name} onClick={e => ((pickTbl.current = t.name), setSel({ c, db, schema }), onTable(c, db, schema, t.name, e.altKey ? { newTab: true } : undefined))} onContextMenu={e => openMenu(e, here)}>
           <span className={`dt-ico k-${t.kind}`}>
             <Icon name={t.kind === "view" ? "eye" : "grid"} size={13} />
           </span>

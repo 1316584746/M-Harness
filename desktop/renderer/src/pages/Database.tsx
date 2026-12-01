@@ -155,7 +155,7 @@ export function Database({ active, onManage, onFocus, run }: { active: boolean; 
 
   return (
     <div className="dbw" data-testid="database-page" hidden={!active}>
-      <DbTree conns={conns ?? []} version={version} activeKey={activeKey} activeSaved={cur?.savedId ?? null} onTable={openTable} onQuery={(c, d, s, sql) => openQuery(c, d, s, sql)} onDefaultQuery={openDefault} onOpenSaved={openSaved} onManage={onManage} />
+      <DbTree conns={conns ?? []} version={version} activeKey={activeKey} activeSaved={cur?.savedId ?? null} onTable={openTable} onQuery={(c, d, s, sql) => openQuery(c, d, s, sql)} onDefaultQuery={openDefault} onOpenSaved={openSaved} onManage={onManage} onPick={f => onFocus?.(f)} />
       <section className="dbw-main">
         <div className="dbw-tabs" data-testid="db-tabs">
           {tabs.map(t => (
