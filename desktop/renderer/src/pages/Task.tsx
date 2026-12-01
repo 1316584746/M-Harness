@@ -438,7 +438,7 @@ export function TaskPage({
   const flow = useRef<HTMLDivElement>(null);
   const last = turns.at(-1);
   // 只有停在底部才跟着往下滚；用户往上翻历史时不再被拽回底部。切换任务 / 发新消息才强制回底部
-  useStickBottom(flow, { follow: [last?.events.length, last?.status], force: `${task.id}|${turns.length}` });
+  useStickBottom(flow, { follow: [last?.events.length, last?.status, chat.asks.length], force: `${task.id}|${turns.length}` });
 
   const [confirmDrop, setConfirmDrop] = useState(false);
   useEffect(() => setConfirmDrop(false), [task.id]);
@@ -649,10 +649,6 @@ export function TaskPage({
               </div>
               {/* 左边只放阶段产物（比如方案设计生成后的内容）；思考、工具调用这些过程在右侧事件流里 */}
               <div className="out-body" data-testid="out-body">
-                {cur.ai?.status === "running" && (() => {
-                  const ask = chat.asks.find(a => a.runKey === cur.ai!.id);
-                  return ask ? <AskForm key={ask.id} req={ask} onSubmit={a => void chat.answerAsk(ask.id, a)} /> : null;
-                })()}
                 {cur.ai && (cur.ai.status === "error" || cur.ai.status === "aborted") ? (
                   <RunFailure text={cur.ai.text ?? ""} aborted={cur.ai.status === "aborted"} onRetry={!running && cur.n === lastRound?.n ? () => retry(cur) : undefined} />
                 ) : cur.ai?.text ? (
@@ -750,8 +746,8 @@ export function TaskPage({
                       {(st === "error" || st === "aborted") && <RunFailure text={r.ai.text ?? ""} aborted={st === "aborted"} onRetry={!running && r.n === lastRound?.n ? () => retry(r) : undefined} />}
                     </div>
                   )}
-                  {r.ai && st === "running" && !r.user.step && (() => {
-                    // 自由对话中 AI 要问的问题：左边没有产物区，就在这一轮下面作答
+                  {r.ai && st === "running" && (() => {
+                    // AI 要问的问题统一在这里（右侧事件流）作答，左边产物区不再显示
                     const ask = chat.asks.find(a => a.runKey === r.ai!.id);
                     return ask ? <AskForm key={ask.id} req={ask} onSubmit={a => void chat.answerAsk(ask.id, a)} /> : null;
                   })()}
