@@ -350,6 +350,8 @@ export interface RunRequest {
   fresh?: boolean;
   /** 探索预算（只读步骤用）：外部 Agent 工具调用达到这个数就让它直接写结论 */
   toolBudget?: number;
+  /** 不给外部 Agent 挂插件工具（任务里的内置步骤用不到，挂着只会拖慢每一步） */
+  noPlugins?: boolean;
   /** 这一轮是飞书需求群里问的（见 GroupInboundDTO.reqId）：过程和结果由主进程发回群里，写 / 执行的确认也在群里问 */
   groupReq?: string;
 }

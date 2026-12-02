@@ -13,6 +13,7 @@ export function QueuedList({ items, onCancel }: { items: QueuedMsg[]; onCancel: 
             {m.text}
           </span>
           {!!m.images?.length && <span className="queued-tag">{m.images.length} 张图</span>}
+          {!!m.pastes?.length && <span className="queued-tag">{m.pastes.length} 段文本</span>}
           <button className="icon-btn sm" title="取消这条" data-testid="queued-cancel" onClick={() => onCancel(i)}>
             <Icon name="x" size={13} />
           </button>

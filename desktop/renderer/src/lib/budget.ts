@@ -13,4 +13,12 @@ export const TOOL_BUDGET: Record<string, number> = {
   release: 35,
 };
 
+/**
+ * 内置步骤不挂插件工具：分析 / 方案 / 开发 / CR / 联调 / 提测 / 上线检查都只用读写文件、搜索、终端和内置的 git 工具，
+ * 用不到 GitLab / SSH / xxl-job 这些插件；每一轮请求都带上几十个工具说明，只会让每一步更慢、也更容易乱调。
+ * 自定义动作和自由对话照旧挂（那里用户可能真要查库、连服务器）。
+ */
+const BUILTIN_STEPS = new Set(["analysis", "plan", "build", "review", "dev", "ship", "release"]);
+export const skipPluginsFor = (stepId?: string): boolean => !!stepId && BUILTIN_STEPS.has(stepId);
+
 export const toolBudgetFor = (stepId?: string): number | undefined => (stepId ? TOOL_BUDGET[stepId] : undefined);

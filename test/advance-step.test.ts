@@ -58,17 +58,20 @@ describe("自带动作：提示词文件", () => {
   });
   it("出方案和复核明确不改代码，改代码不提交", () => {
     const by = (id: string) => steps.find(s => s.id === id)!.prompt;
-    expect(by("plan")).toContain("不改任何文件");
+    expect(by("plan")).toContain("不写代码");
+    expect(by("plan")).toContain("不新增、不修改仓库里的文件");
     expect(by("review")).toContain("不改任何文件");
     expect(by("build")).toContain("不提交、不推送");
   });
-  it("联调 / 提测：要用户确认才推送，不强推，不把目标分支合进 feature", () => {
+  it("联调 / 提测：不强推，不把目标分支合进 feature；联调要确认才推送，提测默认直接做、异常才停", () => {
     const by = (id: string) => steps.find(s => s.id === id)!.prompt;
     for (const id of ["dev", "ship"]) {
       expect(by(id)).toContain("绝不把");
       expect(by(id)).toContain("不强推");
-      expect(by(id)).toContain("没确认");
     }
+    expect(by("dev")).toContain("没确认");
+    expect(by("ship")).toContain("只创建 MR，不合并 MR");
+    expect(by("ship")).toContain("默认不提问");
     expect(by("dev")).toContain("branches.integration");
     expect(by("ship")).toContain("branches.test");
     // 联调：合进 master 直推、先建 MR；提测：没有合并权限，只建 MR
@@ -80,7 +83,7 @@ describe("自带动作：提示词文件", () => {
   });
   it("方案设计：按团队模板分章（一到八），含库表 / 接口 / 灰度 / 配置与分支", () => {
     const p = steps.find(s => s.id === "plan")!.prompt;
-    for (const k of ["一. 需求背景 & PRD", "二. 数据库设计", "三. 接口逻辑", "四. 变更事项", "五. 数据清洗", "六. 灰度方案", "七. 风险点 & 解决方案", "八. 增加配置 & 分支", "8.2 服务分支", "不改任何文件"]) expect(p).toContain(k);
+    for (const k of ["一. 需求背景 & prd", "二.数据库设计", "三.接口逻辑", "四.变更事项", "五.数据清洗", "六.灰度方案", "七.风险点&解决方案", "八.增加配置& 分支", "7.2", "不新增、不修改仓库里的文件"]) expect(p).toContain(k);
   });
   it("改过的内置提示词：只换动作自己的那份，共享规范不变；和默认一样 / 空的不算改过", () => {
     const cfg = { actionPrefs: { overrides: { plan: { body: "# 我的方案模板\n{{input}}" }, build: { body: "  " } } } };
@@ -88,8 +91,8 @@ describe("自带动作：提示词文件", () => {
     expect(by("plan").edited).toBe(true);
     expect(by("plan").prompt).toContain("跨动作共享规范");
     expect(by("plan").prompt).toContain("# 我的方案模板");
-    expect(by("plan").prompt).not.toContain("八. 增加配置");
-    expect(by("plan").defaultBody).toContain("八. 增加配置");
+    expect(by("plan").prompt).not.toContain("八.增加配置");
+    expect(by("plan").defaultBody).toContain("八.增加配置");
     expect(by("build").edited).toBe(false);
     expect(builtinSteps({ actionPrefs: { overrides: { plan: { body: by("plan").defaultBody } } } }).find(b => b.id === "plan")!.edited).toBe(false);
     expect(visibleSteps(cfg).builtins.find(b => b.id === "plan")!.prompt).toContain("# 我的方案模板");
@@ -122,7 +125,7 @@ describe("自定义动作：绑定技能 + 产出要求", () => {
   it("业务分析 / 方案设计的内置提示词都有「先查知识库」这一步和「知识库依据」", () => {
     for (const id of ["analysis", "plan"]) {
       const p = builtinSteps({}).find(s => s.id === id)!.prompt;
-      expect(p).toContain("先查知识库");
+      expect(p).toContain(id === "analysis" ? "先查知识库" : "查知识库（必做）");
       expect(p).toContain("knowledge-base-qa");
       expect(p).toContain("知识库依据");
     }

@@ -11,6 +11,76 @@ export interface CursorSdkOptions {
   sessionFile?: string;
   /** Cursor 模型 id，如 composer-2 */
   model?: string;
+  /** 思考强度：越低想得越少、回得越快（模型支持才生效；不填用模型自己的默认档，通常是 high） */
+  effort?: Effort;
+  /** 快速模式（模型支持才生效；不填用模型自己的默认） */
+  fast?: boolean;
+}
+
+export type Effort = "low" | "medium" | "high" | "xhigh";
+
+type ModelItem = {
+  id: string;
+  parameters?: Array<{ id: string; values: Array<{ value: string }> }>;
+  variants?: Array<{ params: Array<{ id: string; value: string }>; isDefault?: boolean; isMaxMode?: boolean }>;
+};
+export type ModelPick = { id: string; params?: Array<{ id: string; value: string }>; maxMode?: boolean };
+
+const EFFORT_PARAM = /^(reasoning_effort|effort|reasoning)$/;
+const EFFORT_RANK: Record<string, number> = { none: 0, low: 1, medium: 2, high: 3, xhigh: 4, "extra-high": 4, max: 5 };
+
+/** 模型自己的档位名五花八门（xhigh / extra-high / max）：取和想要的档位最接近的那一个 */
+function nearestEffort(values: string[], want: Effort): string | undefined {
+  if (values.includes(want)) return want;
+  const w = EFFORT_RANK[want];
+  return [...values].filter(v => v in EFFORT_RANK).sort((a, b) => Math.abs(EFFORT_RANK[a] - w) - Math.abs(EFFORT_RANK[b] - w))[0];
+}
+
+/**
+ * 按思考强度 / 快速模式，从模型目录里挑出对应的一个档位。
+ * 不给任何偏好、模型没有这些参数、或者目录里没有对应组合时，只传模型 id（等于用模型自己的默认档）。
+ * 其余参数（比如上下文长度）沿用模型的默认档，只改要改的。
+ */
+export function pickModelSelection(item: ModelItem, o: { effort?: Effort; fast?: boolean }): ModelPick {
+  const variants = item.variants ?? [];
+  const base = variants.find(v => v.isDefault) ?? variants[0];
+  if (!base || (!o.effort && o.fast === undefined)) return { id: item.id };
+  const defs = item.parameters ?? [];
+  const changed = new Map<string, string>();
+  const eff = defs.find(d => EFFORT_PARAM.test(d.id));
+  if (o.effort && eff) {
+    const v = nearestEffort(eff.values.map(x => x.value), o.effort);
+    if (v) changed.set(eff.id, v);
+  }
+  const fastDef = defs.find(d => d.id === "fast");
+  if (o.fast !== undefined && fastDef?.values.some(x => x.value === String(o.fast))) changed.set("fast", String(o.fast));
+  if (!changed.size) return { id: item.id };
+  const matches = (v: (typeof variants)[number], want: Map<string, string>) => [...want].every(([k, val]) => v.params.some(p => p.id === k && p.value === val));
+  const full = new Map(base.params.map(p => [p.id, p.value] as const));
+  for (const [k, v] of changed) full.set(k, v);
+  // 先要求其余参数也和默认档一致；没有这个组合（比如大上下文没有快速档）就放宽到只看改动的参数，优先不开 max 的
+  const hit = variants.find(v => v.params.length === full.size && matches(v, full)) ?? variants.filter(v => matches(v, changed)).sort((a, b) => Number(!!a.isMaxMode) - Number(!!b.isMaxMode))[0];
+  if (!hit) return { id: item.id };
+  return { id: item.id, params: hit.params.map(p => ({ id: p.id, value: p.value })), ...(hit.isMaxMode ? { maxMode: true } : {}) };
+}
+
+/** 模型目录每个 Key + 模型只取一次（取不到就用默认档，不能因此挡住对话） */
+const PICKS = new Map<string, Promise<ModelPick>>();
+async function resolvePick(mod: any, o: CursorSdkOptions, id: string): Promise<ModelPick> {
+  if (!o.effort && o.fast === undefined) return { id };
+  const key = `${o.apiKey.slice(-8)}|${id}|${o.effort ?? ""}|${o.fast ?? ""}`;
+  let p = PICKS.get(key);
+  if (!p) {
+    const load = (async () => {
+      const list: ModelItem[] = await mod.Cursor.models.list({ apiKey: o.apiKey });
+      const item = list.find(m => m.id === id);
+      return item ? pickModelSelection(item, o) : { id };
+    })();
+    p = Promise.race([load, new Promise<ModelPick>(res => setTimeout(() => res({ id }), 8000).unref?.())]).catch(() => ({ id }));
+    PICKS.set(key, p);
+    void p.then(r => r.params || PICKS.delete(key)); // 没挑到（超时 / 网络错误）下次再试
+  }
+  return p;
 }
 
 /**
@@ -158,7 +228,8 @@ export function cursorSdk(o: CursorSdkOptions): AgentBackend {
       // 它们会让 Agent 多走很多步、多花 token；项目规则文件需要时由提示词让它自己去读。
       // 有人可以回答（桌面端的对话）时，给 Agent 挂 ask_user（SDK 的 customTools，在本进程里执行、不需要它再申请批准）：
       // 遇到要用户拍板的事让它先问，而不是自己挑一个做；飞书群、命令行这类没人在电脑前的场景不挂
-      const agentOpts = { apiKey: o.apiKey, model: { id: o.model ?? "composer-2" }, local: { cwd, settingSources: [], ...(ask || hostTools ? { customTools: { ...(ask ? { ask_user: cursorAskTool(ask, signal) } : {}), ...(hostTools ?? {}) } } : {}) }, agents: SUBAGENTS };
+      const pick = await resolvePick(mod, o, o.model ?? "composer-2");
+      const agentOpts = { apiKey: o.apiKey, model: pick, local: { cwd, settingSources: [], ...(ask || hostTools ? { customTools: { ...(ask ? { ask_user: cursorAskTool(ask, signal) } : {}), ...(hostTools ?? {}) } } : {}) }, agents: SUBAGENTS };
       // 同一个任务的后续步骤续接同一个 Agent：它记得读过的文件和做过的事，不用每一步从头探索
       const keyId = sessionKey ? `${sessionKey}|${o.model ?? ""}|${cwd}` : undefined;
       const file = o.sessionFile ?? (process.env["HARNESS_SESSIONS_FILE"] || undefined);

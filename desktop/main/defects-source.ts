@@ -96,13 +96,31 @@ const REQUIRED = new Set(["work_item_id", "name", "work_item_status", "current_s
 const bt = (s: string) => "`" + s.replace(/[`\r\n]/g, "") + "`";
 const q = (s: string) => `'${s.replace(/['\r\n\\]/g, "")}'`;
 
+/** 网络层的瞬时错误（飞书项目服务端掐断连接、超时等）：重试一般就好 */
+export const isTransient = (text: string): boolean => /\bEOF\b|ECONNRESET|connection reset|broken pipe|i\/o timeout|TLS handshake|server closed|\bunexpected end\b|temporarily unavailable|\b(502|503|504)\b|\[超时已终止\]/i.test(text);
+
+export const retryDelay = { ms: 600 };
+
+/** 跑一条 meegle 命令；遇到瞬时网络错误最多再试 2 次 */
+async function runMeegleRetry(cfg: FeishuProjectConfig, argv: string[]): Promise<string> {
+  let text = await runMeegle(cfg, argv, sig());
+  for (let i = 1; i <= 2 && isTransient(text.slice(0, 600)); i++) {
+    await new Promise(r => setTimeout(r, retryDelay.ms * i));
+    text = await runMeegle(cfg, argv, sig());
+  }
+  return text;
+}
+
+/** 重试后仍是网络错误时，给一句人话 */
+const netHint = (err: string): string => (isTransient(err) ? "飞书项目连接被中断（网络不稳定），点右上角「刷新」重试" : err);
+
 /** 查一个空间的一类缺陷。个别空间的自定义类型没有某个字段（如严重程度）：去掉它重试 */
 export async function queryDefects(cfg: FeishuProjectConfig, space: FeishuSpace, type: TypeRef, who?: string): Promise<{ items?: Defect[]; error?: string }> {
   let fields = [...BASE_FIELDS];
   const me = who ? q(who) : "current_login_user()";
   for (let i = 0; i < 4; i++) {
     const mql = `SELECT ${fields.map(bt).join(", ")} FROM ${bt(space.key)}.${bt(type.name)} WHERE array_contains(${bt("current_status_operator")}, ${me}) ORDER BY ${bt("updated_at")} DESC LIMIT 50`;
-    const text = await runMeegle(cfg, ["workitem", "query", `--project-key=${space.key}`, `--mql=${mql}`, "--format=json"], sig());
+    const text = await runMeegleRetry(cfg, ["workitem", "query", `--project-key=${space.key}`, `--mql=${mql}`, "--format=json"]);
     const j = parseJson(text);
     const err = j === null ? text.slice(0, 200) : isObj(j) && isObj(j.error) ? String(j.error.message ?? "查询失败") : undefined;
     if (!err) return { items: parseDefectRows(j, space, type) };
@@ -111,7 +129,7 @@ export async function queryDefects(cfg: FeishuProjectConfig, space: FeishuSpace,
       fields = fields.filter(x => x !== m[1]);
       continue;
     }
-    return { error: err.replace(/^error=\w+,message=/, "").slice(0, 160) };
+    return { error: isTransient(err) ? netHint(err) : err.replace(/^error=\w+,message=/, "").slice(0, 160) };
   }
   return { error: "查询字段不匹配" };
 }
@@ -132,7 +150,7 @@ async function defectTypes(cfg: FeishuProjectConfig): Promise<{ list: Array<{ sp
     Array.from({ length: Math.min(4, sp.spaces.length) }, async () => {
       while (next < sp.spaces!.length) {
         const space = sp.spaces![next++];
-        const j = parseJson(await runMeegle(cfg, ["workitem", "meta-types", `--project-key=${space.key}`, "--format=json"], sig()));
+        const j = parseJson(await runMeegleRetry(cfg, ["workitem", "meta-types", `--project-key=${space.key}`, "--format=json"]));
         const types = findList(j)
           .filter(x => typeof x.type_key === "string" && typeof x.name === "string" && x.is_disable !== true && (x.type_key === "issue" || /缺陷|bug/i.test(x.name as string)))
           .map(x => ({ key: x.type_key as string, name: x.name as string }));

@@ -3,7 +3,7 @@ import os from "node:os";
 import path from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { DefectWatcher } from "../desktop/main/defects";
-import { dingtalkTransition, dingtalkTransitions, failed, feishuTransition, feishuTransitions, fetchDingtalkDefects, fetchFeishuDefects, parseDefectRows, parseDingtalkTasks, resetDefectMeta } from "../desktop/main/defects-source";
+import { dingtalkTransition, dingtalkTransitions, failed, feishuTransition, feishuTransitions, fetchDingtalkDefects, fetchFeishuDefects, isTransient, parseDefectRows, parseDingtalkTasks, resetDefectMeta, retryDelay } from "../desktop/main/defects-source";
 import { defectKey, isClosedStatus, type Defect, type DefectsResult } from "../desktop/shared/defects";
 
 const space = { name: "技术支持部", key: "pk1", simpleName: "wk-support" };
@@ -138,6 +138,43 @@ describe("缺陷：飞书拉取与流转（假 meegle）", () => {
     const r = await fetchFeishuDefects({ bin: path.join(dir, "不存在的命令") });
     expect(r.ok).toBe(false);
     expect(r.error).toBeTruthy();
+  });
+  it("服务端掐断连接（EOF）时自动重试；一直失败则给出网络不稳定的提示", async () => {
+    retryDelay.ms = 1;
+    const flaky = path.join(dir, "flaky.cjs");
+    const cnt = path.join(dir, "flaky.cnt");
+    fs.writeFileSync(cnt, "0");
+    fs.writeFileSync(
+      flaky,
+      `
+const fs = require("fs");
+const a = process.argv.slice(2);
+const out = o => console.log(JSON.stringify(o));
+const eof = () => { console.error('http request: Post "https://project.feishu.cn/mcp_server/v1": EOF'); process.exit(1); };
+if (a[0] === "user") out({ name_cn: "我" });
+else if (a[0] === "project") out({ projects: [{ name: "甲", project_key: "pa", simple_name: "a" }, { name: "技术委员会", project_key: "pb", simple_name: "b" }] });
+else if (a[1] === "meta-types") out({ list: [{ type_key: "issue", name: "缺陷" }] });
+else if (a[1] === "query") {
+  const pk = a.find(x => x.startsWith("--project-key=")).slice(14);
+  if (pk === "pb") eof();
+  const n = Number(fs.readFileSync(${JSON.stringify(cnt)}, "utf8")) + 1;
+  fs.writeFileSync(${JSON.stringify(cnt)}, String(n));
+  if (n === 1) eof();
+  out({ data: { "1": ${JSON.stringify([row({ id: 5, name: "重试后成功", status: "OPEN" })])} } });
+}
+else out({});
+`,
+    );
+    resetDefectMeta();
+    const r = await fetchFeishuDefects({ bin: process.execPath, binArgs: [flaky] });
+    expect(r.ok).toBe(true);
+    expect(r.items.map(x => x.title)).toEqual(["重试后成功"]);
+    expect(r.warnings).toHaveLength(1);
+    expect(r.warnings?.[0]).toContain("技术委员会");
+    expect(r.warnings?.[0]).toContain("网络不稳定");
+    expect(isTransient('Post "https://x": EOF')).toBe(true);
+    expect(isTransient("没有权限")).toBe(false);
+    retryDelay.ms = 600;
   });
   const d: Defect = { id: "1", source: "feishu", title: "x", status: "OPEN", spaceKey: "pk1", typeKey: "issue" };
   it("列出能流转的状态，带表单的标出来", async () => {

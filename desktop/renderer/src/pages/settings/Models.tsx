@@ -21,7 +21,13 @@ interface Draft {
   model: string;
   preset: string;
   command: string;
+  /** Cursor：思考强度（空 = 模型默认） */
+  effort: string;
+  /** Cursor：快速模式（空 = 模型默认，"1" 开，"0" 关） */
+  fast: string;
 }
+
+const fastOf = (v: unknown) => (v === true ? "1" : v === false ? "0" : "");
 
 export function Field({ label, hint, required, children }: { label: string; hint?: React.ReactNode; required?: boolean; children: React.ReactNode }) {
   return (
@@ -195,7 +201,7 @@ export function ProviderCard({
 }) {
   const type: string = conf.type;
   const envVar = envVarFor(name, conf.apiKey);
-  const initial: Draft = { apiKey: "", baseURL: conf.baseURL ?? "", model: conf.model ?? "", preset: conf.preset ?? "", command: conf.command ?? "" };
+  const initial: Draft = { apiKey: "", baseURL: conf.baseURL ?? "", model: conf.model ?? "", preset: conf.preset ?? "", command: conf.command ?? "", effort: conf.effort ?? "", fast: fastOf(conf.fast) };
   const [orig, setOrig] = useState<Draft>(initial);
   const [d, setD] = useState<Draft>(initial);
   const probe = useKeyProbe(type, d.baseURL, d.apiKey);
@@ -220,10 +226,11 @@ export function ProviderCard({
   }, [type, envVar, conf.apiKey]);
 
   // 外部配置变化（如在「配置文件」里手改）时同步
-  const sig = JSON.stringify([conf.baseURL, conf.model, conf.preset, conf.command]);
+  const sig = JSON.stringify([conf.baseURL, conf.model, conf.preset, conf.command, conf.effort, conf.fast]);
   useEffect(() => {
-    setOrig(o => ({ ...o, baseURL: conf.baseURL ?? "", model: conf.model ?? "", preset: conf.preset ?? "", command: conf.command ?? "" }));
-    setD(x => ({ ...x, baseURL: conf.baseURL ?? "", model: conf.model ?? "", preset: conf.preset ?? "", command: conf.command ?? "" }));
+    const synced = { baseURL: conf.baseURL ?? "", model: conf.model ?? "", preset: conf.preset ?? "", command: conf.command ?? "", effort: conf.effort ?? "", fast: fastOf(conf.fast) };
+    setOrig(o => ({ ...o, ...synced }));
+    setD(x => ({ ...x, ...synced }));
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [sig]);
 
@@ -275,6 +282,12 @@ export function ProviderCard({
       if (type !== "cli") {
         if (d.model) p.model = d.model;
         else if (type === "cursor-sdk") delete p.model;
+      }
+      if (type === "cursor-sdk") {
+        if (d.effort) p.effort = d.effort;
+        else delete p.effort;
+        if (d.fast) p.fast = d.fast === "1";
+        else delete p.fast;
       }
       if (type === "cli") {
         if (d.preset) p.preset = d.preset;
@@ -332,6 +345,27 @@ export function ProviderCard({
         <Field label="默认模型" required={modelRequired}>
           <ModelPicker value={d.model} onChange={v => set("model", v)} probe={probe} placeholder={type === "cursor-sdk" ? "composer-2" : "模型名称"} listId={name} reqKey="model" invalid={req.bad.includes("model")} />
         </Field>
+      )}
+
+      {type === "cursor-sdk" && (
+        <>
+          <Field label="思考强度" hint="越低想得越少、回得越快。对话觉得慢就选「低」或「中」；做复杂改动、排查难题再用「高」。只对支持该参数的模型生效。">
+            <select className="input" data-testid={`cursor-effort-${name}`} value={d.effort} onChange={e => set("effort", e.target.value)}>
+              <option value="">模型默认（Grok 4.7 是「高」）</option>
+              <option value="low">低（最快）</option>
+              <option value="medium">中</option>
+              <option value="high">高</option>
+              <option value="xhigh">超高（最慢）</option>
+            </select>
+          </Field>
+          <Field label="快速模式" hint="同样的模型出字更快，用量也更高。只对支持该参数的模型生效。">
+            <select className="input" data-testid={`cursor-fast-${name}`} value={d.fast} onChange={e => set("fast", e.target.value)}>
+              <option value="">模型默认</option>
+              <option value="1">开</option>
+              <option value="0">关</option>
+            </select>
+          </Field>
+        </>
       )}
 
       {type === "cli" && (

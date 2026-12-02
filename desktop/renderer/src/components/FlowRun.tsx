@@ -3,6 +3,7 @@ import { briefSegs, buildFlow, itemsSummary, segStats, toolArgLine, toolKind, ty
 import type { HarnessEvent } from "../../../shared/api";
 import { fmtMs } from "../lib/steps";
 import { repairFlatMarkdown } from "../lib/flatMarkdown";
+import { AskedCard } from "./AskCard";
 import { Icon } from "./Icon";
 import { Markdown } from "./Markdown";
 
@@ -68,9 +69,13 @@ function Seg({ seg, endAt, live, i }: { seg: FlowSeg; endAt: number; live: boole
   const [open, setOpen] = useState<boolean | undefined>(undefined);
   // 默认都折叠（运行中也一样）：事件流只看「说了什么 + 几步 + 多久」，要看细节再点开
   const isOpen = open ?? false;
-  const { steps, ms } = segStats(seg, endAt);
-  const sum = itemsSummary(seg.items);
-  const failed = seg.items.some(x => (x.kind === "tool" && x.status === "fail") || x.kind === "error");
+  // 向用户提的问题和他的回答不藏进「工作过程」，直接留在对话里；还在等回答的（运行中）由下面的作答表单显示
+  const isAsk = (x: FlowItem): x is Extract<FlowItem, { kind: "tool" }> => x.kind === "tool" && /(^|[_.-])ask_user$/.test(x.name);
+  const asks = seg.items.filter(isAsk).filter(x => x.status !== "running");
+  const rest = seg.items.filter(x => !isAsk(x) || x.status === "running");
+  const { steps, ms } = segStats({ ...seg, items: rest }, endAt);
+  const sum = itemsSummary(rest);
+  const failed = rest.some(x => (x.kind === "tool" && x.status === "fail") || x.kind === "error");
   return (
     <div className="ft-seg" data-testid="ft-seg">
       {hhmm(seg.at) && <div className="ft-time">{hhmm(seg.at)}</div>}
@@ -79,6 +84,9 @@ function Seg({ seg, endAt, live, i }: { seg: FlowSeg; endAt: number; live: boole
           <Markdown text={repairFlatMarkdown(seg.say)} />
         </div>
       )}
+      {asks.map((x, k) => (
+        <AskedCard key={`ask${k}`} args={x.arg} output={x.output} running={false} />
+      ))}
       {steps > 0 && (
         <>
           <button className="ft-group" aria-expanded={isOpen} onClick={() => setOpen(!isOpen)} data-testid="ft-group" data-i={i}>
@@ -102,7 +110,7 @@ function Seg({ seg, endAt, live, i }: { seg: FlowSeg; endAt: number; live: boole
           </button>
           {isOpen && (
             <div className="ft-items">
-              {seg.items.map((it, k) => (
+              {rest.map((it, k) => (
                 <Row key={k} it={it} />
               ))}
             </div>

@@ -15,6 +15,8 @@ import { WorkspacePicker } from "../components/WorkspacePicker";
 import { parseCfg } from "../lib/configEdit";
 import { ImageStrip, MsgImages } from "../components/ImageStrip";
 import { isImageFile, useImageAttach } from "../lib/useImageAttach";
+import { MsgPastes, PasteStrip } from "../components/PasteChips";
+import { type PasteRef, usePasteText } from "../lib/pasteText";
 import { RunSteps, ToolCard } from "../components/Steps";
 import { isRunning, type ChatStore, type Turn } from "../lib/chatStore";
 import { buildRunView, fmtMs } from "../lib/steps";
@@ -42,6 +44,7 @@ export function Chat({ state, store, onChanged, prefill }: { state: AppState; st
   const thread = useRef<HTMLDivElement>(null);
   const area = useRef<HTMLTextAreaElement>(null);
   const pics = useImageAttach();
+  const pasted = usePasteText();
 
   const turns = active?.turns ?? [];
   const running = isRunning(active);
@@ -112,13 +115,15 @@ export function Chat({ state, store, onChanged, prefill }: { state: AppState; st
 
   const send = (override?: string) => {
     const imgs = override === undefined ? pics.images : [];
-    const text = (override ?? input).trim() || (imgs.length ? "请看附图。" : "");
+    const pst = override === undefined ? pasted.pastes : [];
+    const text = (override ?? input).trim() || (pst.length ? "请看粘贴的文本。" : imgs.length ? "请看附图。" : "");
     if (!text) return;
     setInput("");
     pics.clear();
+    pasted.clear();
     // AI 还在运行：先排队，这一轮结束后自动发
-    if (running) return store.enqueue(text, onChanged, undefined, imgs);
-    void store.send(text, onChanged, undefined, imgs.length ? { images: imgs } : undefined);
+    if (running) return store.enqueue(text, onChanged, undefined, imgs, undefined, pst);
+    void store.send(text, onChanged, undefined, imgs.length || pst.length ? { ...(imgs.length ? { images: imgs } : {}), ...(pst.length ? { pastes: pst } : {}) } : undefined);
   };
 
   const insertPaths = (paths: string[]) => {
@@ -191,7 +196,7 @@ export function Chat({ state, store, onChanged, prefill }: { state: AppState; st
               </div>
             </div>
           ) : (
-            turns.map(t => (t.role === "user" ? <UserMsg key={t.id} id={t.id} text={t.text} images={t.images} /> : <AssistantMsg key={t.id} t={t} />))
+            turns.map(t => (t.role === "user" ? <UserMsg key={t.id} id={t.id} text={t.text} images={t.images} pastes={t.pastes} /> : <AssistantMsg key={t.id} t={t} />))
           )}
           {ask && <AskForm key={ask.id} req={ask} onSubmit={a => void store.answerAsk(ask.id, a)} />}
           <div ref={bottom} />
@@ -230,6 +235,7 @@ export function Chat({ state, store, onChanged, prefill }: { state: AppState; st
               </button>
             </div>
             <ImageStrip images={pics.images} error={pics.error} onRemove={pics.remove} />
+            <PasteStrip pastes={pasted.pastes} error={pasted.error} onRemove={pasted.remove} onBack={id => { const t = pasted.take(id); if (t) { setInput(v => (v && !/\s$/.test(v) ? v + "\n" : v) + t); area.current?.focus(); } }} />
             <textarea
               ref={area}
               data-testid="composer-input"
@@ -237,7 +243,10 @@ export function Chat({ state, store, onChanged, prefill }: { state: AppState; st
               style={{ minHeight: minH }}
               placeholder={running ? "运行中…回车排队，这一轮结束后自动发送；也可点右下角停止" : "给 Agent 一个任务、拖入文件引用路径，也可以直接粘贴图片（Enter 发送，Shift+Enter 换行）"}
               onChange={e => setInput(e.target.value)}
-              onPaste={pics.onPaste}
+              onPaste={e => {
+                pasted.onPaste(e);
+                if (!e.defaultPrevented) pics.onPaste(e);
+              }}
               onKeyDown={e => {
                 if (matches.length && !e.nativeEvent.isComposing) {
                   if (e.key === "ArrowDown" || e.key === "ArrowUp") {
@@ -274,7 +283,7 @@ export function Chat({ state, store, onChanged, prefill }: { state: AppState; st
                   <Icon name="stop" size={16} />
                 </button>
               ) : (
-                <button className="send" data-testid="send" onClick={() => send()} disabled={(!input.trim() && !pics.images.length) || !!info?.problem} title="发送">
+                <button className="send" data-testid="send" onClick={() => send()} disabled={(!input.trim() && !pics.images.length && !pasted.pastes.length) || !!info?.problem} title="发送">
                   <Icon name="send" size={17} strokeWidth={2.2} />
                 </button>
               )}
@@ -286,11 +295,12 @@ export function Chat({ state, store, onChanged, prefill }: { state: AppState; st
   );
 }
 
-export function UserMsg({ id, text, images }: { id?: string; text: string; images?: string[] }) {
+export function UserMsg({ id, text, images, pastes }: { id?: string; text: string; images?: string[]; pastes?: PasteRef[] }) {
   return (
     <div className="msg-u" {...(id ? { "data-turn": id } : {})}>
       <div className="msg-u-card">
         <MsgImages images={images} />
+        <MsgPastes pastes={pastes} />
         {text}
       </div>
     </div>

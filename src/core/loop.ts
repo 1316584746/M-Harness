@@ -2,6 +2,7 @@ import { ContextManager, truncate } from "./context";
 import { Guardrails, denyAll, type Approver } from "./guardrails";
 import type { Asker, Emit, HostTool, ModelAdapter, Msg, Provider, RunResult, Tool } from "./types";
 import { newRunId } from "./trace";
+import type { PausableDeadline } from "./deadline";
 
 export interface RunOptions {
   provider: Provider;
@@ -15,6 +16,8 @@ export interface RunOptions {
   maxSteps?: number;
   /** 整次运行的超时（毫秒） */
   timeoutMs?: number;
+  /** 可暂停的超时（等操作人回答 / 批准时不计时）；给了就用它，不再用 timeoutMs。创建者负责在运行结束后 dispose */
+  deadline?: PausableDeadline;
   guard?: Guardrails;
   approve?: Approver;
   /** 让 AI 能向操作人提问（ask_user 工具用） */
@@ -41,7 +44,7 @@ export async function run(opts: RunOptions): Promise<RunResult> {
   const runId = opts.runId ?? newRunId();
   emit({ type: "run_start", runId, provider: opts.provider.id, input: opts.input });
 
-  const signal = withTimeout(opts.signal, opts.timeoutMs);
+  const signal = withTimeout(opts.signal, opts.deadline ? undefined : opts.timeoutMs, opts.deadline);
   const result =
     opts.provider.kind === "model"
       ? await runAgent({ ...opts, model: opts.provider.adapter, emit, signal })
@@ -51,10 +54,11 @@ export async function run(opts: RunOptions): Promise<RunResult> {
 
 const userMsg = (o: { input: string; images?: string[] }): Msg => ({ role: "user", content: o.input, ...(o.images?.length ? { images: o.images } : {}) });
 
-function withTimeout(signal: AbortSignal | undefined, ms: number | undefined): AbortSignal {
+function withTimeout(signal: AbortSignal | undefined, ms: number | undefined, deadline?: PausableDeadline): AbortSignal {
   const sigs: AbortSignal[] = [];
   if (signal) sigs.push(signal);
-  if (ms && ms > 0) sigs.push(AbortSignal.timeout(ms));
+  if (deadline) sigs.push(deadline.signal);
+  else if (ms && ms > 0) sigs.push(AbortSignal.timeout(ms));
   if (!sigs.length) return new AbortController().signal;
   return sigs.length === 1 ? sigs[0] : AbortSignal.any(sigs);
 }

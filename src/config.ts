@@ -36,6 +36,10 @@ const ProviderCfg = z.discriminatedUnion("type", [
     type: z.literal("cursor-sdk"),
     apiKey: z.string().default(""),
     model: z.string().optional(),
+    /** 思考强度：low / medium 想得少、回得快；不填用模型默认档（Grok 4.7 默认 high） */
+    effort: z.enum(["low", "medium", "high", "xhigh"]).optional(),
+    /** 快速模式；不填用模型默认 */
+    fast: z.boolean().optional(),
   }),
 ]);
 
@@ -427,6 +431,6 @@ export function buildProvider(name: string, c: ProviderConfig): Provider {
     }
     case "cursor-sdk":
       needKey(name, c.apiKey);
-      return { kind: "agent", id: name, backend: cursorSdk({ id: name, apiKey: c.apiKey, model: c.model }) };
+      return { kind: "agent", id: name, backend: cursorSdk({ id: name, apiKey: c.apiKey, model: c.model, ...(c.effort ? { effort: c.effort } : {}), ...(c.fast !== undefined ? { fast: c.fast } : {}) }) };
   }
 }

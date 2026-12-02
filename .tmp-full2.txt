@@ -1,0 +1,85 @@
+﻿
+ RUN  v5.1.0 E:/M-Harness
+
+ 鉂?test/git-sync.test.ts (8 tests | 2 failed) 61527ms
+   鉂?鍩虹嚎鍒嗘敮鍚屾 (8)
+     脳 鏈夋湭鎻愪氦鐨勬敼鍔細鍏?stash 鏆傚瓨锛堝惈鏂版枃浠讹級鍐嶅垏鍒板熀绾垮垎鏀紝鍘熷垎鏀笂 stash pop 鑳芥仮澶?17144ms
+     脳 鏈夋湭鎻愪氦鐨勬敼鍔ㄣ€佸熀绾垮垎鏀張鍒囦笉杩囧幓锛氭敼鍔ㄦ斁鍥炲師澶勶紝涓嶇暀鍦?stash 閲?10592ms
+ 鉂?test/diff-stat.test.ts (4 tests | 2 failed) 46439ms
+   鉂?浠诲姟椤点€屾敼鍔ㄣ€嶇粺璁?(4)
+     脳 鍩虹嚎鍒嗘敮娌￠厤 / 閰嶉敊锛氳嚜鍔ㄦ壘 main 绛夛紝鎻愪氦浜嗕篃涓嶆槸 0 15022ms
+     脳 鐩存帴鍦ㄥ熀绾垮垎鏀笂鎻愪氦銆佽繕娌℃帹閫侊細鐩稿杩滅鍩虹嚎绠?15009ms
+ 鉂?test/branch-picker.test.ts (5 tests | 5 skipped) 50253ms
+node.exe : 
+所在位置 行:1 字符: 1
++ & "D:\Program Files/node.exe" "D:\Program Files/node_modules/npm/bin/ ...
++ ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+    + CategoryInfo          : NotSpecified: (:String) [], RemoteException
+    + FullyQualifiedErrorId : NativeCommandError
+ 
+鈳幆鈳幆鈳幆 Failed Suites 1 鈳幆鈳幆鈳幆鈳?
+ FAIL  test/branch-picker.test.ts [ test/branch-picker.test.ts ]
+Error: Hook timed out in 10000ms.
+If this is a long-running hook, pass a timeout value as the last argument or configure it globally with "hookTimeout".
+ 鉂?test/branch-picker.test.ts:12:1
+     10| const git = (cwd: string, ...a: string[]) => spawnSync("git", ["-c", "鈥?     11|
+     12| beforeAll(() => {
+       | ^
+     13|   base = fs.mkdtempSync(path.join(os.tmpdir(), "branchpick-"));
+     14|   const bare = path.join(base, "remote.git");
+
+鈳幆鈳幆鈳幆鈳幆鈳幆鈳幆鈳幆鈳幆鈳幆鈳幆鈳幆鈳幆[1/5]鈳?
+
+鈳幆鈳幆鈳幆鈳?Failed Tests 4 鈳幆鈳幆鈳幆鈳?
+ FAIL  test/diff-stat.test.ts > 浠诲姟椤点€屾敼鍔ㄣ€嶇粺璁?> 鍩虹嚎鍒嗘敮娌￠厤 / 閰嶉敊锛氳嚜鍔ㄦ壘 main 绛夛紝鎻愪氦浜嗕篃涓嶆槸 0
+Error: Test timed out in 15000ms.
+If this is a long-running test, pass a timeout value as the last argument or configure it globally with "testTimeout".
+ 鉂?test/diff-stat.test.ts:42:3
+     40|   });
+     41|
+     42|   it("鍩虹嚎鍒嗘敮娌￠厤 / 閰嶉敊锛氳嚜鍔ㄦ壘 main 绛夛紝鎻愪氦浜嗕篃涓嶆槸 0", async () => {
+       |   ^
+     43|     const dir = fs.mkdtempSync(path.join(os.tmpdir(), "mh-diff-"));
+     44|     git(dir, "init", "-b", "main");
+
+鈳幆鈳幆鈳幆鈳幆鈳幆鈳幆鈳幆鈳幆鈳幆鈳幆鈳幆鈳幆[2/5]鈳?
+ FAIL  test/diff-stat.test.ts > 浠诲姟椤点€屾敼鍔ㄣ€嶇粺璁?> 鐩存帴鍦ㄥ熀绾垮垎鏀笂鎻愪氦銆佽繕娌℃帹閫侊細鐩稿杩滅鍩虹嚎绠?Error: Test timed out in 15000ms.
+If this is a long-running test, pass a timeout value as the last argument or configure it globally with "testTimeout".
+ 鉂?test/diff-stat.test.ts:55:3
+     53|   });
+     54|
+     55|   it("鐩存帴鍦ㄥ熀绾垮垎鏀笂鎻愪氦銆佽繕娌℃帹閫侊細鐩稿杩滅鍩虹嚎绠?, async () => {
+       |   ^
+     56|     const root = fs.mkdtempSync(path.join(os.tmpdir(), "mh-diff-"));
+     57|     const remote = path.join(root, "r.git");
+
+鈳幆鈳幆鈳幆鈳幆鈳幆鈳幆鈳幆鈳幆鈳幆鈳幆鈳幆鈳幆[3/5]鈳?
+ FAIL  test/git-sync.test.ts > 鍩虹嚎鍒嗘敮鍚屾 > 鏈夋湭鎻愪氦鐨勬敼鍔細鍏?stash 鏆傚瓨锛堝惈鏂版枃浠讹級鍐嶅垏鍒板熀绾垮垎鏀紝鍘熷垎鏀笂 stash pop 鑳芥仮澶?Error: Tes
+t timed out in 15000ms.
+If this is a long-running test, pass a timeout value as the last argument or configure it globally with "testTimeout".
+ 鉂?test/git-sync.test.ts:63:3
+     61|   });
+     62|
+     63|   it("鏈夋湭鎻愪氦鐨勬敼鍔細鍏?stash 鏆傚瓨锛堝惈鏂版枃浠讹級鍐嶅垏鍒板熀绾垮垎鏀紝鍘熷垎鏀笂 stash pop 鑳芥仮澶?, async () =>鈥?       |   ^
+     64|     git(work, "switch", "-c", "feature/x");
+     65|     fs.writeFileSync(path.join(work, "a.txt"), "dirty\n");
+
+鈳幆鈳幆鈳幆鈳幆鈳幆鈳幆鈳幆鈳幆鈳幆鈳幆鈳幆鈳幆[4/5]鈳?
+ FAIL  test/git-sync.test.ts > 鍩虹嚎鍒嗘敮鍚屾 > 鏈夋湭鎻愪氦鐨勬敼鍔ㄣ€佸熀绾垮垎鏀張鍒囦笉杩囧幓锛氭敼鍔ㄦ斁鍥炲師澶勶紝涓嶇暀鍦?stash 閲?Error: Hook timed out in 
+10000ms.
+If this is a long-running hook, pass a timeout value as the last argument or configure it globally with "hookTimeout".
+ 鉂?test/git-sync.test.ts:24:1
+     22| let other: string; // 鍙︿竴涓汉鐨勫厠闅嗭紝鐢ㄦ潵寰€杩滅鎺ㄦ柊鎻愪氦
+     23|
+     24| beforeEach(() => {
+       | ^
+     25|   const root = fs.mkdtempSync(path.join(os.tmpdir(), "gitsync-"));
+     26|   roots.push(root);
+
+鈳幆鈳幆鈳幆鈳幆鈳幆鈳幆鈳幆鈳幆鈳幆鈳幆鈳幆鈳幆[5/5]鈳?
+
+ Test Files  3 failed | 4 passed (7)
+      Tests  4 failed | 61 passed | 5 skipped (70)
+   Start at  10:46:37
+   Duration  247.08s (tests 99%, import 1%)
+

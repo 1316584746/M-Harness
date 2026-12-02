@@ -1,5 +1,6 @@
 import { useState } from "react";
 import type { AskRequest } from "../../../shared/api";
+import { parseAsked } from "../lib/askParse";
 import { Icon } from "./Icon";
 
 type Answers = Array<{ id: string; picked: string[]; text?: string }>;
@@ -94,15 +95,10 @@ export function AskForm({ req, onSubmit }: { req: AskRequest; onSubmit: (answers
     </div>
   );
 }
+
 /** 问答结束后留在对话里的记录：「已回答 N 个问题」+ 每个问题和回答 */
 export function AskedCard({ args, output, running }: { args: unknown; output?: string; running: boolean }) {
-  const asked = ((args as { questions?: Array<{ question?: string }> } | undefined)?.questions ?? []).map(q => String(q?.question ?? ""));
-  let result: { answered?: boolean; answers?: Array<{ question?: string; answer?: string }> } | undefined;
-  try {
-    result = output ? JSON.parse(output) : undefined;
-  } catch {
-    /* 不是预期格式就按没有结果处理 */
-  }
+  const { asked, result } = parseAsked(args, output);
   const answers = result?.answers ?? [];
   const state = running ? "wait" : result?.answered === false ? "skip" : result?.answered ? "done" : "none";
   const title = state === "wait" ? `等待你回答 ${asked.length} 个问题` : state === "skip" ? "已跳过提问" : state === "done" ? `已回答 ${answers.length} 个问题` : `提了 ${asked.length} 个问题`;

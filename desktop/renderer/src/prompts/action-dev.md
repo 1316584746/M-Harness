@@ -45,6 +45,7 @@
    2. `checkout --detach origin/<联调分支>`。
    3. `merge --no-ff <feature> -m "merge <feature> into <联调分支>（联调）"`。
    4. **没冲突**：`push origin HEAD:refs/heads/<联调分支>`（目标写全名，避免和同名标签歧义）。推完记下 `rev-parse HEAD`，再 `checkout <feature>` 回到 feature。平台一般会把这个 MR 自动标成「已合并」。
+      - **推送成功就是成功，不要再追加核对**：push 返回成功（退出码 0、没有被拒）就算推上去了，不要再跑 `ls-remote`、`reflog`、`branch --list`、对比 `origin/<联调分支>` 之类的复查——这些每一步都要等模型往返，很慢，也不会改变结论。输出里出现 `Everything up-to-date` 也别起疑：用上一步的 `rev-parse HEAD` 当 HEAD 即可。
       - push 被拒（别人刚推过，non-fast-forward）：先 `checkout <feature>` 回来，告诉用户重跑联调，**绝不强推**。
    5. **有冲突**：不要先 push，走下面「冲突处理」。
 
@@ -59,7 +60,7 @@
 
 ### 4. 收尾自检并写产物
 
-- 确认每个仓都已经回到 feature 分支（没停在游离 HEAD）、没有创建本地联调分支（`branch --show-current`、`status` 看一眼）。
+- 确认每个仓都已经回到 feature 分支（没停在游离 HEAD）、没有创建本地联调分支：**每个仓只跑一次** `git branch --show-current; git status -sb`（一条命令）就够，不要再拆成好几条去查别的。
 - 最后一条回复就是联调记录：
 
 ```markdown

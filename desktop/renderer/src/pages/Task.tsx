@@ -19,6 +19,8 @@ import { AskForm } from "../components/AskCard";
 import { QueuedList } from "../components/QueuedList";
 import { ImageStrip, MsgImages } from "../components/ImageStrip";
 import { useImageAttach } from "../lib/useImageAttach";
+import { MsgPastes, PasteStrip } from "../components/PasteChips";
+import { usePasteText } from "../lib/pasteText";
 import { useStickBottom } from "../lib/useStickBottom";
 import { isRunning, type ChatStore, type StepRef, type Turn } from "../lib/chatStore";
 import { blockedSteps, branchNote, composeStep, visibleSteps } from "../lib/actionSteps";
@@ -333,14 +335,17 @@ export function TaskPage({
     el.style.height = Math.min(Math.max(el.scrollHeight, 64), 220) + "px";
   }, [input]);
   const pics = useImageAttach();
+  const pasted = usePasteText();
   const send = (override?: string, o?: { fresh?: boolean; step?: StepRef; extra?: string }) => {
     const { extra, ...opts } = o ?? {};
     const imgs = override === undefined ? pics.images : [];
-    const text = (override ?? input).trim() || (imgs.length ? "请看附图。" : "");
+    const pst = override === undefined ? pasted.pastes : [];
+    const text = (override ?? input).trim() || (pst.length ? "请看粘贴的文本。" : imgs.length ? "请看附图。" : "");
     if (!text) return;
     if (override === undefined) {
       setInput("");
       pics.clear();
+      pasted.clear();
       chainRef.current = 0;
       advRef.current = null; // 用户中途发了新消息：之前登记的自动推进作废
       setAdvNote("");
@@ -350,8 +355,8 @@ export function TaskPage({
     // extra：只发给 AI、不存进对话记录的附加内容（比如这一步已有的产物）
     const runInput = extra ? `${base ?? text}\n\n${extra}` : base;
     // AI 还在运行：先排队，这一轮结束后自动发
-    if (running) chat.enqueue(text, onChanged, runInput, imgs, opts.step);
-    else void chat.send(text, onChanged, runInput, { ...opts, ...(imgs.length ? { images: imgs } : {}) });
+    if (running) chat.enqueue(text, onChanged, runInput, imgs, opts.step, pst);
+    else void chat.send(text, onChanged, runInput, { ...opts, ...(imgs.length ? { images: imgs } : {}), ...(pst.length ? { pastes: pst } : {}) });
     tasks.update(task.id, { ctxSent: sigOf(task) });
   };
   /** 推进到下一步。「进行开发」先基于基线分支把开发分支（feature-需求名称-日期）建好、切过去，再让 AI 开工 */
@@ -426,7 +431,7 @@ export function TaskPage({
       digest || "（上次没有留下可用的进度，只能重新开始，但请更快地定位，不要整仓遍历。）",
     ].join("\n");
     const up = r.user.step ? upstreamBlock(rounds, r.user.step.id, r.user.step.name) : undefined;
-    void chat.send(r.user.text, onChanged, `${preamble(task, repos, state.larkBound)}\n\n${r.user.text}${up ? `\n\n${up}` : ""}\n\n${note}`, { ...(r.user.images?.length ? { images: r.user.images } : {}), ...(r.user.step ? { step: r.user.step } : {}) });
+    void chat.send(r.user.text, onChanged, `${preamble(task, repos, state.larkBound)}\n\n${r.user.text}${up ? `\n\n${up}` : ""}\n\n${note}`, { ...(r.user.images?.length ? { images: r.user.images } : {}), ...(r.user.pastes?.length ? { pastes: r.user.pastes } : {}), ...(r.user.step ? { step: r.user.step } : {}) });
     tasks.update(task.id, { ctxSent: sigOf(task) });
   };
   const attach = async (kind: "file" | "folder") => {
@@ -650,7 +655,8 @@ export function TaskPage({
               {/* 左边只放阶段产物（比如方案设计生成后的内容）；思考、工具调用这些过程在右侧事件流里 */}
               <div className="out-body" data-testid="out-body">
                 {cur.ai && (cur.ai.status === "error" || cur.ai.status === "aborted") ? (
-                  <RunFailure text={cur.ai.text ?? ""} aborted={cur.ai.status === "aborted"} onRetry={!running && cur.n === lastRound?.n ? () => retry(cur) : undefined} />
+                  // 失败 / 中断的提示和「继续」按钮只在右侧事件流里显示，左边不重复
+                  <div className="out-empty">这一轮没有产出，详情见右侧事件流</div>
                 ) : cur.ai?.text ? (
                   <Markdown text={repairFlatMarkdown(cur.ai.text)} />
                 ) : cur.ai?.status === "running" ? null : (
@@ -738,6 +744,7 @@ export function TaskPage({
                       : short(r.user.text, 160)}
                     {r.ai?.startedAt ? <em className="flow-at">#{r.n} · {new Date(r.ai.startedAt).toLocaleTimeString("zh-CN", { hour: "2-digit", minute: "2-digit", hour12: false })}</em> : null}
                     <MsgImages images={r.user.images} />
+                    <MsgPastes pastes={r.user.pastes} />
                   </div>
                   {r.ai && (
                     <div className="flow-proc" data-testid="flow-proc">
@@ -781,6 +788,7 @@ export function TaskPage({
             <div className="composer" data-testid="task-composer">
               <div className="composer-grip" data-testid="task-input-grip" title="拖动调整输入框高度" onMouseDown={startInputResize} />
               <ImageStrip images={pics.images} error={pics.error} onRemove={pics.remove} />
+              <PasteStrip pastes={pasted.pastes} error={pasted.error} onRemove={pasted.remove} onBack={id => { const t = pasted.take(id); if (t) { setInput(v => (v && !/\s$/.test(v) ? v + "\n" : v) + t); area.current?.focus(); } }} />
               <textarea
                 ref={area}
                 data-testid="task-input"
@@ -789,7 +797,10 @@ export function TaskPage({
                 value={input}
                 placeholder={running ? "运行中…回车排队，这一轮结束后自动发送；也可点右下角停止" : "想改、想问、拖入文件引用路径，也可以直接粘贴图片（Enter 发送，Shift+Enter 换行）"}
                 onChange={e => setInput(e.target.value)}
-                onPaste={pics.onPaste}
+                onPaste={e => {
+                  pasted.onPaste(e);
+                  if (!e.defaultPrevented) pics.onPaste(e);
+                }}
                 onKeyDown={e => {
                   if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) {
                     e.preventDefault();
@@ -818,7 +829,7 @@ export function TaskPage({
                       <Icon name="stop" size={19} />
                     </button>
                   ) : (
-                    <button className="send" data-testid="task-send" title="发送" onClick={() => send()} disabled={(!input.trim() && !pics.images.length) || !!info?.problem}>
+                    <button className="send" data-testid="task-send" title="发送" onClick={() => send()} disabled={(!input.trim() && !pics.images.length && !pasted.pastes.length) || !!info?.problem}>
                       <Icon name="send" size={20} strokeWidth={2.2} />
                     </button>
                   )}

@@ -1,6 +1,7 @@
 import path from "node:path";
 import { ProviderRegistry, type HarnessConfig } from "./config";
 import { ContextManager } from "./core/context";
+import { PausableDeadline } from "./core/deadline";
 import { Guardrails, approveAll, denyAll, type Approver } from "./core/guardrails";
 import { run } from "./core/loop";
 import { createJsonlTrace, fanout, newRunId } from "./core/trace";
@@ -50,6 +51,8 @@ export interface TaskRequest {
   model?: string;
   /** 本次不提供给模型的工具名 */
   disabledTools?: string[];
+  /** 不给外部 Agent 挂插件工具（插件中心里启用的 GitLab / SSH / xxl-job 等）：用不到它们的步骤别让几十个工具说明拖慢每一步 */
+  noPlugins?: boolean;
   /** 外部 Agent 的会话标识（任务 / 对话 id）：同一个值会续接同一个 Agent，不用每一步从头探索 */
   sessionKey?: string;
   /** 开全新上下文：不续接旧 Agent */
@@ -139,7 +142,7 @@ export class Runtime {
     const trace = createJsonlTrace(path.resolve(this.config.traceDir), runId);
     const emit = fanout(trace.emit, req.emit);
 
-    const approve =
+    const approveRaw =
       req.approve ?? (mode === "channel" && !req.guest && this.config.channels.autoApprove ? approveAll : denyAll);
 
     const root = req.workspace ? path.resolve(req.workspace) : this.workspace;
@@ -151,7 +154,12 @@ export class Runtime {
     // 外部 Agent 自己没有「插件中心」里的工具：把用户允许 AI 用的插件工具作为自定义工具挂给它（走本软件护栏：写操作要批准）
     const guard = this.guardFor(mode, req.guest);
     const signal = req.signal ?? new AbortController().signal;
-    const pluginTools = provider.kind === "agent" ? (this.extra?.tools() ?? []).filter(t => !req.disabledTools?.includes(t.name)) : [];
+    // 整次运行的超时：AI 等操作人回答问题 / 批准写操作的时间不算（否则人离开一会儿回来就是「运行超时」）
+    const timeoutMs = (provider.kind === "model" ? this.config.limits.timeoutSec : Math.max(this.config.limits.timeoutSec, this.config.limits.agentTimeoutSec)) * 1000;
+    const deadline = new PausableDeadline(timeoutMs);
+    const approve: Approver = deadline.wrap(approveRaw);
+    const ask: Asker | undefined = req.ask && deadline.wrap(req.ask);
+    const pluginTools = provider.kind === "agent" && !req.noPlugins ? (this.extra?.tools() ?? []).filter(t => !req.disabledTools?.includes(t.name)) : [];
     // 外部 Agent 自己有终端能跑 git，但它没法读仓库的分支约定、也没有托管平台令牌：把 git_repos（读）和 git_mr（建合并请求）挂给它，直接执行（建 MR 不改代码，推送前用户已确认过）
     const gitHost: Record<string, HostTool> = {};
     if (provider.kind === "agent" && mode === "local" && !req.guest) {
@@ -163,16 +171,17 @@ export class Runtime {
           execute: async args => {
             const parsed = t.schema.safeParse(args ?? {});
             if (!parsed.success) return `参数错误：${parsed.error.message}`;
-            return t.run(parsed.data, { signal, root, ask: req.ask }).catch(e => `工具异常：${e?.message ?? e}`);
+            return t.run(parsed.data, { signal, root, ask }).catch(e => `工具异常：${e?.message ?? e}`);
           },
         };
       }
     }
-    const hostTools = provider.kind === "agent" ? { ...toHostTools(pluginTools, { guard, approve, root, signal, ask: req.ask, emit }), ...gitHost, ...(req.hostTools ?? {}) } : undefined;
+    const hostTools = provider.kind === "agent" ? { ...toHostTools(pluginTools, { guard, approve, root, signal, ask, emit }), ...gitHost, ...(req.hostTools ?? {}) } : undefined;
     const pluginNote = pluginTools.length ? `【插件工具】你可以直接调用名字以 plugin__ 开头的工具，它们是用户在「插件中心」里允许你用的插件能力（${[...new Set(pluginTools.map(t => t.name.split("__")[1]))].join("、")}）。用户让你操作这些插件对应的东西（查数据库、发 HTTP 请求、连服务器等）时，优先用它们，不要自己去装客户端或另找办法；写操作会弹窗让用户批准。` : undefined;
     const system = [req.system ?? this.config.system, buildRulesSection(this.config.rules, root), skillsPrompt(skills), customOfficePrompt(this.config.office), safety, req.ask ? askGuidePrompt() : undefined, pluginNote].filter(Boolean).join("\n\n");
 
     const result = await run({
+      deadline,
       provider,
       tools: req.disabledTools?.length ? baseTools.filter(t => !req.disabledTools!.includes(t.name)) : baseTools,
       system,
@@ -180,10 +189,10 @@ export class Runtime {
       images: req.images,
       history: req.history,
       maxSteps: this.config.limits.maxSteps,
-      timeoutMs: (provider.kind === "model" ? this.config.limits.timeoutSec : Math.max(this.config.limits.timeoutSec, this.config.limits.agentTimeoutSec)) * 1000,
+      timeoutMs,
       guard,
       approve,
-      ask: req.ask,
+      ask,
       ...(hostTools && Object.keys(hostTools).length ? { hostTools } : {}),
       context: new ContextManager({ maxTokens: this.config.limits.contextTokens }, emit),
       emit,
@@ -193,7 +202,7 @@ export class Runtime {
       sessionKey: req.sessionKey,
       freshSession: req.freshSession,
       toolBudget: req.toolBudget,
-    });
+    }).finally(() => deadline.dispose());
     return { ...result, runId, traceFile: trace.file, provider: providerName };
   }
 }

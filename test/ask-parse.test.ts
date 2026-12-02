@@ -1,0 +1,48 @@
+import { describe, expect, it } from "vitest";
+import { parseAsked } from "../desktop/renderer/src/lib/askParse";
+import { buildFlow } from "../desktop/renderer/src/lib/flow";
+
+const p = (line: string, kind?: string) => ({ type: "agent_progress", line, ...(kind ? { kind } : {}) }) as any;
+
+describe("parseAsked", () => {
+  it("完整对象：取出问题和回答", () => {
+    const r = parseAsked({ questions: [{ question: "合进哪个分支？" }] }, JSON.stringify({ answered: true, answers: [{ question: "合进哪个分支？", answer: "master" }] }));
+    expect(r.asked).toEqual(["合进哪个分支？"]);
+    expect(r.result?.answers?.[0].answer).toBe("master");
+  });
+
+  it("事件流里被截断 / 转义的文本也能抠出回答", () => {
+    const args = '{"questions":[{"id":"q1","question":"确认合进 master 并推送远端？","options":[{"id":"y","label":"确认"}';
+    const out = '{"answered":true,"answers":[{"question":"确认合进 master 并推送远端？","answer":"确认"}]}';
+    const r = parseAsked(args, out);
+    expect(r.asked).toEqual(["确认合进 master 并推送远端？"]);
+    expect(r.result?.answered).toBe(true);
+    expect(r.result?.answers).toEqual([{ question: "确认合进 master 并推送远端？", answer: "确认" }]);
+  });
+
+  it("结果包了一层 content[].text 时先剥开", () => {
+    const inner = JSON.stringify({ answered: true, answers: [{ question: "Q", answer: "A" }] });
+    const r = parseAsked("{}", JSON.stringify({ content: [{ type: "text", text: inner }] }));
+    expect(r.result?.answers).toEqual([{ question: "Q", answer: "A" }]);
+  });
+
+  it("用户跳过：answered=false", () => {
+    expect(parseAsked("{}", '{"answered":false}').result?.answered).toBe(false);
+  });
+});
+
+describe("事件流里的提问", () => {
+  it("ask_user 的调用和结果合并成一项，带上输出", () => {
+    const segs = buildFlow(
+      [
+        p('🔧 custom-user-tools_ask_user {"questions":[{"question":"选哪个？"}]}', "tool"),
+        p('   ✓ custom-user-tools_ask_user → {"answered":true,"answers":[{"question":"选哪个？","answer":"B"}]}', "tool"),
+      ],
+      undefined,
+    );
+    const tool = segs[0].items[0] as any;
+    expect(tool.status).toBe("ok");
+    const r = parseAsked(tool.arg, tool.output);
+    expect(r.result?.answers?.[0].answer).toBe("B");
+  });
+});

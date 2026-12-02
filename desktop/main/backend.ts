@@ -1435,6 +1435,7 @@ export class Backend {
         disabledTools: req.disabledTools,
         ...(req.sessionKey ? { sessionKey: req.sessionKey, freshSession: !!req.fresh } : {}),
         ...(req.toolBudget ? { toolBudget: req.toolBudget } : {}),
+        ...(req.noPlugins ? { noPlugins: true } : {}),
         mode: "local",
         signal: ac.signal,
         approve: g ? q => this.groupGate.ask(g.msg.conversationId, g.msg.userId, approvalPrompt(q), t => g.msg.reply(t), g.msg.approvalCard) : ({ tool, args, reason }) => this.askApproval(req.runKey, tool, args, reason),

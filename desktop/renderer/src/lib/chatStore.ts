@@ -1,7 +1,8 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { AppState, AskRequest, FileChangeDTO, HarnessEvent, Msg } from "../../../shared/api";
 import { api } from "../api";
-import { toolBudgetFor } from "./budget";
+import { skipPluginsFor, toolBudgetFor } from "./budget";
+import { type PasteRef, pasteBlock } from "./pasteText";
 
 /** 运行中按回车排队的消息 */
 export interface QueuedMsg {
@@ -9,6 +10,8 @@ export interface QueuedMsg {
   onFinished?: () => void;
   runInput?: string;
   images?: string[];
+  /** 粘贴的大段文本（已收成 .txt 文件） */
+  pastes?: PasteRef[];
   /** 这条是「推进任务」里选的哪一步（任务页按步骤分开存产物用） */
   step?: StepRef;
 }
@@ -25,6 +28,8 @@ export interface Turn {
   text: string;
   /** 用户这条消息附带的图片（本机文件路径） */
   images?: string[];
+  /** 用户这条消息附带的粘贴文本文件（对话里只显示文件卡片，全文发送时才读出来给模型） */
+  pastes?: PasteRef[];
   /** 用户消息：是从「推进任务」选某一步发出的，产物按这个分开放；自由输入的没有 */
   step?: StepRef;
   provider?: string;
@@ -110,20 +115,42 @@ export function useChatStore(state: AppState, storageKey = KEY) {
       } catch {
         /* 配额满了就算了 */
       }
-    }, 400);
+    }, sessions.some(s => isRunning(s)) ? 4000 : 400); // 运行中事件很密，存档要序列化全部会话，别在流式输出时频繁做
     return () => clearTimeout(t);
   }, [sessions, storageKey]);
 
   // 运行事件按 runKey 归到对应会话，切到别的会话也不丢
-  useEffect(
-    () =>
-      api.onRunEvent((key, event) => {
-        setSessions(ss =>
-          ss.map(s => (s.turns.some(t => t.id === key) ? { ...s, turns: s.turns.map(t => (t.id === key ? { ...t, events: [...t.events, event], times: [...(t.times ?? []), Date.now()] } : t)) } : s)),
-        );
-      }),
-    [],
-  );
+  // 模型一个字一个字地吐，每个字都是一条事件：逐条 setState 会每次都复制整个事件数组并重渲染整页，
+  // 所以先攒起来，每 ~60ms 合成一次更新（到达时间仍按每条事件各自记）
+  const pending = useRef(new Map<string, Array<{ event: HarnessEvent; at: number }>>());
+  const pendingTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const flushEvents = useRef(() => {});
+  flushEvents.current = () => {
+    if (pendingTimer.current) clearTimeout(pendingTimer.current);
+    pendingTimer.current = null;
+    const batch = pending.current;
+    if (!batch.size) return;
+    pending.current = new Map();
+    setSessions(ss =>
+      ss.map(s =>
+        s.turns.some(t => batch.has(t.id))
+          ? { ...s, turns: s.turns.map(t => { const b = batch.get(t.id); return b ? { ...t, events: [...t.events, ...b.map(x => x.event)], times: [...(t.times ?? []), ...b.map(x => x.at)] } : t; }) }
+          : s,
+      ),
+    );
+  };
+  useEffect(() => {
+    const off = api.onRunEvent((key, event) => {
+      const list = pending.current.get(key);
+      if (list) list.push({ event, at: Date.now() });
+      else pending.current.set(key, [{ event, at: Date.now() }]);
+      if (!pendingTimer.current) pendingTimer.current = setTimeout(() => flushEvents.current(), 60);
+    });
+    return () => {
+      off();
+      flushEvents.current();
+    };
+  }, []);
 
   // 在设置里换了全局使用的 Agent：新对话默认跟随（已有对话保持各自的选择）
   const lastDefault = useRef(state.defaultProvider);
@@ -176,7 +203,7 @@ export function useChatStore(state: AppState, storageKey = KEY) {
   );
 
   const send = useCallback(
-    async (text: string, onFinished?: () => void, runInput?: string, opts?: { fresh?: boolean; images?: string[]; step?: StepRef; sid?: string; groupReq?: string }) => {
+    async (text: string, onFinished?: () => void, runInput?: string, opts?: { fresh?: boolean; images?: string[]; pastes?: PasteRef[]; step?: StepRef; sid?: string; groupReq?: string }) => {
       // sid：指定发到哪个对话（飞书群里的消息要进任务自己的对话，不管当前打开的是哪个）；groupReq：这一轮是群里问的，结果由主进程回复到群里
       const cur = ref.current.find(s => s.id === (opts?.sid ?? activeId));
       if (isRunning(cur)) return;
@@ -189,7 +216,7 @@ export function useChatStore(state: AppState, storageKey = KEY) {
       // fresh：这一轮不带之前的对话（开全新上下文），跑完后后续轮次接着这一轮继续
       const history = opts?.fresh ? [] : (cur?.history ?? []);
       const newTurns: Turn[] = [
-        { id: uid(), role: "user", text, events: [], ...(opts?.images?.length ? { images: opts.images } : {}), ...(opts?.step ? { step: opts.step } : {}) },
+        { id: uid(), role: "user", text, events: [], ...(opts?.images?.length ? { images: opts.images } : {}), ...(opts?.pastes?.length ? { pastes: opts.pastes } : {}), ...(opts?.step ? { step: opts.step } : {}) },
         { id: key, role: "assistant", text: "", provider: prov, events: [], times: [], startedAt: Date.now(), status: "running" },
       ];
       if (cur) {
@@ -206,12 +233,14 @@ export function useChatStore(state: AppState, storageKey = KEY) {
       const mirrorTitle = [cur?.title && (cur.turns.length > 0 || cur.fixedTitle) ? cur.title : text.replace(/\s+/g, " ").slice(0, 40), opts?.step?.name].filter(Boolean).join(" · ");
       let r: Awaited<ReturnType<typeof api.run>>;
       try {
-        r = await api.run({ runKey: key, ...(opts?.groupReq ? { groupReq: opts.groupReq } : { mirror: { title: mirrorTitle, question: text } }), input: runInput ?? text, images: opts?.images?.length ? opts.images : undefined, provider: prov, history, workspace: ws, model: mdl, disabledTools: off.length ? off : undefined, sessionKey: sid, ...(opts?.fresh ? { fresh: true } : {}), ...(toolBudgetFor(opts?.step?.id) ? { toolBudget: toolBudgetFor(opts?.step?.id) } : {}) });
+        const input = (runInput ?? text) + pasteBlock(opts?.pastes);
+        r = await api.run({ runKey: key, ...(opts?.groupReq ? { groupReq: opts.groupReq } : { mirror: { title: mirrorTitle, question: text } }), input, images: opts?.images?.length ? opts.images : undefined, provider: prov, history, workspace: ws, model: mdl, disabledTools: off.length ? off : undefined, sessionKey: sid, ...(opts?.fresh ? { fresh: true } : {}), ...(toolBudgetFor(opts?.step?.id) ? { toolBudget: toolBudgetFor(opts?.step?.id) } : {}), ...(skipPluginsFor(opts?.step?.id) ? { noPlugins: true } : {}) });
       } catch (e: any) {
         // 主进程那边崩了 / 通道断了：不能让这一轮永远停在「运行中」，按失败处理并给出原因
         r = { reason: "error", text: "", error: `和后台的连接出问题了：${e?.message ?? e}`, steps: 0, tokens: 0, messages: history, traceFile: "", runId: "" } as Awaited<ReturnType<typeof api.run>>;
       }
       const status = r.reason === "final" ? "done" : r.reason === "aborted" ? "aborted" : "error";
+      flushEvents.current(); // 还攒着的事件先落进去，再标记这一轮结束
       setSessions(ss =>
         ss.map(s =>
           s.id !== sid
@@ -276,8 +305,8 @@ export function useChatStore(state: AppState, storageKey = KEY) {
   const [queues, setQueues] = useState<Record<string, QueuedMsg[]>>({});
   const queued = activeId ? (queues[activeId] ?? []) : [];
   const enqueue = useCallback(
-    (text: string, onFinished?: () => void, runInput?: string, images?: string[], step?: StepRef) => {
-      if (activeId) setQueues(q => ({ ...q, [activeId]: [...(q[activeId] ?? []), { text, onFinished, runInput, images, step }] }));
+    (text: string, onFinished?: () => void, runInput?: string, images?: string[], step?: StepRef, pastes?: PasteRef[]) => {
+      if (activeId) setQueues(q => ({ ...q, [activeId]: [...(q[activeId] ?? []), { text, onFinished, runInput, images, step, pastes }] }));
     },
     [activeId],
   );
@@ -287,7 +316,7 @@ export function useChatStore(state: AppState, storageKey = KEY) {
     const [first, ...rest] = queues[activeId] ?? [];
     if (!first) return;
     setQueues(q => ({ ...q, [activeId]: rest }));
-    void send(first.text, first.onFinished, first.runInput, first.images?.length || first.step ? { ...(first.images?.length ? { images: first.images } : {}), ...(first.step ? { step: first.step } : {}) } : undefined);
+    void send(first.text, first.onFinished, first.runInput, first.images?.length || first.pastes?.length || first.step ? { ...(first.images?.length ? { images: first.images } : {}), ...(first.pastes?.length ? { pastes: first.pastes } : {}), ...(first.step ? { step: first.step } : {}) } : undefined);
   }, [queues, active, activeId, send]);
 
   // AI 运行中向操作人提的问题：等回答，回答 / 跳过 / 运行结束后移走
