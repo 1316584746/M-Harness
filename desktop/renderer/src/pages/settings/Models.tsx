@@ -343,7 +343,7 @@ export function ProviderCard({
 
       {type !== "cli" && (
         <Field label="默认模型" required={modelRequired}>
-          <ModelPicker value={d.model} onChange={v => set("model", v)} probe={probe} placeholder={type === "cursor-sdk" ? "composer-2" : "模型名称"} listId={name} reqKey="model" invalid={req.bad.includes("model")} />
+          <ModelPicker value={d.model} onChange={v => set("model", v)} probe={probe} placeholder={type === "cursor-sdk" ? "composer-2.5" : "模型名称"} listId={name} reqKey="model" invalid={req.bad.includes("model")} />
         </Field>
       )}
 

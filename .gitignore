@@ -76,3 +76,7 @@ workbench-cache.json
 /tasks/
 M-Harness-data/
 harness.config.repos-backup.json
+
+# 本机临时文件（测试输出、分析脚本等）
+.tmp*
+main-errors.log*

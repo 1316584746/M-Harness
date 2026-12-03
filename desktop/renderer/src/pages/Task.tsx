@@ -16,6 +16,8 @@ import { GroupDialog } from "../components/GroupDialog";
 import { InfoDialog } from "../components/InfoDialog";
 import { RunFailure } from "../components/RunLive";
 import { AskForm } from "../components/AskCard";
+import { ApprovalInline } from "../components/ApprovalModal";
+import { useApprovals } from "../lib/approvals";
 import { QueuedList } from "../components/QueuedList";
 import { ImageStrip, MsgImages } from "../components/ImageStrip";
 import { useImageAttach } from "../lib/useImageAttach";
@@ -442,8 +444,9 @@ export function TaskPage({
 
   const flow = useRef<HTMLDivElement>(null);
   const last = turns.at(-1);
+  const approvals = useApprovals();
   // 只有停在底部才跟着往下滚；用户往上翻历史时不再被拽回底部。切换任务 / 发新消息才强制回底部
-  useStickBottom(flow, { follow: [last?.events.length, last?.status, chat.asks.length], force: `${task.id}|${turns.length}` });
+  useStickBottom(flow, { follow: [last?.events.length, last?.status, chat.asks.length, approvals.list.length], force: `${task.id}|${turns.length}` });
 
   const [confirmDrop, setConfirmDrop] = useState(false);
   useEffect(() => setConfirmDrop(false), [task.id]);
@@ -758,6 +761,7 @@ export function TaskPage({
                     const ask = chat.asks.find(a => a.runKey === r.ai!.id);
                     return ask ? <AskForm key={ask.id} req={ask} onSubmit={a => void chat.answerAsk(ask.id, a)} /> : null;
                   })()}
+                  {r.ai && st === "running" && <ApprovalInline runKey={r.ai.id} />}
                   {r.ai && (
                     <div className={`flow-ai ${st}`} data-testid="flow-ai">
                       {st === "running" ? (

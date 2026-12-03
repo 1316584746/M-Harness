@@ -1,5 +1,6 @@
 import { createHash } from "node:crypto";
 import fs from "node:fs";
+import { writeFileAtomic } from "./atomic";
 import path from "node:path";
 import os from "node:os";
 import { LarkCliChannel, MH_PROFILE, autoStartDecision, isBound, runOnce } from "../../src/channels/lark-cli";
@@ -115,7 +116,7 @@ export const DEFAULT_CONFIG_TEXT = `{
     },
     "claude": { "type": "anthropic", "apiKey": "\${ANTHROPIC_API_KEY}", "model": "claude-sonnet-4-5" },
     "codex": { "type": "cli", "preset": "codex", "timeoutSec": 900 },
-    "cursor": { "type": "cursor-sdk", "apiKey": "\${CURSOR_API_KEY}", "model": "composer-2" }
+    "cursor": { "type": "cursor-sdk", "apiKey": "\${CURSOR_API_KEY}", "model": "composer-2.5" }
   },
   "channels": {
     "server": { "host": "127.0.0.1", "port": 8787 },
@@ -247,7 +248,7 @@ export class Backend {
     } catch {
       // 读不到旧文件就不备份，不挡保存
     }
-    fs.writeFileSync(this.configFile, text, "utf8");
+    writeFileAtomic(this.configFile, text, { encoding: "utf8" });
     const wasRunning = !!this.lark;
     this.channelStop();
     this.reload();
@@ -1436,6 +1437,7 @@ export class Backend {
         ...(req.sessionKey ? { sessionKey: req.sessionKey, freshSession: !!req.fresh } : {}),
         ...(req.toolBudget ? { toolBudget: req.toolBudget } : {}),
         ...(req.noPlugins ? { noPlugins: true } : {}),
+        ...(!req.noPlugins && Array.isArray(req.pluginTexts) && this.pluginAi.onDemand() ? { pluginTexts: req.pluginTexts.slice(0, 3).map(String) } : {}),
         mode: "local",
         signal: ac.signal,
         approve: g ? q => this.groupGate.ask(g.msg.conversationId, g.msg.userId, approvalPrompt(q), t => g.msg.reply(t), g.msg.approvalCard) : ({ tool, args, reason }) => this.askApproval(req.runKey, tool, args, reason),
@@ -1649,6 +1651,7 @@ export class Backend {
       if (p.runKey === runKey) {
         this.pending.delete(id);
         p.resolve(false);
+        this.host.send("approval:gone", id);
       }
     }
   }

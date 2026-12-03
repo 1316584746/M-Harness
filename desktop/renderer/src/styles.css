@@ -7954,6 +7954,25 @@ h3 {
 }
 
 /* ───────── AI 向操作人提问 ───────── */
+/* 嵌在对话里的「需要你确认」：和 AI 的提问同一风格，琥珀色边框 */
+.approval-card {
+  margin: 14px 0;
+  padding: 14px 18px 12px;
+  border: 1px solid color-mix(in srgb, #c9955a 55%, var(--border));
+  border-radius: var(--radius-lg);
+  background: color-mix(in srgb, #c9955a 7%, var(--surface));
+  box-shadow: var(--shadow-sm);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.approval-card-head { display: flex; align-items: center; gap: 8px; font-size: 13px; color: var(--text-2); flex-wrap: wrap; }
+.approval-card-head b { font-weight: 600; color: var(--text); }
+.approval-card-head .modal-icon { width: 26px; height: 26px; border-radius: 8px; }
+.approval-card-title { font-size: 13px; color: var(--text); word-break: break-all; }
+.approval-card .approval-body { margin: 0; max-height: 240px; font-size: 12px; white-space: pre-wrap; word-break: break-all; }
+.approval-card-actions { display: flex; justify-content: flex-end; gap: 10px; padding-top: 6px; border-top: 1px solid color-mix(in srgb, #c9955a 22%, var(--border)); }
+
 .ask-card {
   margin: 14px 0;
   padding: 14px 18px 12px;

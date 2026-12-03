@@ -352,6 +352,8 @@ export interface RunRequest {
   toolBudget?: number;
   /** 不给外部 Agent 挂插件工具（任务里的内置步骤用不到，挂着只会拖慢每一步） */
   noPlugins?: boolean;
+  /** 插件工具按需挂载用：用户这一轮和前两轮说的话（不含系统拼上去的前言）；话里没提到的插件这一轮不挂 */
+  pluginTexts?: string[];
   /** 这一轮是飞书需求群里问的（见 GroupInboundDTO.reqId）：过程和结果由主进程发回群里，写 / 执行的确认也在群里问 */
   groupReq?: string;
 }
@@ -701,6 +703,8 @@ export interface HarnessApi {
   /** Agent 登记了「本轮结束后自动进入下一步」（advance_next）；是否放行由界面按用户原话核对 */
   onRunAdvance(cb: (m: AdvanceRequestDTO) => void): () => void;
   onApproval(cb: (req: ApprovalRequest) => void): () => void;
+  /** 这条确认已经不用答了（运行被停止 / 已被拒绝）：界面把它撤掉 */
+  onApprovalGone(cb: (id: string) => void): () => void;
   onAsk(cb: (req: AskRequest) => void): () => void;
   onChannelLog(cb: (line: string) => void): () => void;
 }

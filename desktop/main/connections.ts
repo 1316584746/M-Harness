@@ -1,6 +1,7 @@
 import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
+import { writeFileAtomic } from "./atomic";
 import { CONN_FIELDS, DEFAULTS, fieldVisible, isSecretField, validateConnection, type Connection, type ConnectionInput, type ConnKind } from "../shared/connections";
 
 /** 秘密落盘前的加密。正式环境用系统的 safeStorage（Windows DPAPI / macOS 钥匙串），不可用时退回明文并在文件里标出来 */
@@ -52,8 +53,8 @@ export class ConnectionStore {
 
   private write(list: Stored[], secrets: Record<string, Record<string, string>>): void {
     fs.mkdirSync(this.dir, { recursive: true });
-    fs.writeFileSync(this.file, JSON.stringify({ connections: list }, null, 2));
-    fs.writeFileSync(this.secretFile, JSON.stringify(secrets, null, 2), { mode: 0o600 });
+    writeFileAtomic(this.file, JSON.stringify({ connections: list }, null, 2));
+    writeFileAtomic(this.secretFile, JSON.stringify(secrets, null, 2), { mode: 0o600 });
   }
 
   private view(c: Stored, secrets: Record<string, Record<string, string>>): Connection {

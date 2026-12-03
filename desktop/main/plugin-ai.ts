@@ -1,4 +1,5 @@
 import fs from "node:fs";
+import { writeFileAtomic } from "./atomic";
 import path from "node:path";
 import { z } from "zod";
 import type { Tool } from "../../src/core/types";
@@ -62,6 +63,15 @@ export class PluginAi {
     }
   }
 
+  /** 插件工具按需挂载（默认开）：只把这一轮话里提到的插件工具挂给 AI。想全挂就在 plugin-ai.json 里写 "onDemand": false */
+  onDemand(): boolean {
+    try {
+      return JSON.parse(fs.readFileSync(this.file, "utf8"))?.onDemand !== false;
+    } catch {
+      return true;
+    }
+  }
+
   isEnabled(id: string): boolean {
     return this.enabledIds().some(x => x.toLowerCase() === id.toLowerCase());
   }
@@ -70,7 +80,13 @@ export class PluginAi {
     const rest = this.enabledIds().filter(x => x.toLowerCase() !== id.toLowerCase());
     if (on) rest.push(id);
     fs.mkdirSync(path.dirname(this.file), { recursive: true });
-    fs.writeFileSync(this.file, JSON.stringify({ enabled: rest }, null, 2));
+    let others: Record<string, unknown> = {};
+    try {
+      others = JSON.parse(fs.readFileSync(this.file, "utf8")) ?? {}; // 保留 onDemand 等别的开关
+    } catch {
+      /* 没有文件 / 坏了就当空 */
+    }
+    writeFileAtomic(this.file, JSON.stringify({ ...others, enabled: rest }, null, 2));
   }
 
   /** 插件更新 / 卸载后：丢掉它缓存的工具列表；卸载时顺便把开关也清掉 */

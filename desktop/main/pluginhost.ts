@@ -1,4 +1,5 @@
 import fs from "node:fs";
+import { writeFileAtomic } from "./atomic";
 import os from "node:os";
 import path from "node:path";
 import { randomBytes } from "node:crypto";
@@ -263,7 +264,7 @@ export class PluginHost {
     const c = this.consent();
     c[r.id] = { version: r.version, at: Date.now() };
     fs.mkdirSync(path.dirname(this.o.consentFile), { recursive: true });
-    fs.writeFileSync(this.o.consentFile, JSON.stringify(c, null, 2));
+    writeFileAtomic(this.o.consentFile, JSON.stringify(c, null, 2));
     return true;
   }
 
@@ -745,7 +746,7 @@ export class PluginHost {
     const all = this.grantsAll();
     all[r.id] = [...new Set(ids.filter(x => typeof x === "string"))].slice(0, 200);
     fs.mkdirSync(path.dirname(this.o.grantsFile), { recursive: true });
-    fs.writeFileSync(this.o.grantsFile, JSON.stringify(all, null, 2));
+    writeFileAtomic(this.o.grantsFile, JSON.stringify(all, null, 2));
   }
 
   /** 授权界面用：所有数据库连接，和已授权的 */

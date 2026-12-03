@@ -30,7 +30,7 @@
     "codex": { "type": "cli", "preset": "codex", "timeoutSec": 900 },
     "claude-code": { "type": "cli", "preset": "claude-code" },
     "cursor-cli": { "type": "cli", "preset": "cursor-cli" },
-    "cursor": { "type": "cursor-sdk", "apiKey": "${CURSOR_API_KEY}", "model": "composer-2" }
+    "cursor": { "type": "cursor-sdk", "apiKey": "${CURSOR_API_KEY}", "model": "composer-2.5" }
   },
   "channels": {
     "server": { "host": "127.0.0.1", "port": 8787 },

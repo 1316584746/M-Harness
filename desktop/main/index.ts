@@ -42,6 +42,20 @@ const home = layout.home;
 process.env["HARNESS_SESSIONS_FILE"] ||= path.join(home, "cursor-sessions.json");
 process.chdir(home);
 
+// 后台任务（飞书通道、自动化、插件、更新检查……）里漏接的异常不该把整个软件打崩 / 弹系统报错框：记到数据目录的 main-errors.log 里继续跑
+function logMainError(kind: string, e: unknown) {
+  try {
+    const file = path.join(home, "main-errors.log");
+    if (fs.existsSync(file) && fs.statSync(file).size > 1024 * 1024) fs.renameSync(file, `${file}.1`);
+    fs.appendFileSync(file, `[${new Date().toISOString()}] ${kind}: ${e instanceof Error ? (e.stack ?? e.message) : String(e)}\n`);
+  } catch {
+    /* 写不了日志也别再抛 */
+  }
+  console.error(kind, e);
+}
+process.on("uncaughtException", e => logMainError("uncaughtException", e));
+process.on("unhandledRejection", e => logMainError("unhandledRejection", e));
+
 let win: BrowserWindow | null = null;
 let backend: Backend;
 /** 飞书通道运行期间的「防睡眠」句柄 */
@@ -117,6 +131,12 @@ function createWindow() {
       if (input.type === "keyDown" && input.key === "F12") win?.webContents.toggleDevTools();
     });
   }
+
+  // 界面进程崩了 / 被杀：白屏没法操作，自动重新加载一次界面（数据都在本地）
+  w.webContents.on("render-process-gone", (_e, d) => {
+    logMainError("render-process-gone", d.reason);
+    if (d.reason !== "clean-exit" && !w.isDestroyed()) setTimeout(() => !w.isDestroyed() && w.webContents.reload(), 500);
+  });
 
   // 只允许应用自身页面；外链交给系统浏览器
   win.webContents.setWindowOpenHandler(({ url }) => {
@@ -284,7 +304,8 @@ function registerIpc() {
   ipcMain.handle("path:open", (_e, p: string) => {
     // 只用于在资源管理器中定位 home 下的文件
     const abs = path.resolve(String(p));
-    if (!abs.toLowerCase().startsWith(path.resolve(home).toLowerCase())) return;
+    const rel = path.relative(path.resolve(home), abs);
+    if (rel.startsWith("..") || path.isAbsolute(rel)) return; // 必须真的在 home 里面（D:\M-Harness-data-x 这种同前缀的目录不算）
     shell.showItemInFolder(abs);
   });
 

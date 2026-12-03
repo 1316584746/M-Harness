@@ -514,8 +514,8 @@ try {
   ok("对话里可临时换模型", true);
   await shot("3c-composer");
   await send("写一个 hello.txt");
-  await until("document.querySelector('[data-testid=\"approval-modal\"]')");
-  ok("write_file 触发审批弹窗", (await ev("document.querySelector('[data-testid=\"approval-modal\"]').textContent")).includes("write_file"));
+  await until("document.querySelector('[data-testid=\"approval-card\"]')");
+  ok("write_file 触发审批：确认卡片嵌在对话里，不弹窗", (await ev("document.querySelector('[data-testid=\"approval-card\"]').textContent")).includes("write_file") && (await ev("!document.querySelector('[data-testid=\"approval-modal\"]') && !!document.querySelector('[data-testid=\"approval-card\"]').closest('.thread, .chat, main')")));
   ok("审批前文件未被写入", !fs.existsSync(path.join(home, "hello.txt")));
   await shot("4-approval");
   await ev(click("approval-allow"));
@@ -529,7 +529,7 @@ try {
   fs.rmSync(path.join(home, "hello.txt"));
   await newChat();
   await send("再写一次");
-  await until("document.querySelector('[data-testid=\"approval-modal\"]')");
+  await until("document.querySelector('[data-testid=\"approval-card\"]')");
   await ev(click("approval-deny"));
   await waitDone("已写入");
   ok("拒绝审批后文件不会生成", !fs.existsSync(path.join(home, "hello.txt")));
@@ -564,7 +564,7 @@ try {
   await until(`document.querySelector('[data-testid="send"]') && !document.querySelector('[data-testid="send"]').disabled`);
   await ev(click("send"));
   // 这个对话沿用了上面选的 alpha-1（会要求写文件）：拒绝审批即可，重点是看模型收到的请求
-  await until("document.querySelector('[data-testid=\"approval-modal\"]')");
+  await until("document.querySelector('[data-testid=\"approval-card\"]')");
   await ev(click("approval-deny"));
   await until(`['done','error','aborted'].includes(${lastAnswer}?.dataset.status)`);
   await shot("4b-image-sent");
@@ -958,7 +958,7 @@ try {
     await until(`document.querySelector('[data-testid="builtin-dialog"]')`);
   };
   await openBuiltin();
-  ok("内置动作「编辑」打开的是原地编辑，带出方案设计的提示词（按模板分章）", await ev(`(() => { const v = document.querySelector('[data-testid="builtin-body"]').value; return v.length > 500 && v.includes('一. 需求背景') && v.includes('八. 增加配置') && !!document.querySelector('[data-testid="builtin-save"]').disabled; })()`));
+  ok("内置动作「编辑」打开的是原地编辑，带出方案设计的提示词（按模板分章）", await ev(`(() => { const v = document.querySelector('[data-testid="builtin-body"]').value; return v.length > 500 && v.includes('一. 需求背景') && v.includes('八.增加配置') && !!document.querySelector('[data-testid="builtin-save"]').disabled; })()`));
   await typeInto("builtin-body", (await ev(`document.querySelector('[data-testid="builtin-body"]').value`)) + "\n\n（冒烟：我加的一句）");
   await ev(click("builtin-save"));
   await sleep(600);

@@ -53,6 +53,18 @@ describe("外部 Agent 的操作边界提示", () => {
   });
 });
 
+describe("外部 Agent 的效率提示", () => {
+  it("新会话在系统要求里带上，续接旧会话时每轮任务后面再带一遍", async () => {
+    expect(agentSafetyPrompt("x", false)).toContain("【效率】");
+    const seen: Array<{ prompt: string; resumePrompt?: string }> = [];
+    const backend: AgentBackend = { id: "fake", run: async i => (seen.push({ prompt: i.prompt, resumePrompt: i.resumePrompt }), { text: "ok" }) };
+    const base = { backend, emit: () => {}, signal, input: "查一下日志", root: process.cwd(), tools: [], system: "SYS", guard: undefined as any, approve: async () => false, context: undefined as any, runId: "r", sessionKey: "s1" } as any;
+    await runDelegate(base);
+    expect(seen[0]!.resumePrompt).toContain("【当前任务】\n查一下日志");
+    expect(seen[0]!.resumePrompt).toContain("【效率】");
+  });
+});
+
 describe("runDelegate 把提问通道交给后端", () => {
   it("有 ask 就传给 backend.run，没有就不传", async () => {
     const seen: Array<DelegateInput["ask"]> = [];

@@ -9,6 +9,7 @@ import type { Asker, Emit, HostTool, Msg, RunResult, Tool } from "./core/types";
 import { askUserTool } from "./tools/ask-user";
 import { toHostTools } from "./tools/host-tools";
 import { agentSafetyPrompt } from "./prompt/agent-safety";
+import { scopePluginTools } from "./prompt/plugin-scope";
 import { askGuidePrompt } from "./prompt/ask-guide";
 import { builtinTools } from "./tools/builtin";
 import { dingtalkProjectTools } from "./tools/dingtalk-project";
@@ -53,6 +54,8 @@ export interface TaskRequest {
   disabledTools?: string[];
   /** 不给外部 Agent 挂插件工具（插件中心里启用的 GitLab / SSH / xxl-job 等）：用不到它们的步骤别让几十个工具说明拖慢每一步 */
   noPlugins?: boolean;
+  /** 插件工具按需挂载：给了就只挂这几段话里提到的插件（话里没提到的这一轮不挂）；不给就全挂 */
+  pluginTexts?: string[];
   /** 外部 Agent 的会话标识（任务 / 对话 id）：同一个值会续接同一个 Agent，不用每一步从头探索 */
   sessionKey?: string;
   /** 开全新上下文：不续接旧 Agent */
@@ -159,7 +162,9 @@ export class Runtime {
     const deadline = new PausableDeadline(timeoutMs);
     const approve: Approver = deadline.wrap(approveRaw);
     const ask: Asker | undefined = req.ask && deadline.wrap(req.ask);
-    const pluginTools = provider.kind === "agent" && !req.noPlugins ? (this.extra?.tools() ?? []).filter(t => !req.disabledTools?.includes(t.name)) : [];
+    const allPluginTools = provider.kind === "agent" && !req.noPlugins ? (this.extra?.tools() ?? []).filter(t => !req.disabledTools?.includes(t.name)) : [];
+    const scope = req.pluginTexts ? scopePluginTools(allPluginTools, req.pluginTexts) : undefined;
+    const pluginTools = scope ? scope.keep : allPluginTools;
     // 外部 Agent 自己有终端能跑 git，但它没法读仓库的分支约定、也没有托管平台令牌：把 git_repos（读）和 git_mr（建合并请求）挂给它，直接执行（建 MR 不改代码，推送前用户已确认过）
     const gitHost: Record<string, HostTool> = {};
     if (provider.kind === "agent" && mode === "local" && !req.guest) {
@@ -177,6 +182,8 @@ export class Runtime {
       }
     }
     const hostTools = provider.kind === "agent" ? { ...toHostTools(pluginTools, { guard, approve, root, signal, ask, emit }), ...gitHost, ...(req.hostTools ?? {}) } : undefined;
+    // 按需挂载时没挂上的插件：告诉它有这些能力但这一轮没挂，别自己去装客户端 / 另找办法；真需要就请用户点名
+    const droppedNote = scope?.dropped.length ? `【未挂载的插件】为了少占上下文，这一轮没有挂上这些插件的工具：${scope.dropped.join("、")}。用户的话里没提到它们；如果任务确实需要，请在回复里告诉用户“需要用 xxx 插件，请在话里点名”，不要自己去装客户端或另找办法。` : undefined;
     const pluginNote = pluginTools.length ? `【插件工具】你可以直接调用名字以 plugin__ 开头的工具，它们是用户在「插件中心」里允许你用的插件能力（${[...new Set(pluginTools.map(t => t.name.split("__")[1]))].join("、")}）。用户让你操作这些插件对应的东西（查数据库、发 HTTP 请求、连服务器等）时，优先用它们，不要自己去装客户端或另找办法；写操作会弹窗让用户批准。` : undefined;
     const system = [req.system ?? this.config.system, buildRulesSection(this.config.rules, root), skillsPrompt(skills), customOfficePrompt(this.config.office), safety, req.ask ? askGuidePrompt() : undefined, pluginNote].filter(Boolean).join("\n\n");
 
@@ -185,7 +192,7 @@ export class Runtime {
       provider,
       tools: req.disabledTools?.length ? baseTools.filter(t => !req.disabledTools!.includes(t.name)) : baseTools,
       system,
-      input: req.input,
+      input: droppedNote ? `${req.input}\n\n${droppedNote}` : req.input,
       images: req.images,
       history: req.history,
       maxSteps: this.config.limits.maxSteps,

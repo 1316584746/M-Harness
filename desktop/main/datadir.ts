@@ -6,6 +6,7 @@
  * - 开发模式（npm run desktop）也一样用默认目录；默认目录第一次建出来时，由主进程把项目根里已有的数据带过来
  */
 import fs from "node:fs";
+import { writeFileAtomic } from "./atomic";
 import os from "node:os";
 import path from "node:path";
 
@@ -58,7 +59,7 @@ export function readPointer(appData: string): Pointer {
 export function writePointer(appData: string, p: Pointer): void {
   const f = pointerFile(appData);
   fs.mkdirSync(path.dirname(f), { recursive: true });
-  fs.writeFileSync(f, JSON.stringify(p, null, 2) + "\n", "utf8");
+  writeFileAtomic(f, JSON.stringify(p, null, 2) + "\n", { encoding: "utf8" });
 }
 
 export function resolveLayout(o: { packaged: boolean; cwd: string; appData: string; /** 环境变量 HARNESS_DATA_DIR：自动化测试等场景强制指定，忽略一切记录 */ forced?: string } & Env): DataLayout {

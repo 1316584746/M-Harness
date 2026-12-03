@@ -3,6 +3,8 @@ import { templateOf } from "../lib/actionSteps";
 import type { AppState } from "../../../shared/api";
 import { api } from "../api";
 import { AskForm } from "../components/AskCard";
+import { ApprovalInline } from "../components/ApprovalModal";
+import { useApprovals } from "../lib/approvals";
 import { Icon } from "../components/Icon";
 import { Markdown } from "../components/Markdown";
 import { repairFlatMarkdown } from "../lib/flatMarkdown";
@@ -76,7 +78,8 @@ export function Chat({ state, store, onChanged, prefill }: { state: AppState; st
   };
 
   // 只有停在底部才跟着往下滚；用户往上翻历史时不再被拽回底部。切换对话 / 发新消息才强制回底部
-  useStickBottom(thread, { follow: [last?.text, last?.events.length, ask?.id], force: `${active?.id}|${turns.length}` });
+  const approvalCount = useApprovals().list.length;
+  useStickBottom(thread, { follow: [last?.text, last?.events.length, ask?.id, approvalCount], force: `${active?.id}|${turns.length}` });
 
   useEffect(() => {
     const el = area.current;
@@ -199,6 +202,7 @@ export function Chat({ state, store, onChanged, prefill }: { state: AppState; st
             turns.map(t => (t.role === "user" ? <UserMsg key={t.id} id={t.id} text={t.text} images={t.images} pastes={t.pastes} /> : <AssistantMsg key={t.id} t={t} />))
           )}
           {ask && <AskForm key={ask.id} req={ask} onSubmit={a => void store.answerAsk(ask.id, a)} />}
+          <ApprovalInline runKey={last?.status === "running" ? last.id : undefined} />
           <div ref={bottom} />
         </div>
       </div>

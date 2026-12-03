@@ -154,6 +154,7 @@ const api: HarnessApi = {
   groupAck: (reqId, ok, queued) => ipcRenderer.invoke("group:ack", reqId, ok, queued),
   groupDrop: (reqId, why) => ipcRenderer.invoke("group:drop", reqId, why),
   onApproval: cb => on<[any]>("approval:request", cb),
+  onApprovalGone: cb => on<[string]>("approval:gone", cb),
   onAsk: cb => on<[any]>("ask:request", cb),
   onChannelLog: cb => on<[string]>("channel:log", cb),
 };

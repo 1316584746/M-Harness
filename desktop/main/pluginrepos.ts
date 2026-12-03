@@ -1,4 +1,5 @@
 import fs from "node:fs";
+import { writeFileAtomic } from "./atomic";
 import path from "node:path";
 import { DBX_CATALOG_URL, DBX_SOURCE, OFFICIAL_REPO_NAME, OFFICIAL_REPO_URL, type PluginRepo } from "../shared/plugins";
 import { parseGithubUrl } from "./repo-import";
@@ -74,7 +75,7 @@ export class PluginRepos {
 
   private write(repos: PluginRepo[]): void {
     fs.mkdirSync(path.dirname(this.file), { recursive: true });
-    fs.writeFileSync(this.file, JSON.stringify({ seeded: true, seedRev: Math.max(1, ...this.seed.map(s => s.rev ?? 1)), repos }, null, 2));
+    writeFileAtomic(this.file, JSON.stringify({ seeded: true, seedRev: Math.max(1, ...this.seed.map(s => s.rev ?? 1)), repos }, null, 2));
   }
 
   list(): PluginRepo[] {

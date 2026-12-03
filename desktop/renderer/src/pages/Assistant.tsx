@@ -1,6 +1,8 @@
 import { useEffect, useRef, useState } from "react";
 import type { AppState } from "../../../shared/api";
 import { AskForm } from "../components/AskCard";
+import { ApprovalInline } from "../components/ApprovalModal";
+import { useApprovals } from "../lib/approvals";
 import { Icon } from "../components/Icon";
 import { QueuedList } from "../components/QueuedList";
 import { ModelPicker } from "../components/ModelPicker";
@@ -53,7 +55,8 @@ export function Assistant({ state, store, wide, onToggleWide, onClose, db }: { s
   }, [store, state.home]);
 
   // 只有停在底部才跟着往下滚；用户往上翻历史时不再被拽回底部。切换对话 / 发新消息才强制回底部
-  useStickBottom(thread, { follow: [last?.text, last?.events.length, ask?.id], force: `${active?.id}|${turns.length}` });
+  const approvalCount = useApprovals().list.length;
+  useStickBottom(thread, { follow: [last?.text, last?.events.length, ask?.id, approvalCount], force: `${active?.id}|${turns.length}` });
 
   useEffect(() => {
     area.current?.focus();
@@ -178,6 +181,7 @@ export function Assistant({ state, store, wide, onToggleWide, onClose, db }: { s
           turns.map(t => (t.role === "user" ? <UserMsg key={t.id} text={t.text} /> : <AssistantMsg key={t.id} t={t} onRunSql={db ? sql => db.onRunSql({ sql, connId: dbScope?.connId, database: dbScope?.database, schema: dbScope?.schema }) : undefined} />))
         )}
         {ask && <AskForm key={ask.id} req={ask} onSubmit={a => void store.answerAsk(ask.id, a)} />}
+        <ApprovalInline runKey={last?.status === "running" ? last.id : undefined} />
       </div>
 
       <div className="assistant-composer">

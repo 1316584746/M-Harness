@@ -361,7 +361,7 @@ export class ProviderRegistry {
       case "cli":
         return `CLI Agent · ${c.preset ?? c.command}`;
       case "cursor-sdk":
-        return `Cursor SDK · ${c.model ?? "composer-2"}`;
+        return `Cursor SDK · ${c.model ?? "composer-2.5"}`;
     }
   }
 
@@ -387,7 +387,7 @@ export class ProviderRegistry {
     const c = this.cfg.providers[name];
     if (!c) return undefined;
     if (c.type === "openai-compat" || c.type === "anthropic") return c.model;
-    if (c.type === "cursor-sdk") return c.model ?? "composer-2";
+    if (c.type === "cursor-sdk") return c.model ?? "composer-2.5";
     return undefined;
   }
 }

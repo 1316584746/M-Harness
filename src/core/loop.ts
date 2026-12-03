@@ -3,6 +3,7 @@ import { Guardrails, denyAll, type Approver } from "./guardrails";
 import type { Asker, Emit, HostTool, ModelAdapter, Msg, Provider, RunResult, Tool } from "./types";
 import { newRunId } from "./trace";
 import type { PausableDeadline } from "./deadline";
+import { AGENT_EFFICIENCY } from "../prompt/agent-safety";
 
 export interface RunOptions {
   provider: Provider;
@@ -180,7 +181,7 @@ export async function runDelegate(
   });
   try {
     // 续接旧 Agent 时它已经有系统要求和此前的对话，只发这一轮的任务
-    const resumePrompt = [`【当前任务】\n${opts.input}`, opts.images?.length && `【附带图片（本机文件，可直接查看）】\n${opts.images.join("\n")}`].filter(Boolean).join("\n\n");
+    const resumePrompt = [`【当前任务】\n${opts.input}`, opts.images?.length && `【附带图片（本机文件，可直接查看）】\n${opts.images.join("\n")}`, AGENT_EFFICIENCY].filter(Boolean).join("\n\n");
     const running = backend.run({
       prompt,
       ...(opts.sessionKey ? { sessionKey: opts.sessionKey, resumePrompt, ...(opts.freshSession ? { freshSession: true } : {}) } : {}),

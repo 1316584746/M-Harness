@@ -1,8 +1,9 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties } from "react";
-import type { AppState, ApprovalRequest, GroupInboundDTO, TodoItemDTO } from "../../shared/api";
+import type { AppState, GroupInboundDTO, TodoItemDTO } from "../../shared/api";
 import { api } from "./api";
 import { parseCfg } from "./lib/configEdit";
-import { ApprovalModal } from "./components/ApprovalModal";
+import { ApprovalModalHost } from "./components/ApprovalModal";
+import { ApprovalsProvider } from "./lib/approvals";
 import { Dock, type DockItem } from "./components/Dock";
 import { Icon, type IconName } from "./components/Icon";
 import { Logo } from "./components/Logo";
@@ -69,7 +70,11 @@ export function App() {
   useEffect(refresh, [refresh]);
 
   if (!state) return <div className="boot">加载中…</div>;
-  return <Shell state={state} refresh={refresh} />;
+  return (
+    <ApprovalsProvider>
+      <Shell state={state} refresh={refresh} />
+    </ApprovalsProvider>
+  );
 }
 
 function Shell({ state, refresh }: { state: AppState; refresh: () => void }) {
@@ -244,7 +249,6 @@ function Shell({ state, refresh }: { state: AppState; refresh: () => void }) {
     if (prevTab.current === "settings" && tab !== "settings") void api.defectsRefresh();
     prevTab.current = tab;
   }, [tab]);
-  const [approvals, setApprovals] = useState<ApprovalRequest[]>([]);
   const [theme, setTheme] = useState<Theme>(initialTheme);
   const update = useUpdate();
   const [updateOpen, setUpdateOpen] = useState(false);
@@ -265,7 +269,6 @@ function Shell({ state, refresh }: { state: AppState; refresh: () => void }) {
           ? "更新失败 · 查看"
           : `新版本 v${update.latest}`;
 
-  useEffect(() => api.onApproval(r => setApprovals(a => [...a, r])), []);
   useEffect(() => {
     document.documentElement.dataset.theme = theme;
     localStorage.setItem("theme", theme);
@@ -728,9 +731,7 @@ function Shell({ state, refresh }: { state: AppState; refresh: () => void }) {
       )}
 
       {updateOpen && update && <UpdateDialog s={update} onClose={() => setUpdateOpen(false)} />}
-      {approvals[0] && (
-        <ApprovalModal key={approvals[0].id} req={approvals[0]} queued={approvals.length - 1} onDone={() => setApprovals(a => a.slice(1))} />
-      )}
+      <ApprovalModalHost />
     </div>
   );
 }

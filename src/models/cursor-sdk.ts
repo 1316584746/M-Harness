@@ -9,7 +9,7 @@ export interface CursorSdkOptions {
   apiKey: string;
   /** 会话存档文件（任务 → Agent id）。不给就取环境变量 HARNESS_SESSIONS_FILE；都没有则只在本次运行内记住 */
   sessionFile?: string;
-  /** Cursor 模型 id，如 composer-2 */
+  /** Cursor 模型 id，如 composer-2.5 */
   model?: string;
   /** 思考强度：越低想得越少、回得越快（模型支持才生效；不填用模型自己的默认档，通常是 high） */
   effort?: Effort;
@@ -228,7 +228,7 @@ export function cursorSdk(o: CursorSdkOptions): AgentBackend {
       // 它们会让 Agent 多走很多步、多花 token；项目规则文件需要时由提示词让它自己去读。
       // 有人可以回答（桌面端的对话）时，给 Agent 挂 ask_user（SDK 的 customTools，在本进程里执行、不需要它再申请批准）：
       // 遇到要用户拍板的事让它先问，而不是自己挑一个做；飞书群、命令行这类没人在电脑前的场景不挂
-      const pick = await resolvePick(mod, o, o.model ?? "composer-2");
+      const pick = await resolvePick(mod, o, o.model ?? "composer-2.5");
       const agentOpts = { apiKey: o.apiKey, model: pick, local: { cwd, settingSources: [], ...(ask || hostTools ? { customTools: { ...(ask ? { ask_user: cursorAskTool(ask, signal) } : {}), ...(hostTools ?? {}) } } : {}) }, agents: SUBAGENTS };
       // 同一个任务的后续步骤续接同一个 Agent：它记得读过的文件和做过的事，不用每一步从头探索
       const keyId = sessionKey ? `${sessionKey}|${o.model ?? ""}|${cwd}` : undefined;
@@ -247,7 +247,7 @@ export function cursorSdk(o: CursorSdkOptions): AgentBackend {
         }
       }
       if (!agent) {
-        onProgress?.(`正在创建 Cursor Agent（模型 ${o.model ?? "composer-2"}）…`, "status");
+        onProgress?.(`正在创建 Cursor Agent（模型 ${o.model ?? "composer-2.5"}）…`, "status");
         agent = await mod.Agent.create(agentOpts);
       }
       if (keyId && agent.agentId) sessionSet(keyId, String(agent.agentId), file);
