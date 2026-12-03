@@ -27,7 +27,7 @@ export interface BuiltinStep {
 /** 通用的几步：软件自带（可以隐藏、调顺序，不能删）。提示词来自 src/prompts/*.md */
 export const BUILTIN_STEPS: BuiltinStep[] = [
   { id: "analysis", slug: "analysis", name: "业务分析", description: "读飞书需求 / PRD 对照代码仓库，做业务分析（不改代码）", prompt: builtinPrompt("analysis"), file: "action-analysis.md" },
-  { id: "plan", slug: "plan", name: "方案设计", description: "读需求扫仓库，按团队模板出技术方案：背景、库表、接口、变更、灰度、风险、配置（不改代码）", prompt: builtinPrompt("plan"), file: "action-plan.md" },
+  { id: "plan", slug: "plan", name: "方案设计", description: "读需求扫仓库，按团队模板出技术方案：整体流程、自动识别涉及的服务、业务边界、库表、接口和核心方法流程图（高亮改动）、变更、灰度、风险、配置（不改代码）", prompt: builtinPrompt("plan"), file: "action-plan.md" },
   { id: "build", slug: "build", name: "进行开发", description: "按方案或指令改代码并自检", prompt: builtinPrompt("build"), file: "action-build.md" },
   { id: "review", slug: "review", name: "代码CR", description: "换个视角对账、找问题（不改代码）", prompt: builtinPrompt("review"), file: "action-review.md" },
   { id: "dev", slug: "dev", name: "联调", description: "把开发分支合到 master 并推送，返回代码 MR", prompt: builtinPrompt("dev"), file: "action-dev.md" },

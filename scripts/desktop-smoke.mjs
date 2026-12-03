@@ -416,6 +416,15 @@ try {
   await send("你好 harness");
   await waitDone("【echo】你好 harness");
   ok("对话能收到模型的回复", true);
+  // 1a) Mermaid 流程图：```mermaid 代码块画成图（不是一坨源码）；语法错的退回显示源码
+  await send("图：\n```mermaid\nflowchart TD\n  A[增长后台保存资料] --> B{开关}\n  B -->|关闭| C[列表不含]\n  B -->|打开| D[按学号取课]\n```");
+  await until(`!!document.querySelector('[data-testid="mermaid-diagram"] img')`, 30000);
+  ok("```mermaid 代码块渲染成图片，不是源码", await until(`(() => { const i = document.querySelector('[data-testid="mermaid-diagram"] img'); return !!i && i.complete && i.naturalWidth > 50 && i.naturalHeight > 50; })()`, 15000).then(() => true, () => false));
+  await shot("1a-mermaid");
+  await waitDone("【echo】图：");
+  await send("坏图：\n```mermaid\nflowchart TD\n  A[[[ --> -->\n```");
+  await until(`document.querySelector('[data-testid="mermaid-fallback"]')?.dataset.state === 'failed'`, 30000);
+  ok("mermaid 语法有误时显示源码和提示，不白屏", (await ev(`document.querySelector('[data-testid="mermaid-fallback"]').innerText`)).includes("语法有误"));
   await until("document.querySelector('[data-testid=\"open-process\"]')");
   await ev(click("open-process"));
   ok("展开后有步骤详情", await until("document.querySelectorAll('.detail-box .step').length >= 1").catch(() => false));

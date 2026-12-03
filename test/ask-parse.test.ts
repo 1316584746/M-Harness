@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { parseAsked } from "../desktop/renderer/src/lib/askParse";
-import { buildFlow } from "../desktop/renderer/src/lib/flow";
+import { buildFlow, isAskTool } from "../desktop/renderer/src/lib/flow";
 
 const p = (line: string, kind?: string) => ({ type: "agent_progress", line, ...(kind ? { kind } : {}) }) as any;
 
@@ -28,6 +28,30 @@ describe("parseAsked", () => {
 
   it("用户跳过：answered=false", () => {
     expect(parseAsked("{}", '{"answered":false}').result?.answered).toBe(false);
+  });
+});
+
+describe("Cursor 经 MCP 调的 ask_user", () => {
+  const args = JSON.stringify({ providerIdentifier: "custom-user-tools", toolName: "ask_user", args: { questions: [{ question: "选哪个？", options: ["A", "B"] }, { question: "要不要回滚？" }] } });
+  const out = JSON.stringify({ status: "success", value: { content: [{ text: { text: JSON.stringify({ answered: true, answers: [{ question: "选哪个？", answer: "B" }, { question: "要不要回滚？", answer: "不要" }] }) } }] } });
+
+  it("名字是 mcp、参数里 toolName 是 ask_user 的算提问", () => {
+    expect(isAskTool("mcp", args)).toBe(true);
+    expect(isAskTool("mcp", '{"providerIdentifier":"x","toolName":"read_file"}')).toBe(false);
+    expect(isAskTool("shell", "ask_user")).toBe(false);
+  });
+
+  it("事件流合并后能取出问题和回答", () => {
+    const segs = buildFlow([p(`🔧 mcp ${args}`, "tool"), p(`   ✓ mcp → ${out}`, "tool")], undefined);
+    const tool = segs[0].items[0] as any;
+    expect(tool.status).toBe("ok");
+    const r = parseAsked(tool.arg, tool.output);
+    expect(r.asked).toEqual(["选哪个？", "要不要回滚？"]);
+    expect(r.result?.answers).toEqual([{ question: "选哪个？", answer: "B" }, { question: "要不要回滚？", answer: "不要" }]);
+  });
+
+  it("被截断的参数也能抠出问题", () => {
+    expect(parseAsked(args.slice(0, 120) + "…", undefined).asked[0]).toContain("选哪个");
   });
 });
 

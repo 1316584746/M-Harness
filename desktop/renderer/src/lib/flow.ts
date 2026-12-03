@@ -35,6 +35,14 @@ export function toolArgLine(name: string, arg: string): string {
   return s.startsWith("{") || s.startsWith("[") ? s : name === "shell" ? `$ ${s}` : s;
 }
 
+/**
+ * 是不是「向用户提问」的工具调用：自带的 ask_user，或 Cursor 经 MCP 调的 ask_user（名字是 mcp，参数里 toolName 才是 ask_user，
+ * 例如 custom-user-tools 的 ask_user）。后者的问题和回答也要直接留在对话里，不能藏进「其他 1 个操作」。
+ */
+export function isAskTool(name: string, arg: string): boolean {
+  return /(^|[_.-])ask_user$/.test(name) || (name === "mcp" && /"toolName"\s*:\s*"(?:[\w.-]*[_.-])?ask_user"/.test(arg));
+}
+
 export type ToolKind = "read" | "search" | "edit" | "run" | "other";
 
 /** 工具大类（给图标和「读取了几个文件 · 搜索了几次」的小结用）：按名字认，认不出的算 other */

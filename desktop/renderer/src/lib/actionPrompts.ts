@@ -2,6 +2,7 @@
 // 结构参照 Flowship：_shared.md（所有动作共用的规范）+ action-<id>.md（每个动作自己的流程和产物骨架）。
 import shared from "../prompts/_shared.md?raw";
 import alibaba from "../prompts/_alibaba.md?raw";
+import services from "../prompts/_services.md?raw";
 import analysis from "../prompts/action-analysis.md?raw";
 import plan from "../prompts/action-plan.md?raw";
 import build from "../prompts/action-build.md?raw";
@@ -25,11 +26,17 @@ export const ACTION_FILES: Record<string, { file: string; body: string }> = {
 
 /** 共享规范 + 动作自己的那份 */
 export function withShared(body: string, id?: string): string {
-  const base = `${SHARED_PROMPT}\n\n---\n\n${body}`;
-  return id && ALIBABA_ACTIONS.includes(id) ? `${base}\n\n---\n\n${ALIBABA_PROMPT}` : base;
+  let out = `${SHARED_PROMPT}\n\n---\n\n${body}`;
+  if (id && SERVICES_ACTIONS.includes(id)) out += `\n\n---\n\n${SERVICES_PROMPT}`;
+  if (id && ALIBABA_ACTIONS.includes(id)) out += `\n\n---\n\n${ALIBABA_PROMPT}`;
+  return out;
 }
 
 export const ALIBABA_PROMPT = alibaba.trim();
+
+/** 服务识别方法：从 PRD 自己判断要改哪些服务（候选仓库、全仓库关键词扫描、调用链、定性）。业务分析、方案设计都要用 */
+export const SERVICES_PROMPT = services.trim();
+export const SERVICES_ACTIONS = ["analysis", "plan"];
 
 /** 需要附上完整阿里巴巴 Java 开发手册的动作：方案设计、进行开发、代码CR（withShared 传了 id 才附） */
 export const ALIBABA_ACTIONS = ["plan", "build", "review"];

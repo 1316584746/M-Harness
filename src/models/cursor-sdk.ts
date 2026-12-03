@@ -362,7 +362,7 @@ export function cursorSdk(o: CursorSdkOptions): AgentBackend {
   };
 }
 
-const clip = (v: unknown, n: number): string => {
+const clip = (v: unknown, n: number, tool?: string): string => {
   let s: string;
   try {
     s = typeof v === "string" ? v : JSON.stringify(v) ?? "";
@@ -370,6 +370,8 @@ const clip = (v: unknown, n: number): string => {
     s = String(v);
   }
   s = s.replace(/\s+/g, " ").trim();
+  // 外部 MCP 里的提问工具（如 custom-user-tools 的 ask_user）：问题和回答要完整显示在对话里，放宽截断
+  if (tool === "mcp" && /ask_user|answered/.test(s)) n = Math.max(n, 4000);
   return s.length > n ? s.slice(0, n) + "…" : s;
 };
 
@@ -395,7 +397,7 @@ export function describeMessage(m: any, seen?: Set<string>): Array<[string, "thi
         if (b.type === "text" && typeof b.text === "string" && b.text.length) out.push([b.text, "text"]);
         else if (b.type === "tool_use") {
           if (typeof b.id === "string") seen?.add(b.id);
-          out.push([`🔧 ${b.name} ${clip(b.input, 400)}`, "tool"]);
+          out.push([`🔧 ${b.name} ${clip(b.input, 400, b.name)}`, "tool"]);
         }
       }
       break;
@@ -406,9 +408,9 @@ export function describeMessage(m: any, seen?: Set<string>): Array<[string, "thi
       const started = id ? seen?.has(id) : false;
       if (!started || m.status === "running") {
         if (id) seen?.add(id);
-        if (!started && (m.status === "running" || m.args !== undefined)) out.push([`🔧 ${m.name} ${m.args !== undefined ? clip(m.args, 400) : ""}`.trimEnd(), "tool"]);
+        if (!started && (m.status === "running" || m.args !== undefined)) out.push([`🔧 ${m.name} ${m.args !== undefined ? clip(m.args, 400, m.name) : ""}`.trimEnd(), "tool"]);
       }
-      if (m.status === "completed") out.push([`   ✓ ${m.name}${m.result !== undefined ? ` → ${clip(m.result, 600)}` : ""}`, "tool"]);
+      if (m.status === "completed") out.push([`   ✓ ${m.name}${m.result !== undefined ? ` → ${clip(m.result, 600, m.name)}` : ""}`, "tool"]);
       else if (m.status === "error") out.push([`   ✗ ${m.name} 失败${m.result !== undefined ? `：${clip(m.result, 400)}` : ""}`, "error"]);
       break;
     }

@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { briefSegs, buildFlow, itemsSummary, segStats, toolArgLine, toolKind, type FlowItem, type FlowSeg, type ToolKind } from "../lib/flow";
+import { briefSegs, buildFlow, isAskTool, itemsSummary, segStats, toolArgLine, toolKind, type FlowItem, type FlowSeg, type ToolKind } from "../lib/flow";
 import type { HarnessEvent } from "../../../shared/api";
 import { fmtMs } from "../lib/steps";
 import { repairFlatMarkdown } from "../lib/flatMarkdown";
@@ -70,7 +70,7 @@ function Seg({ seg, endAt, live, i }: { seg: FlowSeg; endAt: number; live: boole
   // 默认都折叠（运行中也一样）：事件流只看「说了什么 + 几步 + 多久」，要看细节再点开
   const isOpen = open ?? false;
   // 向用户提的问题和他的回答不藏进「工作过程」，直接留在对话里；还在等回答的（运行中）由下面的作答表单显示
-  const isAsk = (x: FlowItem): x is Extract<FlowItem, { kind: "tool" }> => x.kind === "tool" && /(^|[_.-])ask_user$/.test(x.name);
+  const isAsk = (x: FlowItem): x is Extract<FlowItem, { kind: "tool" }> => x.kind === "tool" && isAskTool(x.name, x.arg);
   const asks = seg.items.filter(isAsk).filter(x => x.status !== "running");
   const rest = seg.items.filter(x => !isAsk(x) || x.status === "running");
   const { steps, ms } = segStats({ ...seg, items: rest }, endAt);

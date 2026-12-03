@@ -1647,6 +1647,12 @@ pre.mini {
   background: rgba(255, 255, 255, 0.1);
   color: #fff;
 }
+/* Mermaid 流程图：图本身是浅色底，深浅主题下都清楚；右上角可切回源码 */
+.mermaid-wrap { position: relative; margin: 0 0 0.9em; }
+.mermaid-img { display: block; max-width: 100%; height: auto; background: #fff; border: 1px solid var(--border); border-radius: 8px; padding: 12px; box-sizing: border-box; }
+.mermaid-src { position: absolute; top: 8px; right: 8px; opacity: 0; transition: opacity 0.15s; }
+.mermaid-wrap:hover .mermaid-src { opacity: 1; }
+.mermaid-hint { font-size: 12px; color: var(--muted, #888); margin-bottom: 6px; }
 .codeblock-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; margin-right: 8px; }
 .codeblock-head .codeblock-run { color: #5fd08c; margin-right: 2px; }
 /* 语法高亮配色：代码块底色始终是深色，一套色板两种主题通用 */

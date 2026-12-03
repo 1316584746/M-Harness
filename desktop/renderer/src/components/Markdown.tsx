@@ -2,6 +2,7 @@ import { useMemo, useState } from "react";
 import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
 import { Icon } from "./Icon";
+import { MermaidBlock } from "./MermaidBlock";
 import { highlight, parseFence } from "../lib/highlight";
 
 const SQL_LANGS = new Set(["sql", "mysql", "pgsql", "postgresql", "postgres", "plpgsql"]);
@@ -66,6 +67,7 @@ export function Markdown({ text, onRunSql }: { text: string; onRunSql?: (sql: st
                 <code className="inline">{code}</code>
               );
             }
+            if (lang?.toLowerCase() === "mermaid" && code.trim()) return <MermaidBlock code={code} fallback={<CodeBlock lang="mermaid" code={code} />} />;
             return <CodeBlock lang={lang ?? ""} code={code} onRunSql={onRunSql} />;
           },
           a: ({ href, children }) => (
