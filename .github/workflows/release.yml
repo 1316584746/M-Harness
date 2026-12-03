@@ -50,6 +50,16 @@ jobs:
         if: matrix.name == 'linux'
         run: npm run typecheck
 
+      # 测试不过就不发版：linux 这个 job 失败后，build 整体失败，release job 不会执行。
+      # git 相关测试要提交，CI 机器没有 git 身份，先配上；偶发超时允许重试 2 次。
+      - name: 单元测试
+        if: matrix.name == 'linux'
+        run: |
+          git config --global user.email "ci@example.com"
+          git config --global user.name "ci"
+          git config --global init.defaultBranch main
+          npm test -- --retry=2
+
       # bundle-cli 会下载当前平台的 lark-cli / meegle / dws，所以每个平台要在自己的机器上打
       - name: 打包
         run: npm run desktop:dist -- --publish never
