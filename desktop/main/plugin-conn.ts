@@ -103,7 +103,35 @@ function ssh(c: Connection, secrets: Record<string, string>): Record<string, unk
   };
 }
 
+/** 「设置 → 连接 → Redis」里的单机 Redis → Redis 插件的连接 */
+function redis(c: Connection, secrets: Record<string, string>): Record<string, unknown> {
+  const host = (c.fields.host ?? "").trim();
+  if (!host) throw new Error("缺少主机");
+  const port = Number(c.fields.port || 6379);
+  if (!Number.isInteger(port) || port < 1 || port > 65535) throw new Error("端口不合法");
+  const db = Number(c.fields.db || 0);
+  if (!Number.isInteger(db) || db < 0 || db > 255) throw new Error("库号不合法");
+  const tls = c.fields.tls === "true";
+  const ext = { db, tls, environment: c.env, is_production: c.env === "生产" };
+  return {
+    id: c.id,
+    connectionId: c.id,
+    name: c.name,
+    display_name: c.name,
+    host,
+    port,
+    username: (c.fields.username ?? "").trim(),
+    password: secrets.password ?? "",
+    db,
+    tls,
+    external_config: ext,
+    externalConfig: ext,
+    config: ext,
+  };
+}
+
 export const CONN_ADAPTERS: Record<string, ConnAdapter> = {
+  redis: { kind: "redis", toConnection: redis },
   ssh: { kind: "server", toConnection: ssh },
   "xxl-job-dbx-plugin": { kind: "xxljob", toConnection: xxljob },
   gitlab: { kind: "gitlab", toConnection: gitlab },
