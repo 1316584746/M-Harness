@@ -2571,7 +2571,7 @@ else { console.error("unknown"); process.exit(2); }`,
     ok("设置里多了「连接」，在办公集成后面", await ev(`(() => { const ids = [...document.querySelectorAll('[data-testid^="settings-"]')].map(b => b.dataset.testid); return ids.indexOf('settings-connections') === ids.indexOf('settings-office') + 1; })()`));
     await ev(click("settings-connections"));
     await until(`document.querySelector('[data-testid="connections-page"]')`);
-    ok("连接页有五类：XXL-JOB、数据库、Redis、服务器、内嵌终端", (await ev(`['xxljob', 'database', 'redis', 'server', 'terminal'].map(k => document.querySelector('[data-testid="conn-kind-' + k + '"]')?.innerText.replace(/\\d+$/, '').trim()).join('|')`)) === "XXL-JOB|数据库|Redis|服务器|内嵌终端");
+    ok("连接页有这几类：XXL-JOB、数据库、Redis、服务器、日志 SLS、内嵌终端", (await ev(`['xxljob', 'database', 'redis', 'server', 'sls', 'terminal'].map(k => document.querySelector('[data-testid="conn-kind-' + k + '"]')?.innerText.replace(/\\d+$/, '').trim()).join('|')`)) === "XXL-JOB|数据库|Redis|服务器|日志 SLS|内嵌终端");
     ok("还没有连接时显示空状态", await ev(`!!document.querySelector('[data-testid="conn-empty"]')`));
     await shot("0r-connections-empty");
 

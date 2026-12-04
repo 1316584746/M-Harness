@@ -12,6 +12,10 @@ import type { RunRequest } from "../shared/api";
 import { PLUGIN_SCHEME } from "../shared/pluginhost";
 import type { ConnectionInput } from "../shared/connections";
 import type { SlsQueryReq } from "../shared/sls";
+import { hideChildWindows } from "./hide-windows";
+
+// Windows：所有子进程默认不弹控制台窗口（Cursor SDK / 插件 / 第三方包里没写 windowsHide 的 spawn 会一闪而过）
+hideChildWindows();
 
 // 数据位置（见 datadir.ts）：默认 D:\M-Harness-data（没有 D 盘 / mac / Linux 在用户目录下），不存在就自动创建，可在设置里改；
 // 开发模式也一样，首次会把项目根里已有的数据带过来。必须在 ready 之前定好，浏览器存储也跟着走

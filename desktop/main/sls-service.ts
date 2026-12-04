@@ -11,6 +11,7 @@ export interface SlsConnSource {
   secretsOf(id: string): Record<string, string>;
 }
 
+const SLS_PROJECT_RE = /^[a-z0-9][a-z0-9-]{1,61}[a-z0-9]$/;
 const MAX_OUT = 24_000;
 const MAX_VALUE = 1_500;
 /** 默认查最近 8 小时；没指定时间又没查到，依次放大到 24 小时、3 天、7 天 */
@@ -48,6 +49,8 @@ export class SlsService {
     if (!sec.accessKeySecret) return "这个连接还没有设置 AccessKey Secret";
     const proj = (conn.fields.project ?? "").trim() || (project ?? "").trim();
     if (needProject && !proj) return "这个连接没有固定项目，请先选择 / 指定项目";
+    // 项目名会拼进请求域名：来自界面 / AI 的值必须是合法的项目名，防止拼出别的主机
+    if (proj && !SLS_PROJECT_RE.test(proj)) return `项目名不合法：${proj.slice(0, 40)}`;
     return { conn, target: { endpoint: conn.fields.endpoint ?? "", project: proj, accessKeyId: conn.fields.accessKeyId ?? "", accessKeySecret: sec.accessKeySecret } };
   }
 

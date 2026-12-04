@@ -146,6 +146,17 @@ describe("SLS 不填项目：列出地域下全部项目", () => {
     expect(f.calls.at(-1)!.url.host).toBe("wk-svc.cn-hangzhou.log.aliyuncs.com");
   });
 
+  it("项目名会拼进域名：不合法的值（比如带点、斜杠）直接拒绝，不发请求", async () => {
+    const f = fakeSls(() => ({ body: { logstores: [] } }));
+    const svc = new SlsService(() => source([noProj]), { fetchImpl: f.fetchImpl });
+    for (const bad of ["evil.com/#", "a.b", "x y", "../x"]) {
+      const r = await svc.logstores("c1", bad);
+      expect(r.ok).toBe(false);
+      expect(r.error).toContain("项目名不合法");
+    }
+    expect(f.calls).toHaveLength(0);
+  });
+
   it("连接里固定了项目时，传别的项目也无效（不越界）", async () => {
     const f = fakeSls(() => ({ body: { logstores: ["x"] } }));
     const svc = new SlsService(() => source([conn()]), { fetchImpl: f.fetchImpl });
