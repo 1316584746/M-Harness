@@ -4,7 +4,9 @@
  * 密码、密钥口令这类秘密只存在主进程（加密落盘），界面里永远拿不到明文，只知道「有没有设置」。
  */
 
-export type ConnKind = "xxljob" | "gitlab" | "database" | "redis" | "server" | "terminal";
+import { normalizeSlsEndpoint, validateSlsFields } from "./sls";
+
+export type ConnKind = "xxljob" | "gitlab" | "database" | "redis" | "server" | "sls" | "terminal";
 
 export const CONN_KINDS: Array<{ kind: ConnKind; label: string; icon: string; color: string; hint: string }> = [
   { kind: "xxljob", label: "XXL-JOB", icon: "timer", color: "#f59e0b", hint: "调度中心（xxl-job-admin）的地址和账号" },
@@ -12,6 +14,7 @@ export const CONN_KINDS: Array<{ kind: ConnKind; label: string; icon: string; co
   { kind: "database", label: "数据库", icon: "box", color: "#3b82f6", hint: "MySQL、PostgreSQL、SQL Server、Oracle 等" },
   { kind: "redis", label: "Redis", icon: "spark", color: "#ef4444", hint: "单机 Redis，支持密码、库号和 TLS" },
   { kind: "server", label: "服务器", icon: "globe", color: "#10b981", hint: "通过 SSH 登录的服务器" },
+  { kind: "sls", label: "日志 SLS", icon: "search", color: "#06b6d4", hint: "阿里云日志服务：项目、访问域名和 AccessKey（建议用只读的 RAM 子账号）" },
   { kind: "terminal", label: "内嵌终端", icon: "terminal", color: "#8b5cf6", hint: "本机 shell，或者通过某个服务器连接打开的终端" },
 ];
 
@@ -114,6 +117,13 @@ export const CONN_FIELDS: Record<ConnKind, FieldDef[]> = {
     { key: "keyPath", label: "私钥文件路径", kind: "text", required: true, placeholder: "C:\\Users\\me\\.ssh\\id_rsa", when: f => f.authType === "key", hint: "只记路径，私钥文件本身不会被复制" },
     { key: "passphrase", label: "私钥口令", kind: "password", when: f => f.authType === "key", hint: "私钥没有口令就留空" },
   ],
+  sls: [
+    { key: "endpoint", label: "访问域名", kind: "text", required: true, placeholder: "cn-hangzhou.log.aliyuncs.com", hint: "项目所在地域的 Endpoint，只填地域（如 cn-hangzhou）也行；不是控制台网址" },
+    { key: "project", label: "项目 Project", kind: "text", placeholder: "可选", hint: "不填 = 列出这个地域下账号能看到的全部项目，查日志时再选（需要 log:ListProject 权限）" },
+    { key: "logstore", label: "默认日志库", kind: "text", placeholder: "可选，查日志时默认用这个（只填了项目时有效）" },
+    { key: "accessKeyId", label: "AccessKey ID", kind: "text", required: true, placeholder: "LTAI..." },
+    { key: "accessKeySecret", label: "AccessKey Secret", kind: "password", required: true, hint: "只存在本机（加密），界面和 AI 都看不到；至少授权 log:GetLogStoreLogs、log:ListLogStores" },
+  ],
   terminal: [
     {
       key: "mode",
@@ -152,6 +162,7 @@ export const DEFAULTS: Record<ConnKind, Record<string, string>> = {
   database: { dbType: "mysql", port: "3306" },
   redis: { port: "6379", db: "0" },
   server: { port: "22", authType: "password" },
+  sls: { endpoint: "" },
   terminal: { mode: "local", shell: "" },
 };
 
@@ -245,6 +256,10 @@ export function validateConnection(input: ConnectionInput, secretSet: Record<str
       return "GitLab 地址不合法";
     }
   }
+  if (input.kind === "sls") {
+    const e = validateSlsFields(vals);
+    if (e) return e;
+  }
   if ((input.kind === "database" || input.kind === "redis" || input.kind === "server") && /[\s/\\]/.test(vals.host.trim())) return "主机里不能有空格或斜杠，只填 IP 或域名";
   return "";
 }
@@ -265,6 +280,8 @@ export function connSummary(c: Pick<Connection, "kind" | "fields">, nameOfServer
       return `${f.host}:${f.port}${f.db && f.db !== "0" ? ` · 库 ${f.db}` : ""}${f.tls === "true" ? " · TLS" : ""}`;
     case "server":
       return `${f.username}@${f.host}:${f.port} · ${f.authType === "key" ? "私钥" : "密码"}`;
+    case "sls":
+      return `${f.project || "全部项目"} · ${normalizeSlsEndpoint(f.endpoint ?? "") || f.endpoint}${f.logstore ? ` · ${f.logstore}` : ""}`;
     case "terminal":
       return f.mode === "server" ? `服务器：${nameOfServer?.(f.serverId) ?? "（已删除）"}${f.remoteDir ? ` · ${f.remoteDir}` : ""}` : `本机 · ${f.shell === "custom" ? f.shellPath : f.shell || "系统默认"}${f.cwd ? ` · ${f.cwd}` : ""}`;
   }

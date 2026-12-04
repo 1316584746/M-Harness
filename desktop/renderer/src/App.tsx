@@ -26,6 +26,7 @@ import { Chat } from "./pages/Chat";
 import { Home } from "./pages/Home";
 import { Workbench } from "./pages/Workbench";
 import { Database } from "./pages/Database";
+import { Logs } from "./pages/Logs";
 import { Plugins } from "./pages/Plugins";
 import { Replay } from "./pages/Replay";
 import { Settings } from "./pages/Settings";
@@ -37,7 +38,7 @@ const TOOLS: Array<{ id: string; label: string; icon: IconName }> = [
 ];
 
 /** 标题栏里「M-Harness › 页面名」的页面名（Dock 只在首页，其它页面靠它知道自己在哪） */
-const PAGE_NAME: Record<string, string> = { chat: "对话", workbench: "工作台", task: "任务", database: "数据库", plugins: "插件中心", plugin: "插件", defects: "缺陷", automation: "自动化任务", replay: "回放", settings: "设置" };
+const PAGE_NAME: Record<string, string> = { logs: "日志", chat: "对话", workbench: "工作台", task: "任务", database: "数据库", plugins: "插件中心", plugin: "插件", defects: "缺陷", automation: "自动化任务", replay: "回放", settings: "设置" };
 
 export type Theme = "light" | "dark";
 
@@ -192,8 +193,10 @@ function Shell({ state, refresh }: { state: AppState; refresh: () => void }) {
   /** 右侧助手当前用哪一套对话：数据库页用数据库页自己的，其余页面用通用的（互不串） */
   const assistant = tab === "database" ? dbAssistant : generalAssistant;
   const [dbMounted, setDbMounted] = useState(false);
+  const [logsMounted, setLogsMounted] = useState(false);
   useEffect(() => {
     if (tab === "database") setDbMounted(true);
+    if (tab === "logs") setLogsMounted(true);
   }, [tab]);
   /** 打开设置时直接定位到哪一项（比如从工作台的「去设置里创建」进来） */
   const [settingsSec, setSettingsSec] = useState<string | undefined>();
@@ -203,7 +206,7 @@ function Shell({ state, refresh }: { state: AppState; refresh: () => void }) {
   /** 设置 / 回放再点一次、或点「返回」时回到的主页面（首页或对话） */
   const mainTab = useRef("home");
   useEffect(() => {
-    if (tab === "home" || tab === "chat" || tab === "workbench" || tab === "plugins" || tab === "database" || tab === "task") mainTab.current = tab;
+    if (tab === "home" || tab === "chat" || tab === "workbench" || tab === "plugins" || tab === "database" || tab === "logs" || tab === "task") mainTab.current = tab;
   }, [tab]);
   const defects = useDefects();
 
@@ -354,6 +357,7 @@ function Shell({ state, refresh }: { state: AppState; refresh: () => void }) {
       { id: "chat", testid: "nav-chat", label: "对话", icon: "chat", hue: 212, on: tab === "chat", onClick: () => setTab("chat") },
       { id: "workbench", testid: "nav-workbench", label: "工作台", icon: "grid", hue: 24, on: tab === "workbench" || tab === "task", onClick: () => setTab("workbench") },
       { id: "database", testid: "nav-database", label: "数据库", icon: "database", hue: 160, on: tab === "database", onClick: () => setTab("database") },
+      { id: "logs", testid: "nav-logs", label: "日志", icon: "search", hue: 190, on: tab === "logs", onClick: () => setTab("logs") },
       { id: "plugins", testid: "nav-plugins", label: "插件中心", icon: "plug", hue: 268, on: tab === "plugins", onClick: () => setTab("plugins") },
     ],
     [
@@ -689,6 +693,11 @@ function Shell({ state, refresh }: { state: AppState; refresh: () => void }) {
           {dbMounted && (
             <div className="page-host" hidden={tab !== "database"}>
               <Database active={tab === "database"} onManage={() => manageConnections("database")} onFocus={setDbFocus} run={dbRun} />
+            </div>
+          )}
+          {logsMounted && (
+            <div className="page-host" hidden={tab !== "logs"}>
+              <Logs active={tab === "logs"} onManage={() => manageConnections("sls")} />
             </div>
           )}
           {tab === "plugins" && <Plugins state={state} onChanged={refresh} onOpenSettings={() => (setSettingsSec("skills"), setTab("settings"))} />}

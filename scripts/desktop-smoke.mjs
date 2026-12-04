@@ -1902,6 +1902,17 @@ else { console.error("unknown"); process.exit(2); }`,
     await ev(click("nav-workbench"));
   }
 
+  // 日志（阿里云 SLS）：没有日志连接时提示去添加，点了直接停在「日志 SLS」类别；连接页能新建 SLS 连接并给出控制台网址的提示
+  {
+    await ev(click("nav-logs"));
+    await until(`document.querySelector('[data-testid="logs-page"]')`);
+    ok("标题栏有「日志」入口；没有日志连接时提示去添加", await ev(`!!document.querySelector('.title-nav [data-testid="nav-logs"]') && !!document.querySelector('[data-testid="logs-empty"]')`));
+    await ev(`document.querySelector('[data-testid="logs-add"]').click(); true`);
+    await until(`document.querySelector('[data-testid="connections-page"]')`);
+    ok("日志页的「去添加连接」直接停在连接页的「日志 SLS」类别", await ev(`document.querySelector('[data-testid="conn-kind-sls"]').classList.contains('on')`));
+    await ev(click("nav-workbench"));
+  }
+
   // 数据库类插件（SQL Notebook / Visual Query Builder 这类）：首次要选哪些库给它用；只读；写语句被拦
   {
     const pid = "com.fake.dbplug";

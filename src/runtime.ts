@@ -25,6 +25,8 @@ import { authEnvFor, createMergeRequest } from "./tools/git-hosts";
 export interface ExtraTools {
   tools(): Tool[];
   prepare(): Promise<void>;
+  /** 只读的本机工具（如日志查询）：不走插件中心的按需挂载；只在本机、非访客的运行里提供，外部 Agent 直接执行（不弹审批） */
+  readTools?(): Tool[];
 }
 
 export interface TaskRequest {
@@ -151,7 +153,8 @@ export class Runtime {
     const root = req.workspace ? path.resolve(req.workspace) : this.workspace;
     await this.prepare();
     const skills = provider.kind === "model" ? this.allSkills(root).filter(s => s.enabled) : [];
-    const baseTools = [...this.tools, ...(skills.length ? [skillTool(skills)] : []), ...(req.ask && provider.kind === "model" ? [askUserTool] : [])];
+    const localRead = mode === "local" && !req.guest ? (this.extra?.readTools?.() ?? []) : [];
+    const baseTools = [...this.tools, ...(provider.kind === "model" ? localRead : []), ...(skills.length ? [skillTool(skills)] : []), ...(req.ask && provider.kind === "model" ? [askUserTool] : [])];
     // 外部 Agent 用自己的终端和文件工具、不受路径沙箱约束：用提示词划好操作边界（有人可问时让它用 ask_user 问）
     const safety = provider.kind === "agent" ? agentSafetyPrompt(root, !!req.ask) : undefined;
     // 外部 Agent 自己没有「插件中心」里的工具：把用户允许 AI 用的插件工具作为自定义工具挂给它（走本软件护栏：写操作要批准）
@@ -168,7 +171,7 @@ export class Runtime {
     // 外部 Agent 自己有终端能跑 git，但它没法读仓库的分支约定、也没有托管平台令牌：把 git_repos（读）和 git_mr（建合并请求）挂给它，直接执行（建 MR 不改代码，推送前用户已确认过）
     const gitHost: Record<string, HostTool> = {};
     if (provider.kind === "agent" && mode === "local" && !req.guest) {
-      for (const t of this.tools.filter(x => x.name === "git_repos" || x.name === "git_mr")) {
+      for (const t of [...this.tools.filter(x => x.name === "git_repos" || x.name === "git_mr"), ...localRead]) {
         if (req.disabledTools?.includes(t.name)) continue;
         gitHost[t.name] = {
           description: t.description,

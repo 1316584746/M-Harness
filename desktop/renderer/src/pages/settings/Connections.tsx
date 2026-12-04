@@ -85,7 +85,7 @@ export function Connections({ initialKind }: { initialKind?: ConnKind } = {}) {
           <Icon name="plus" size={14} /> 新建{info.label}连接
         </button>
       </div>
-      <p className="conn-lead">管理 XXL-JOB、GitLab、数据库、Redis、服务器和内嵌终端的连接。同一类可以添加多个，用「环境」和「机器」区分。密码加密保存在本机，界面上不会再显示出来。</p>
+      <p className="conn-lead">管理 XXL-JOB、GitLab、数据库、Redis、服务器、日志（SLS）和内嵌终端的连接。同一类可以添加多个，用「环境」和「机器」区分。密码加密保存在本机，界面上不会再显示出来。</p>
       {ofKind.length > 0 && (
         <div className="conn-filter">
           <div className="conn-envs">

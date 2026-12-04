@@ -545,6 +545,10 @@ export interface HarnessApi {
   connectionToggle(id: string, enabled: boolean): Promise<{ ok: boolean; error?: string }>;
   /** 测试连接（秘密留空时用已保存的），不会把秘密返回给界面 */
   connectionTest(input: import("./connections").ConnectionInput): Promise<import("./connections").ConnTestResult>;
+  /** 日志查询（阿里云 SLS）：AccessKey 留在主进程，界面只拿结果 */
+  slsProjects(connId: string): Promise<import("./sls").SlsProjectsResult>;
+  slsLogstores(connId: string, project?: string): Promise<import("./sls").SlsLogstoresResult>;
+  slsQuery(req: import("./sls").SlsQueryReq): Promise<import("./sls").SlsQueryResult>;
   /** 「设置 → 代码托管」里有没有 GitLab 令牌，能不能一键建 GitLab 连接 */
   gitlabHostsInfo(): Promise<{ hasToken: boolean; url: string; exists: boolean }>;
   connectionFromHosts(): Promise<{ ok: boolean; conn?: import("./connections").Connection; error?: string }>;

@@ -30,6 +30,8 @@ import { netError } from "./neterr";
 import { PluginHost } from "./pluginhost";
 import { PluginAi, type AiHost } from "./plugin-ai";
 import { ConnectionStore, plainBox, type SecretBox } from "./connections";
+import { SlsService } from "./sls-service";
+import type { SlsQueryReq } from "../shared/sls";
 import { testConnection } from "./conn-test";
 import { DbEngine } from "./db-engine";
 import { DEFAULTS, type ConnTestResult, type Connection, type ConnectionInput } from "../shared/connections";
@@ -609,6 +611,21 @@ export class Backend {
     });
   }
 
+  private _sls?: SlsService;
+  /** 日志查询（阿里云 SLS）：AccessKey 只在主进程里用 */
+  get sls(): SlsService {
+    return (this._sls ??= new SlsService(() => this.connections));
+  }
+  slsProjects(connId: string) {
+    return this.sls.projects(String(connId));
+  }
+  slsLogstores(connId: string, project?: string) {
+    return this.sls.logstores(String(connId), project ? String(project) : undefined);
+  }
+  slsQuery(req: SlsQueryReq) {
+    return this.sls.query({ ...req, connId: String(req.connId) });
+  }
+
   private _repos?: PluginRepos;
   get pluginRepos(): PluginRepos {
     // 起步预置官方仓库和 DBX 仓库；之后和别的仓库一样随便停用、删除。
@@ -1102,6 +1119,7 @@ export class Backend {
   private pluginAiExtra = {
     tools: () => this.pluginAi.tools(),
     prepare: () => this.pluginAi.prepare(),
+    readTools: () => this.sls.tools(),
   };
 
   pluginAiList(): Promise<import("../shared/pluginhost").PluginAiInfo[]> {

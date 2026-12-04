@@ -11,6 +11,7 @@ import { loadWinState, saveWinState, usableWinState } from "./winstate";
 import type { RunRequest } from "../shared/api";
 import { PLUGIN_SCHEME } from "../shared/pluginhost";
 import type { ConnectionInput } from "../shared/connections";
+import type { SlsQueryReq } from "../shared/sls";
 
 // 数据位置（见 datadir.ts）：默认 D:\M-Harness-data（没有 D 盘 / mac / Linux 在用户目录下），不存在就自动创建，可在设置里改；
 // 开发模式也一样，首次会把项目根里已有的数据带过来。必须在 ready 之前定好，浏览器存储也跟着走
@@ -246,6 +247,9 @@ function registerIpc() {
   ipcMain.handle("connections:remove", (_e, id: string) => backend.connectionRemove(String(id)));
   ipcMain.handle("connections:toggle", (_e, id: string, on: boolean) => backend.connectionToggle(String(id), !!on));
   ipcMain.handle("connections:test", (_e, input: ConnectionInput) => backend.connectionTest(input));
+  ipcMain.handle("sls:projects", (_e, connId: string) => backend.slsProjects(String(connId)));
+  ipcMain.handle("sls:logstores", (_e, connId: string, project?: string) => backend.slsLogstores(String(connId), project));
+  ipcMain.handle("sls:query", (_e, req: SlsQueryReq) => backend.slsQuery(req));
   ipcMain.handle("connections:gitlab-hosts-info", () => backend.gitlabHostsInfo());
   ipcMain.handle("connections:gitlab-from-hosts", () => backend.connectionFromHosts());
   ipcMain.handle("plugins:install-package", (_e, bytes: Uint8Array) => backend.pluginInstallPackage(bytes));

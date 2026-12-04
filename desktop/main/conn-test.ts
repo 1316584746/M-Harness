@@ -4,6 +4,7 @@ import os from "node:os";
 import path from "node:path";
 import tls from "node:tls";
 import { CONN_FIELDS, DEFAULTS, fieldVisible, isSecretField, type ConnTestResult, type ConnectionInput } from "../shared/connections";
+import { testSls } from "./sls";
 
 /**
  * 测试连接：只做「能不能连上、对面是不是想要的服务」这类探测，不执行任何业务操作。
@@ -366,6 +367,8 @@ export async function testConnection(input: ConnectionInput, saved: Record<strin
       }
       case "database":
         return await testDatabase(f, sec, deps.dbLogin);
+      case "sls":
+        return await testSls(f, sec, { fetchImpl: deps.fetchImpl });
       case "terminal": {
         if (f.mode !== "server") return testLocalTerminal(f);
         const sf = deps.serverFields?.(f.serverId);
