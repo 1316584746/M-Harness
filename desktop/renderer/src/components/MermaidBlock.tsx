@@ -3,6 +3,8 @@ import { svgToDataUrl } from "../lib/svgImage";
 
 let seq = 0;
 let ready = false;
+/** 源码 → 已画好的图（data URL）。重复出现的同一段源码不再重画 */
+const DONE = new Map<string, string>();
 
 /** 把 Mermaid 源码画成 SVG 文本。mermaid 比较大，用到才加载；失败（语法错）抛错 */
 export async function renderMermaid(code: string): Promise<string> {
@@ -21,16 +23,28 @@ export async function renderMermaid(code: string): Promise<string> {
  * 画不出来（语法错）就退回显示源码（fallback）。
  */
 export function MermaidBlock({ code, fallback }: { code: string; fallback: ReactNode }) {
-  const [src, setSrc] = useState<string>();
+  const [src, setSrc] = useState<string | undefined>(() => DONE.get(code));
   const [failed, setFailed] = useState(false);
   const [showCode, setShowCode] = useState(false);
 
   useEffect(() => {
+    // 同一段源码画过就直接用：组件被重建 / 滚回来时不再先退回「生成中」再重画（会闪、会撑高又缩回）
+    const hit = DONE.get(code);
+    if (hit) {
+      setSrc(hit);
+      setFailed(false);
+      return;
+    }
     let alive = true;
     setFailed(false);
     const t = setTimeout(() => {
       renderMermaid(code)
-        .then(svg => alive && setSrc(svgToDataUrl(svg)))
+        .then(svg => {
+          const url = svgToDataUrl(svg);
+          DONE.set(code, url);
+          if (DONE.size > 60) DONE.delete(DONE.keys().next().value as string);
+          if (alive) setSrc(url);
+        })
         .catch(() => alive && (setSrc(undefined), setFailed(true)));
     }, 450);
     return () => {

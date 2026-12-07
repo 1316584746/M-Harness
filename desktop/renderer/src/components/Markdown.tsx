@@ -1,5 +1,5 @@
-import { useMemo, useState } from "react";
-import ReactMarkdown from "react-markdown";
+import { createContext, memo, useContext, useMemo, useState, type ReactNode } from "react";
+import ReactMarkdown, { type Components } from "react-markdown";
 import remarkGfm from "remark-gfm";
 import { Icon } from "./Icon";
 import { MermaidBlock } from "./MermaidBlock";
@@ -47,43 +47,56 @@ function CodeBlock({ lang, code, onRunSql }: { lang: string; code: string; onRun
 }
 
 /** 渲染助手回复的 Markdown。不渲染原始 HTML（react-markdown 默认行为），外链交给主进程打开。 */
-export function Markdown({ text, onRunSql }: { text: string; onRunSql?: (sql: string) => void }) {
+/**
+ * 「运行 SQL」回调通过 context 传给代码块，而不是闭包进 components：
+ * components 里的函数必须是模块级的、引用固定的——否则每次渲染 React 都当成新组件，
+ * 把整段回答里的代码块 / 表格 / 流程图全部卸载再重建（AI 每来一个事件就闪一下、高度跳动、滚动条跟着乱滑）。
+ */
+const RunSqlCtx = createContext<((sql: string) => void) | undefined>(undefined);
+
+function MdCode({ className, children }: { className?: string; children?: ReactNode }) {
+  const onRunSql = useContext(RunSqlCtx);
+  const code = String(children ?? "").replace(/\n$/, "");
+  const lang = /language-(\S+)/.exec(className ?? "")?.[1];
+  if (!lang && !code.includes("\n")) {
+    // 行内代码里写的网址也要能点开
+    return /^https?:\/\/\S+$/i.test(code) ? (
+      <a href={code} target="_blank" rel="noreferrer noopener">
+        <code className="inline">{code}</code>
+      </a>
+    ) : (
+      <code className="inline">{code}</code>
+    );
+  }
+  if (lang?.toLowerCase() === "mermaid" && code.trim()) return <MermaidBlock code={code} fallback={<CodeBlock lang="mermaid" code={code} />} />;
+  return <CodeBlock lang={lang ?? ""} code={code} onRunSql={onRunSql} />;
+}
+
+const MD_COMPONENTS: Components = {
+  pre: ({ children }) => <>{children}</>,
+  code: MdCode,
+  a: ({ href, children }) => (
+    <a href={href} target="_blank" rel="noreferrer noopener">
+      {children}
+    </a>
+  ),
+  table: ({ children }) => (
+    <div className="md-table">
+      <table>{children}</table>
+    </div>
+  ),
+};
+const MD_PLUGINS = [remarkGfm];
+
+/** 文本没变就不重渲染：历史回答不会因为后面的事件到来而重新解析、重新排版 */
+export const Markdown = memo(function Markdown({ text, onRunSql }: { text: string; onRunSql?: (sql: string) => void }) {
   return (
     <div className="md">
-      <ReactMarkdown
-        remarkPlugins={[remarkGfm]}
-        components={{
-          pre: ({ children }) => <>{children}</>,
-          code({ className, children }) {
-            const code = String(children ?? "").replace(/\n$/, "");
-            const lang = /language-(\S+)/.exec(className ?? "")?.[1];
-            if (!lang && !code.includes("\n")) {
-              // 行内代码里写的网址也要能点开
-              return /^https?:\/\/\S+$/i.test(code) ? (
-                <a href={code} target="_blank" rel="noreferrer noopener">
-                  <code className="inline">{code}</code>
-                </a>
-              ) : (
-                <code className="inline">{code}</code>
-              );
-            }
-            if (lang?.toLowerCase() === "mermaid" && code.trim()) return <MermaidBlock code={code} fallback={<CodeBlock lang="mermaid" code={code} />} />;
-            return <CodeBlock lang={lang ?? ""} code={code} onRunSql={onRunSql} />;
-          },
-          a: ({ href, children }) => (
-            <a href={href} target="_blank" rel="noreferrer noopener">
-              {children}
-            </a>
-          ),
-          table: ({ children }) => (
-            <div className="md-table">
-              <table>{children}</table>
-            </div>
-          ),
-        }}
-      >
-        {text}
-      </ReactMarkdown>
+      <RunSqlCtx.Provider value={onRunSql}>
+        <ReactMarkdown remarkPlugins={MD_PLUGINS} components={MD_COMPONENTS}>
+          {text}
+        </ReactMarkdown>
+      </RunSqlCtx.Provider>
     </div>
   );
-}
+});

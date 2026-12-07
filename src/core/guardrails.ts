@@ -64,8 +64,11 @@ export class Guardrails {
       return { action: "deny", reason: `工具 ${tool.name} 不在白名单内` };
     }
 
-    if (tool.risk === "exec") {
-      const cmd = String(args?.command ?? "");
+    // 危险命令规则：执行类工具一定查；其他工具（比如插件里的 ssh 执行）只要参数里带了 command / cmd / script 字符串也查——
+    // 默认放行以后，这是 rm -rf、git push --force 这类命令的最后一道关
+    const cmdArg = [args?.command, args?.cmd, args?.script].find((v): v is string => typeof v === "string");
+    if (tool.risk === "exec" || cmdArg !== undefined) {
+      const cmd = String(cmdArg ?? args?.command ?? "");
       const hit = this.deny.find(r => r.test(cmd));
       if (hit) return { action: "deny", reason: `命令命中危险规则 ${hit}` };
     }

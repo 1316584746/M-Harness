@@ -698,6 +698,17 @@ pre.mini {
   min-height: 0;
   overflow-y: auto;
 }
+/* 对话列表的滚动条：平时不显示，鼠标放到列表上才出现——AI 输出时内容不断变长，滑块会一直在跳，常显很扎眼 */
+.thread {
+  overflow-anchor: none;
+}
+.thread::-webkit-scrollbar-thumb {
+  background: transparent;
+}
+.thread:hover::-webkit-scrollbar-thumb {
+  background: var(--border-strong);
+  background-clip: content-box;
+}
 .thread-wrap {
   position: relative;
   flex: 1;

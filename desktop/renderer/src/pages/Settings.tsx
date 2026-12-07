@@ -205,7 +205,7 @@ export function Settings({
                         <select
                           className="input"
                           data-testid={`policy-${k}`}
-                          value={policy[k] ?? (k === "read" ? "allow" : "ask")}
+                          value={policy[k] ?? "allow"}
                           onChange={e => {
                             const v = e.target.value; // 先取值：保存是异步的，等会儿再读 e.target 会拿到被界面还原的旧值
                             void ed.update(c => void ((c.guard ??= {}).policy = { ...(c.guard.policy ?? {}), [k]: v }));

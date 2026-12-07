@@ -149,6 +149,8 @@ fs.writeFileSync(
   JSON.stringify({
     defaultProvider: "echo",
     workspace: ".",
+    // 桌面端默认放行；这里显式要求询问，才能测审批流程
+    guard: { policy: { read: "allow", write: "ask", exec: "ask", network: "ask" } },
     repos: { demo: { path: demoRepo, url: "https://github.com/acme/demo.git", platform: "github" } },
     providers: {
       echo: { type: "openai-compat", baseURL: `http://127.0.0.1:${LLM_PORT}/v1`, apiKey: "sk-fake-12345", model: "echo" },
@@ -158,7 +160,7 @@ fs.writeFileSync(
   }),
 );
 
-const child = spawn(electron, [root, `--remote-debugging-port=${DEBUG_PORT}`, `--user-data-dir=${path.join(home, ".ud")}`], { cwd: home, stdio: ["ignore", "pipe", "pipe"], env: { ...process.env, HARNESS_DATA_DIR: home, HARNESS_OFFICIAL_REPO: "none", HARNESS_DBX_CATALOG: `http://127.0.0.1:${LLM_PORT}/dbx-catalog.json`, HARNESS_DBX_DIR: path.join(home, "dbx-data"), HARNESS_PLUGINS_DIR: path.join(home, "plugins-local"), HARNESS_AUTOMATION_TICK_MS: "400", HARNESS_NO_NOTIFY: "1", HARNESS_NO_SETUP: "1", HARNESS_PLUGIN_SCRIPT_HOST: "1", HARNESS_DBX_OPEN_LOG: path.join(home, "dbx-open.log"), HARNESS_DBX_MCP: process.execPath, HARNESS_GITHUB_API: `http://127.0.0.1:${LLM_PORT}`, HARNESS_GITHUB_WEB: `http://127.0.0.1:${LLM_PORT}`, HARNESS_HOME_BASE: `http://127.0.0.1:${LLM_PORT}` } });
+const child = spawn(electron, [root, "--disable-renderer-backgrounding", "--disable-backgrounding-occluded-windows", "--disable-features=CalculateNativeWinOcclusion", `--remote-debugging-port=${DEBUG_PORT}`, `--user-data-dir=${path.join(home, ".ud")}`], { cwd: home, stdio: ["ignore", "pipe", "pipe"], env: { ...process.env, HARNESS_DATA_DIR: home, HARNESS_OFFICIAL_REPO: "none", HARNESS_DBX_CATALOG: `http://127.0.0.1:${LLM_PORT}/dbx-catalog.json`, HARNESS_DBX_DIR: path.join(home, "dbx-data"), HARNESS_PLUGINS_DIR: path.join(home, "plugins-local"), HARNESS_AUTOMATION_TICK_MS: "400", HARNESS_NO_NOTIFY: "1", HARNESS_NO_SETUP: "1", HARNESS_PLUGIN_SCRIPT_HOST: "1", HARNESS_DBX_OPEN_LOG: path.join(home, "dbx-open.log"), HARNESS_DBX_MCP: process.execPath, HARNESS_GITHUB_API: `http://127.0.0.1:${LLM_PORT}`, HARNESS_GITHUB_WEB: `http://127.0.0.1:${LLM_PORT}`, HARNESS_HOME_BASE: `http://127.0.0.1:${LLM_PORT}` } });
 let log = "";
 child.stdout.on("data", d => (log += d));
 child.stderr.on("data", d => (log += d));
@@ -422,8 +424,11 @@ try {
   ok("```mermaid 代码块渲染成图片，不是源码", await until(`(() => { const i = document.querySelector('[data-testid="mermaid-diagram"] img'); return !!i && i.complete && i.naturalWidth > 50 && i.naturalHeight > 50; })()`, 15000).then(() => true, () => false));
   await shot("1a-mermaid");
   await waitDone("【echo】图：");
+  // 防频闪：给已画好的图打个标记，后面对话继续进行（整个列表重新渲染）后，这张图必须还是同一个 DOM 节点，不能被卸载重建
+  await ev(`(() => { const i = document.querySelector('[data-testid="mermaid-diagram"] img'); i.__keep = 1; return true; })()`);
   await send("坏图：\n```mermaid\nflowchart TD\n  A[[[ --> -->\n```");
   await until(`document.querySelector('[data-testid="mermaid-fallback"]')?.dataset.state === 'failed'`, 30000);
+  ok("后面的对话继续时，已画好的流程图不会被卸载重建（不闪）", await ev(`[...document.querySelectorAll('[data-testid="mermaid-diagram"] img')].some(i => i.__keep === 1)`));
   ok("mermaid 语法有误时显示源码和提示，不白屏", (await ev(`document.querySelector('[data-testid="mermaid-fallback"]').innerText`)).includes("语法有误"));
   await until("document.querySelector('[data-testid=\"open-process\"]')");
   await ev(click("open-process"));

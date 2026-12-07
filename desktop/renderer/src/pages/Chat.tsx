@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { memo, useEffect, useMemo, useRef, useState } from "react";
 import { templateOf } from "../lib/actionSteps";
 import type { AppState } from "../../../shared/api";
 import { api } from "../api";
@@ -299,7 +299,7 @@ export function Chat({ state, store, onChanged, prefill }: { state: AppState; st
   );
 }
 
-export function UserMsg({ id, text, images, pastes }: { id?: string; text: string; images?: string[]; pastes?: PasteRef[] }) {
+export const UserMsg = memo(function UserMsg({ id, text, images, pastes }: { id?: string; text: string; images?: string[]; pastes?: PasteRef[] }) {
   return (
     <div className="msg-u" {...(id ? { "data-turn": id } : {})}>
       <div className="msg-u-card">
@@ -309,10 +309,10 @@ export function UserMsg({ id, text, images, pastes }: { id?: string; text: strin
       </div>
     </div>
   );
-}
+});
 
 /** 助手消息：工具调用像 Cursor 一样内联在回复里，完整步骤按需展开 */
-export function AssistantMsg({ t, onRunSql }: { t: Turn; onRunSql?: (sql: string) => void }) {
+export const AssistantMsg = memo(function AssistantMsg({ t, onRunSql }: { t: Turn; onRunSql?: (sql: string) => void }) {
   const [detail, setDetail] = useState(false);
   const view = useMemo(() => buildRunView(t.events, t.times?.length === t.events.length && t.startedAt ? [t.startedAt, ...t.times] : undefined), [t.events, t.times, t.startedAt]);
   const running = t.status === "running";
@@ -381,4 +381,4 @@ export function AssistantMsg({ t, onRunSql }: { t: Turn; onRunSql?: (sql: string
       )}
     </div>
   );
-}
+});

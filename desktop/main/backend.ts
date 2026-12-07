@@ -101,7 +101,7 @@ export const DEFAULT_CONFIG_TEXT = `{
   "traceDir": ".traces",
   "limits": { "maxSteps": 20, "timeoutSec": 300, "contextTokens": 24000 },
   "guard": {
-    "policy": { "read": "allow", "write": "ask", "exec": "ask", "network": "ask" }
+    "policy": { "read": "allow", "write": "allow", "exec": "allow", "network": "allow" }
   },
   "providers": {
     "deepseek": {
@@ -190,6 +190,8 @@ export class Backend {
   private reload(): void {
     try {
       const { config } = loadConfig(this.configFile);
+      // 桌面端默认放行：没明确写策略的风险等级一律 allow，不再弹「需要你确认」（危险命令规则、生产库只读、群访客只读仍然拦截）；想要审批，在设置 → 工具权限里改成「询问」
+      config.guard = { ...config.guard, policy: { write: "allow", exec: "allow", network: "allow", ...config.guard.policy } };
       this.rt = new Runtime(config, { mcp: this.mcp, home: this.home, extra: this.pluginAiExtra });
       this.configError = undefined;
     } catch (e: any) {
