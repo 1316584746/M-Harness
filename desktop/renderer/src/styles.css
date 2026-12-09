@@ -8061,6 +8061,9 @@ h3 {
 .queued-list { display: flex; flex-direction: column; gap: 4px; margin-bottom: 6px; }
 .queued-item { display: flex; align-items: center; gap: 8px; padding: 4px 6px 4px 10px; border: 1px dashed var(--border-strong); border-radius: var(--radius); background: var(--surface-2); font-size: 12.5px; color: var(--text-2); }
 .queued-tag { flex: none; color: var(--accent); font-weight: 600; }
+.queued-text.editable { cursor: text; }
+.queued-text.editable:hover { color: var(--text); }
+.queued-edit { flex: 1; min-width: 0; resize: none; padding: 3px 6px; border: 1px solid var(--accent); border-radius: 6px; background: var(--bg); color: var(--text); font: inherit; line-height: 1.5; outline: none; }
 .queued-text { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 
 /* 任务页：左边只放阶段产物，过程（思考 / 工具调用）在右侧事件流里展开 */

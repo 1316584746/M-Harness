@@ -788,7 +788,7 @@ export function TaskPage({
           <div className="flow-composer">
             {info?.problem && <div className="inline-warn">{info.problem}</div>}
             {advNote && <div className="inline-warn" data-testid="adv-note">{advNote}</div>}
-            <QueuedList items={chat.queued} onCancel={chat.dequeue} />
+            <QueuedList items={chat.queued} onCancel={chat.dequeue} onEdit={chat.editQueued} />
             <div className="composer" data-testid="task-composer">
               <div className="composer-grip" data-testid="task-input-grip" title="拖动调整输入框高度" onMouseDown={startInputResize} />
               <ImageStrip images={pics.images} error={pics.error} onRemove={pics.remove} />

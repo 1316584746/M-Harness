@@ -3,6 +3,7 @@ import type { AppState, AskRequest, FileChangeDTO, HarnessEvent, Msg } from "../
 import { api } from "../api";
 import { skipPluginsFor, toolBudgetFor } from "./budget";
 import { type PasteRef, pasteBlock } from "./pasteText";
+import { applyQueuedEdit } from "./queueEdit";
 
 /** 运行中按回车排队的消息 */
 export interface QueuedMsg {
@@ -311,6 +312,14 @@ export function useChatStore(state: AppState, storageKey = KEY) {
     [activeId],
   );
   const dequeue = useCallback((i: number) => activeId && setQueues(q => ({ ...q, [activeId]: (q[activeId] ?? []).filter((_, k) => k !== i) })), [activeId]);
+  /** 改排队中的某一条：文字换成新的；发给 AI 的完整内容里（前面带着上下文）也要把这句话同步换掉 */
+  const editQueued = useCallback(
+    (i: number, text: string) => {
+      if (!activeId) return;
+      setQueues(q => ({ ...q, [activeId]: (q[activeId] ?? []).map((m, k) => (k === i ? applyQueuedEdit(m, text) : m)) }));
+    },
+    [activeId],
+  );
   useEffect(() => {
     if (!activeId || isRunning(active)) return;
     const [first, ...rest] = queues[activeId] ?? [];
@@ -327,7 +336,7 @@ export function useChatStore(state: AppState, storageKey = KEY) {
     return api.respondAsk(id, answers);
   }, []);
 
-  return { sessions, active, activeId, setActiveId, provider, workspace, model, disabledTools, setProvider, setModel, setDisabledTools, setWorkspace, newChat, newChatWith, send, abort, remove, asks, answerAsk, queued, enqueue, dequeue };
+  return { sessions, active, activeId, setActiveId, provider, workspace, model, disabledTools, setProvider, setModel, setDisabledTools, setWorkspace, newChat, newChatWith, send, abort, remove, asks, answerAsk, queued, enqueue, dequeue, editQueued };
 }
 
 export type ChatStore = ReturnType<typeof useChatStore>;

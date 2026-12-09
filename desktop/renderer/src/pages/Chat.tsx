@@ -213,7 +213,7 @@ export function Chat({ state, store, onChanged, prefill }: { state: AppState; st
       <div className="composer-wrap">
         <div className="composer-inner">
           {info?.problem && <div className="inline-warn">{info.problem}</div>}
-          <QueuedList items={store.queued} onCancel={store.dequeue} />
+          <QueuedList items={store.queued} onCancel={store.dequeue} onEdit={store.editQueued} />
           <div className="composer" data-testid="composer" onDragOver={e => e.preventDefault()} onDrop={onDrop}>
             {matches.length > 0 && (
               <div className="menu wide" style={{ left: 12 }} data-testid="action-menu">
