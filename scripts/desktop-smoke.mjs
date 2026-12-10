@@ -1497,6 +1497,25 @@ else { console.error("unknown"); process.exit(2); }`,
   await ev(`[...document.querySelectorAll('[data-testid="defect-item"]')].find(x => x.innerText.includes('导出报表乱码')).querySelector('[data-testid="defect-flow"]').click()`);
   await until(`document.querySelector('[data-testid="defect-to"]')`);
   ok("需要填表单的流转按钮是禁用的，并说明去原系统里操作", await ev(`(() => { const b = document.querySelector('[data-testid="defect-to"]'); return b.disabled && b.innerText.includes('需填表单') && b.title.includes('原系统'); })()`));
+  // 多选 + 批量流转：勾选若干个缺陷，一次流转到同一个状态（不能流转到的跳过）
+  await ev(click("defect-multi"));
+  await until(`document.querySelectorAll('[data-testid="defect-check"]').length === 2`);
+  ok("点「多选」后每个缺陷前面有勾选框，单个的「流转状态」按钮收起", await ev(`!document.querySelector('[data-testid="defect-flow"]') && !!document.querySelector('[data-testid="defect-batch-bar"]')`));
+  await ev(click("defect-select-all"));
+  await until(`document.querySelector('[data-testid="defect-selected"]')?.innerText.includes('已选 2')`);
+  ok("全选后显示已选 2 个，出现「批量流转状态」", await ev(`!!document.querySelector('[data-testid="defect-batch"]') && [...document.querySelectorAll('[data-testid="defect-item"]')].every(x => x.classList.contains('picked'))`));
+  await ev(click("defect-batch"));
+  await until(`document.querySelector('[data-testid="defect-batch-panel"]')`, 30000);
+  ok("批量流转列出选中缺陷能去的状态并标出能覆盖几个；需要填表单的那个不算", await ev(`(() => { const o = [...document.querySelectorAll('[data-testid="defect-batch-opt"]')]; const n = o.map(b => b.dataset.name); return n.includes('RESOLVED') && n.includes('CLOSED') && o.every(b => b.innerText.includes('1/2')); })()`));
+  await ev(`document.querySelector('[data-testid="defect-batch-opt"][data-name="RESOLVED"]').click()`);
+  await until(`document.querySelector('[data-testid="defect-batch-confirm"]')`);
+  ok("选了目标状态要再确认，并说明有几个会跳过", await ev(`(() => { const t = document.querySelector('[data-testid="defect-batch-bar"] .bug-confirm').innerText; return t.includes('1 个缺陷') && t.includes('RESOLVED') && t.includes('跳过'); })()`));
+  await ev(click("defect-batch-confirm"));
+  await until(`document.querySelector('[data-testid="defect-msg"]')?.innerText.includes('已把 1 个流转到「RESOLVED」')`, 30000);
+  ok("批量流转后提示成功数和跳过数，状态写回了项目管理系统", (await ev(`document.querySelector('[data-testid="defect-msg"]').innerText.includes('1 个当前状态不能流转到它，已跳过')`)) && JSON.parse(fs.readFileSync(dfile, "utf8")).find(x => x.id === 502).status === "RESOLVED");
+  await ev(click("defect-multi"));
+  ok("退出多选后勾选框和批量条消失", await ev(`!document.querySelector('[data-testid="defect-check"]') && !document.querySelector('[data-testid="defect-batch-bar"]')`));
+  await shot("0o-defects-batch");
   await ev(click("nav-defects"));
   ok("再点一次图标回到原来的页面", await ev(`!document.querySelector('[data-testid="defects"]')`));
 

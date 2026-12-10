@@ -6981,6 +6981,61 @@ h3 {
   flex-basis: 100%;
   margin: 0;
 }
+.bug-head-acts {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.bug-head-acts .btn.on {
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+/* 多选：卡片左边一个勾选框，选中的卡片描边 */
+.bug-card.selectable {
+  cursor: pointer;
+}
+.bug-card.picked {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+}
+.bug-check {
+  flex: none;
+  width: 16px;
+  height: 16px;
+  margin-right: 12px;
+  accent-color: var(--accent);
+  cursor: pointer;
+}
+.bug-batch {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+  margin: 12px 0;
+  padding: 10px 14px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: var(--surface-2);
+  font-size: 13px;
+}
+.bug-batch-all {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  cursor: pointer;
+}
+.bug-batch-all input {
+  accent-color: var(--accent);
+}
+.bug-batch-panel {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  flex-basis: 100%;
+  padding-top: 10px;
+  border-top: 1px dashed var(--border);
+}
 
 /* 关联仓库的下拉：仓库名不换行，基线分支名太长时截断（完整内容在悬停提示里） */
 .pop:has(.pop-item b) {

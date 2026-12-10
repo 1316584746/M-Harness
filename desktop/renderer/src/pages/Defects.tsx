@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { ENTRY_NAME, SOURCE_NAME, defectKey, type Defect, type DefectTransitions, type DefectsResult } from "../../../shared/defects";
 import { api } from "../api";
 import { Icon } from "../components/Icon";
+import { batchOptions, batchSummary, runBatch, type BatchOption } from "../lib/defectBatch";
 
 const hhmm = (ms: number) => {
   const d = new Date(ms);
@@ -59,6 +60,26 @@ export function Defects({ result }: { result: DefectsResult | null }) {
     setBusy(false);
   };
 
+  // 多选：勾选若干个缺陷，一次把它们流转到同一个状态
+  const [multi, setMulti] = useState(false);
+  const [sel, setSel] = useState<Set<string>>(new Set());
+  // 刷新后已经不在列表里的（流转走了 / 被删了）从选中里去掉
+  useEffect(() => {
+    const live = new Set(items.map(defectKey));
+    setSel(s => (s.size && [...s].some(k => !live.has(k)) ? new Set([...s].filter(k => live.has(k))) : s));
+  }, [items]);
+  const toggleSel = (k: string) =>
+    setSel(s => {
+      const n = new Set(s);
+      if (n.has(k)) n.delete(k);
+      else n.add(k);
+      return n;
+    });
+  const leaveMulti = () => {
+    setMulti(false);
+    setSel(new Set());
+  };
+
   return (
     <section className="auto bug" data-testid="defects">
       <div className="auto-inner">
@@ -71,9 +92,16 @@ export function Defects({ result }: { result: DefectsResult | null }) {
               </div>
             )}
           </div>
-          <button className="btn" data-testid="defect-refresh" disabled={busy} onClick={() => void refresh()}>
-            {busy ? <span className="spinner" /> : <Icon name="refresh" size={14} />} 刷新
-          </button>
+          <div className="bug-head-acts">
+            {items.length > 0 && (
+              <button className={`btn ${multi ? "on" : ""}`} data-testid="defect-multi" onClick={() => (multi ? leaveMulti() : setMulti(true))}>
+                <Icon name="check" size={14} /> {multi ? "退出多选" : "多选"}
+              </button>
+            )}
+            <button className="btn" data-testid="defect-refresh" disabled={busy} onClick={() => void refresh()}>
+              {busy ? <span className="spinner" /> : <Icon name="refresh" size={14} />} 刷新
+            </button>
+          </div>
         </header>
 
         {result && !result.ok && (
@@ -111,6 +139,17 @@ export function Defects({ result }: { result: DefectsResult | null }) {
           <input data-testid="defect-search" placeholder="搜索标题、空间、提出人" value={q} onChange={e => setQ(e.target.value)} />
         </label>
 
+        {multi && (
+          <BatchBar
+            shown={shown.map(defectKey)}
+            sel={sel}
+            titleOf={k => items.find(d => defectKey(d) === k)?.title ?? k}
+            onSelect={ks => setSel(new Set(ks))}
+            onDone={m => (setMsg(m), void api.defectsRefresh())}
+            onKeep={ks => setSel(new Set(ks))}
+          />
+        )}
+
         {result && result.ok && shown.length === 0 && (
           <div className="auto-empty" data-testid="defect-empty">
             <span className="auto-empty-ico">
@@ -127,7 +166,13 @@ export function Defects({ result }: { result: DefectsResult | null }) {
 
         <div className="auto-list">
           {shown.map(d => (
-            <DefectCard key={defectKey(d)} d={d} isNew={fresh.current.has(defectKey(d))} onDone={t => (setMsg(t), void api.defectsRefresh())} />
+            <DefectCard
+              key={defectKey(d)}
+              d={d}
+              isNew={fresh.current.has(defectKey(d))}
+              onDone={t => (setMsg(t), void api.defectsRefresh())}
+              {...(multi ? { select: { on: sel.has(defectKey(d)), toggle: () => toggleSel(defectKey(d)) } } : {})}
+            />
           ))}
         </div>
       </div>
@@ -135,7 +180,136 @@ export function Defects({ result }: { result: DefectsResult | null }) {
   );
 }
 
-function DefectCard({ d, isNew, onDone }: { d: Defect; isNew: boolean; onDone: (m: { ok: boolean; text: string }) => void }) {
+/** 多选时顶上的一条：已选几个、全选 / 清空，以及「批量流转状态」（先取各缺陷能去的状态，按目标状态合并，选一个确认后一个个流转） */
+function BatchBar({
+  shown,
+  sel,
+  titleOf,
+  onSelect,
+  onDone,
+  onKeep,
+}: {
+  shown: string[];
+  sel: Set<string>;
+  titleOf: (key: string) => string;
+  onSelect: (keys: string[]) => void;
+  onDone: (m: { ok: boolean; text: string }) => void;
+  onKeep: (keys: string[]) => void;
+}) {
+  const [phase, setPhase] = useState<"idle" | "loading" | "ready" | "running">("idle");
+  const [opts, setOpts] = useState<BatchOption[]>([]);
+  const [skippedLoad, setSkippedLoad] = useState(0);
+  const [pick, setPick] = useState<BatchOption | null>(null);
+  const [prog, setProg] = useState({ done: 0, total: 0 });
+  const keys = [...sel];
+  const allOn = shown.length > 0 && shown.every(k => sel.has(k));
+
+  // 选的变了：之前取到的「能流转到哪」作废
+  useEffect(() => {
+    if (phase === "ready") reset();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [sel]);
+  const reset = () => {
+    setPhase("idle");
+    setOpts([]);
+    setPick(null);
+    setSkippedLoad(0);
+  };
+
+  const load = async () => {
+    setPhase("loading");
+    const trs: Record<string, Awaited<ReturnType<typeof api.defectsTransitions>> | undefined> = {};
+    // 一个一个取（飞书项目有频率限制）
+    for (const k of keys) trs[k] = await api.defectsTransitions(k).catch(() => undefined);
+    const r = batchOptions(keys, trs);
+    setOpts(r.options);
+    setSkippedLoad(r.failed.length);
+    setPick(null);
+    setPhase("ready");
+  };
+
+  const run = async () => {
+    if (!pick) return;
+    const target = pick;
+    const total = Object.keys(target.ids).length;
+    setPhase("running");
+    setProg({ done: 0, total });
+    const r = await runBatch(target, (k, id) => api.defectsTransition(k, id), (done, t) => setProg({ done, total: t }));
+    const sum = batchSummary(target.name, r, titleOf, keys.length - total);
+    onDone(sum);
+    // 失败的留着选中，方便再试；成功的流转走了，从选中里去掉
+    onKeep(r.failed.map(f => f.key));
+    reset();
+  };
+
+  return (
+    <div className="bug-batch" data-testid="defect-batch-bar">
+      <label className="bug-batch-all">
+        <input type="checkbox" data-testid="defect-select-all" checked={allOn} disabled={phase === "running"} onChange={() => onSelect(allOn ? [] : shown)} />
+        全选
+      </label>
+      <span className="muted" data-testid="defect-selected">
+        已选 {sel.size} 个
+      </span>
+      {sel.size > 0 && phase === "idle" && (
+        <>
+          <button className="btn sm primary" data-testid="defect-batch" onClick={() => void load()}>
+            <Icon name="right" size={12} /> 批量流转状态
+          </button>
+          <button className="btn sm" data-testid="defect-clear" onClick={() => onSelect([])}>
+            清空
+          </button>
+        </>
+      )}
+      {phase === "loading" && (
+        <span className="muted" data-testid="defect-batch-loading">
+          <span className="spinner" /> 正在查这 {keys.length} 个缺陷能流转到哪些状态…
+        </span>
+      )}
+      {phase === "ready" && (
+        <div className="bug-batch-panel" data-testid="defect-batch-panel">
+          {opts.length === 0 ? (
+            <span className="muted" data-testid="defect-batch-none">
+              选中的缺陷没有共同可以流转到的状态{skippedLoad ? `（有 ${skippedLoad} 个没取到可流转状态）` : ""}，可以少选几个再试
+            </span>
+          ) : (
+            <>
+              <span className="muted">流转到 →</span>
+              {opts.map(o => {
+                const n = Object.keys(o.ids).length;
+                return (
+                  <button key={o.name} className={`btn sm ${pick?.name === o.name ? "primary" : ""}`} data-testid="defect-batch-opt" data-name={o.name} onClick={() => setPick(o)} title={n < keys.length ? `${keys.length} 个里有 ${n} 个能流转到「${o.name}」，其余会跳过` : `${n} 个都可以`}>
+                    {o.name}
+                    <span className="auto-count">{n === keys.length ? n : `${n}/${keys.length}`}</span>
+                  </button>
+                );
+              })}
+            </>
+          )}
+          {pick && (
+            <span className="bug-confirm">
+              把 {Object.keys(pick.ids).length} 个缺陷的状态改为「{pick.name}」？
+              {Object.keys(pick.ids).length < keys.length ? `（另外 ${keys.length - Object.keys(pick.ids).length} 个不能流转到它，会跳过）` : ""}
+              <button className="btn sm primary" data-testid="defect-batch-confirm" onClick={() => void run()}>
+                确认
+              </button>
+            </span>
+          )}
+          <button className="btn sm" data-testid="defect-batch-cancel" onClick={reset}>
+            取消
+          </button>
+        </div>
+      )}
+      {phase === "running" && (
+        <span className="muted" data-testid="defect-batch-progress">
+          <span className="spinner" /> 正在流转 {prog.done}/{prog.total}…
+        </span>
+      )}
+    </div>
+  );
+}
+
+function DefectCard({ d, isNew, onDone, select }: { d: Defect; isNew: boolean; onDone: (m: { ok: boolean; text: string }) => void; select?: { on: boolean; toggle: () => void } }) {
   const key = defectKey(d);
   const [panel, setPanel] = useState<"closed" | "loading" | "open">("closed");
   const [tr, setTr] = useState<DefectTransitions | null>(null);
@@ -174,8 +348,16 @@ function DefectCard({ d, isNew, onDone }: { d: Defect; isNew: boolean; onDone: (
 
   const when = d.created ?? d.updated;
   return (
-    <article className="auto-card bug-card" data-testid="defect-item" data-id={d.id} data-new={isNew ? "1" : undefined}>
+    <article
+      className={`auto-card bug-card ${select ? "selectable" : ""} ${select?.on ? "picked" : ""}`}
+      data-testid="defect-item"
+      data-id={d.id}
+      data-new={isNew ? "1" : undefined}
+      // 多选时点卡片任意处（链接除外）都能勾选 / 取消
+      onClick={select ? e => !(e.target as HTMLElement).closest("a,button,input") && select.toggle() : undefined}
+    >
       <div className="auto-row">
+        {select && <input type="checkbox" className="bug-check" data-testid="defect-check" aria-label={`选择「${d.title}」`} checked={select.on} onChange={select.toggle} />}
         <div className="auto-main">
           <div className="auto-name">
             {isNew && (
@@ -205,9 +387,11 @@ function DefectCard({ d, isNew, onDone }: { d: Defect; isNew: boolean; onDone: (
           <span className={`chip ${statusClass(d.status)}`} data-testid="defect-status">
             {d.status}
           </span>
-          <button className={`btn sm ${panel !== "closed" ? "on" : ""}`} data-testid="defect-flow" onClick={() => void toggle()}>
-            {panel === "loading" ? <span className="spinner" /> : <Icon name="right" size={12} />} 流转状态
-          </button>
+          {!select && (
+            <button className={`btn sm ${panel !== "closed" ? "on" : ""}`} data-testid="defect-flow" onClick={() => void toggle()}>
+              {panel === "loading" ? <span className="spinner" /> : <Icon name="right" size={12} />} 流转状态
+            </button>
+          )}
           {d.url && (
             <a className="btn sm icon" href={d.url} target="_blank" rel="noreferrer" title={`在${d.source === "feishu" ? "飞书项目" : "钉钉"}里打开`} data-testid="defect-open">
               <Icon name="link" size={13} />
