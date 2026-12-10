@@ -63,5 +63,10 @@ try {
   const mb = TOOLS.reduce((s, t) => s + fs.statSync(path.join(out, t.to)).size, 0) / 1048576;
   console.log(`[bundle-cli] 完成：${TOOLS.map(t => `${t.pkg}@${versions[t.pkg]}`).join("，")}（共 ${mb.toFixed(0)} MB）`);
 } finally {
-  fs.rmSync(tmp, { recursive: true, force: true });
+  // 临时目录只是清理：Windows 上 npm 装完后偶尔还有进程占着里面的文件（EPERM），不能因为删不掉就让打包失败
+  try {
+    fs.rmSync(tmp, { recursive: true, force: true, maxRetries: 5, retryDelay: 500 });
+  } catch (e) {
+    console.warn(`[bundle-cli] 临时目录没删掉（不影响打包）：${e?.message ?? e}`);
+  }
 }
