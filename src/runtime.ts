@@ -32,6 +32,8 @@ export interface ExtraTools {
 
 export interface TaskRequest {
   input: string;
+  /** 这一轮最多几步；不给就用配置里的 limits.maxSteps */
+  maxSteps?: number;
   /** 附带的图片（本机文件绝对路径），发给支持图片的模型 / Agent */
   images?: string[];
   /** 指定 provider，缺省用配置里的 defaultProvider */
@@ -199,7 +201,7 @@ export class Runtime {
       input: droppedNote ? `${req.input}\n\n${droppedNote}` : req.input,
       images: req.images,
       history: req.history,
-      maxSteps: this.config.limits.maxSteps,
+      maxSteps: req.maxSteps ?? this.config.limits.maxSteps,
       timeoutMs,
       guard,
       approve,

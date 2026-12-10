@@ -92,6 +92,46 @@ describe("agent loop", () => {
     expect(result.steps).toBe(3);
   });
 
+  it("步数用完：再让模型不调工具总结进展（不算一步），历史以总结收尾，回复「继续」能接着做", async () => {
+    const loop = [...Array.from({ length: 3 }, (_, i) => call("list_dir", { path: "." }, `c${i}`)), say("已查了目录，还差改配置，建议下一步改 a.yml")];
+    const { result, events } = await go(loop, { maxSteps: 3 });
+    expect(result).toMatchObject({ reason: "max_steps", steps: 3, text: "已查了目录，还差改配置，建议下一步改 a.yml", error: "超过最大步数 3" });
+    expect(result.messages.at(-2)).toMatchObject({ role: "user", content: expect.stringContaining("步数已用完") });
+    expect(result.messages.at(-1)).toMatchObject({ role: "assistant", content: "已查了目录，还差改配置，建议下一步改 a.yml" });
+    expect(events.filter(e => e.type === "model_call").map(e => (e as any).step)).toEqual([1, 2, 3, 4]);
+  });
+
+  it("步数用完后模型还要调工具 / 总结失败：不留提示在历史里，历史仍以工具结果结尾", async () => {
+    const loop = Array.from({ length: 5 }, (_, i) => call("list_dir", { path: "." }, `c${i}`));
+    const { result } = await go(loop, { maxSteps: 2 });
+    expect(result).toMatchObject({ reason: "max_steps", text: "", steps: 2 });
+    expect(result.messages.some(m => typeof m.content === "string" && m.content.includes("步数已用完"))).toBe(false);
+    expect(result.messages.at(-1)?.role).toBe("tool");
+  });
+
+  it("maxSteps = 0：不限步数，一直做到模型给出最终答案", async () => {
+    const loop = [...Array.from({ length: 30 }, (_, i) => call("list_dir", { path: `d${i}` }, `c${i}`)), say("全查完了")];
+    const { result } = await go(loop, { maxSteps: 0 });
+    expect(result).toMatchObject({ reason: "final", text: "全查完了", steps: 31 });
+  });
+
+  it("不限步数时同一个调用（参数相同）重复 15 次就当卡在循环里：收尾总结，不空转", async () => {
+    // 第 16 个回复是收尾总结（前 15 个都是同样的调用）；脚本里后面再多的调用也不该走到
+    const loop = [...Array.from({ length: 15 }, (_, i) => call("list_dir", { path: "." }, `c${i}`)), say("卡住了，我已经查了很多遍同一个目录"), ...Array.from({ length: 20 }, (_, i) => call("list_dir", { path: "." }, `x${i}`))];
+    const { result } = await go(loop, { maxSteps: 0 });
+    expect(result.reason).toBe("max_steps");
+    expect(result.steps).toBe(15);
+    expect(result.error).toContain("重复 15 次");
+    expect(result.error).toContain("list_dir");
+    expect(result.text).toContain("卡住了");
+    expect(result.messages.at(-2)).toMatchObject({ role: "user", content: expect.stringContaining("你在重复同样的调用") });
+  });
+
+  it("参数不同的调用不算重复", async () => {
+    const loop = [...Array.from({ length: 20 }, (_, i) => call("list_dir", { path: `d${i}` }, `c${i}`)), say("ok")];
+    expect((await go(loop, { maxSteps: 0 })).result.reason).toBe("final");
+  });
+
   it("可中断", async () => {
     const ac = new AbortController();
     ac.abort();

@@ -73,6 +73,10 @@ export async function runAgent(
   const approve = opts.approve ?? denyAll;
   const context = opts.context ?? new ContextManager({ maxTokens: 24000 }, emit);
   const maxSteps = opts.maxSteps ?? 20;
+  /** 0（或负数）= 不限步数：靠超时、中断和下面的「重复调用」检测收尾 */
+  const unlimited = maxSteps <= 0;
+  const callCounts = new Map<string, number>();
+  let looping: { name: string; n: number } | undefined;
   const byName = new Map(tools.map(t => [t.name, t]));
 
   let messages: Msg[] = [
@@ -88,7 +92,7 @@ export async function runAgent(
     return { reason, text, steps, tokens, error, messages: messages.slice(1) };
   };
 
-  for (let step = 1; step <= maxSteps; step++) {
+  for (let step = 1; unlimited || step <= maxSteps; step++) {
     if (signal.aborted) return finish("aborted", "", abortReason(signal));
     steps = step;
 
@@ -113,6 +117,16 @@ export async function runAgent(
     if (!reply.toolCalls?.length) return finish("final", reply.message.content);
 
     for (const call of reply.toolCalls) {
+      // 同一个工具、同样的参数反复调：多半是卡在循环里（不限步数时尤其要防着，不然要空转到超时）
+      let key = call.name;
+      try {
+        key += JSON.stringify(call.args ?? null);
+      } catch {
+        /* 参数没法序列化就只按名字算 */
+      }
+      const n = (callCounts.get(key) ?? 0) + 1;
+      callCounts.set(key, n);
+      if (n >= REPEAT_LIMIT && !looping) looping = { name: call.name, n };
       let output: string;
       const tool = byName.get(call.name);
       if (!tool) {
@@ -142,9 +156,37 @@ export async function runAgent(
       }
       messages.push({ role: "tool", toolCallId: call.id, content: truncate(output, context.maxToolOutput) });
     }
+    if (looping) break;
   }
-  return finish("max_steps", "", `超过最大步数 ${maxSteps}`);
+  // 步数用完了：再让模型（不算一步、不许再调工具）把「做完了什么、发现了什么、还差什么」说清楚，
+  // 用户看到的是进展和下一步，而不是光秃秃的一句「超过最大步数」；回复「继续」就能接着做
+  let summary = "";
+  if (!signal.aborted) {
+    const hint: Msg = { role: "user", content: looping ? WRAP_UP.replace("步数已用完", "你在重复同样的调用") : WRAP_UP };
+    messages.push(hint);
+    try {
+      messages = context.fit(messages);
+      emit({ type: "model_call", step: steps + 1, messages });
+      const t0 = Date.now();
+      const reply = await model.chat(messages, tools, signal);
+      const used = reply.usage?.total ?? 0;
+      tokens += used;
+      emit({ type: "model_reply", step: steps + 1, reply, ms: Date.now() - t0, tokens: used });
+      if (!reply.toolCalls?.length && reply.message.content?.trim()) {
+        summary = reply.message.content;
+        messages.push({ ...reply.message, role: "assistant" });
+      }
+    } catch {
+      /* 总结不出来就算了，照旧按步数用完处理 */
+    }
+    if (!summary) messages = messages.filter(m => m !== hint); // 没总结成：别把这条提示留在历史里（历史要以工具结果结尾才合法）
+  }
+  return finish("max_steps", summary, looping ? `同一个调用（${looping.name}，参数相同）已重复 ${looping.n} 次，像是卡在循环里，已停止` : `超过最大步数 ${maxSteps}`);
 }
+
+/** 同一个工具 + 同样参数累计调这么多次，就当卡在循环里 */
+const REPEAT_LIMIT = 15;
+const WRAP_UP = "【步数已用完】这次不能再调用任何工具了。请直接用文字回复：1) 已经完成了什么、查到了什么（给出具体结论 / 文件 / 数据）；2) 还有什么没做完、卡在哪；3) 建议下一步怎么做。用户回复「继续」你就接着做。";
 
 /** 委托给自带 loop 的外部 Agent。工具由外部 Agent 自己管，harness 提供观测、超时与中断 */
 export async function runDelegate(

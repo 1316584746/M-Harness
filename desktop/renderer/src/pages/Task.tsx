@@ -24,6 +24,7 @@ import { useImageAttach } from "../lib/useImageAttach";
 import { MsgPastes, PasteStrip } from "../components/PasteChips";
 import { usePasteText } from "../lib/pasteText";
 import { useStickBottom } from "../lib/useStickBottom";
+import { parseGroupTag } from "../../../../src/channels/group-task";
 import { isRunning, type ChatStore, type StepRef, type Turn } from "../lib/chatStore";
 import { blockedSteps, branchNote, composeStep, visibleSteps } from "../lib/actionSteps";
 import { verifyAdvance } from "../lib/advance";
@@ -727,6 +728,7 @@ export function TaskPage({
             {rounds.map(r => {
               const v = r.ai ? buildRunView(r.ai.events, r.ai.times?.length === r.ai.events.length ? r.ai.times : undefined) : null;
               const st = r.ai?.status;
+              const grp = parseGroupTag(r.user.text); // 飞书群里 @ 机器人问的：标出是谁问的
               return (
                 <div key={r.n} className="flow-round" data-testid="flow-round">
                   <div
@@ -735,7 +737,7 @@ export function TaskPage({
                     title={r.user.step ? "点一下，左边产物区看这一轮的结果" : undefined}
                     onClick={r.user.step ? () => (setSel(r.n), setTabKey(null)) : undefined}
                   >
-                    <span className="flow-who">我</span>
+                    <span className={`flow-who${grp ? " grp" : ""}`} title={grp ? "这条是飞书需求群里 @ 机器人问的" : undefined} data-testid={grp ? "flow-group-who" : undefined}>{grp ? `群 · ${grp.who}` : "我"}</span>
                     {r.user.step && <span className="flow-step">{r.user.step.name}</span>}
                     {r.user.step
                       ? (() => {
@@ -744,7 +746,7 @@ export function TaskPage({
                           const again = !!prev && prev.user.step?.id === r.user.step!.id && prev.user.text === r.user.text && prev.ai?.status !== "done";
                           return `${again ? "继续" : "执行"}「${r.user.step!.name}」`;
                         })()
-                      : short(r.user.text, 160)}
+                      : short(grp ? grp.text : r.user.text, 160)}
                     {r.ai?.startedAt ? <em className="flow-at">#{r.n} · {new Date(r.ai.startedAt).toLocaleTimeString("zh-CN", { hour: "2-digit", minute: "2-digit", hour12: false })}</em> : null}
                     <MsgImages images={r.user.images} />
                     <MsgPastes pastes={r.user.pastes} />

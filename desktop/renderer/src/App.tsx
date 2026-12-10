@@ -17,6 +17,9 @@ import { PHASE_TEXT, TIME_GROUPS, taskPhase, timeGroup, useTaskStore, type Task,
 import { Automations } from "./pages/Automations";
 import { Defects } from "./pages/Defects";
 import { useDefects } from "./lib/defects";
+import { artifactBlock } from "./lib/taskArtifacts";
+import { GROUP_ANSWER_GUIDE } from "../../../src/prompt/group";
+import { groupTag } from "../../../src/channels/group-task";
 import { ENTRY_NAME } from "../../shared/defects";
 import type { DbFocus, DbRunReq } from "../../shared/db";
 import { SOURCE_TEXT, TaskPage, preamble, sigOf } from "./pages/Task";
@@ -87,28 +90,48 @@ function Shell({ state, refresh }: { state: AppState; refresh: () => void }) {
   const taskChat = useChatStore(state, "harness.tasks.chat.v1");
   const tasks = useTaskStore();
   // 绑定了需求群的任务同步给主进程：飞书群里的提问据此按这个需求答、能查关联仓库的代码
+  const lastSync = useRef("");
   useEffect(() => {
     const repoCfg = (parseCfg(state.configText)?.repos ?? {}) as Record<string, { path?: string }>;
     const list = tasks.tasks
       .filter(t => !t.done)
-      .map(t => ({
-        // 没关联需求群的任务 groupId 为空：不参与「群 → 任务」的绑定，只用于飞书里发 /任务 时列出来供选
-        groupId: t.groupId ?? "",
-        updated: t.updated,
-        taskId: t.id,
-        title: t.title,
-        briefing: preamble(t, t.repos.filter(n => repoCfg[n]?.path).map(n => ({ name: n, path: String(repoCfg[n].path) })), state.larkBound),
-        repos: t.repos.filter(n => repoCfg[n]?.path),
-        reply: t.groupReply ?? "global",
-      }));
+      .map(t => {
+        // 任务里已经做出来的产物（业务分析、方案设计……）也交给群里的 AI：群成员问需求时据此回答，不用再从头猜
+        const turns = taskChat.sessions.find(s => s.id === t.sessionId)?.turns ?? [];
+        const artifacts = artifactBlock(turns);
+        return {
+          // 没关联需求群的任务 groupId 为空：不参与「群 → 任务」的绑定，只用于飞书里发 /任务 时列出来供选
+          groupId: t.groupId ?? "",
+          updated: t.updated,
+          taskId: t.id,
+          title: t.title,
+          briefing: [preamble(t, t.repos.filter(n => repoCfg[n]?.path).map(n => ({ name: n, path: String(repoCfg[n].path) })), state.larkBound), artifacts].filter(Boolean).join("\n\n"),
+          repos: t.repos.filter(n => repoCfg[n]?.path),
+          reply: t.groupReply ?? "global",
+        };
+      });
+    // AI 输出时对话每个事件都会变，但产物只在一轮做完才变：内容没变就不再同步给主进程
+    const sig = JSON.stringify(list);
+    if (sig === lastSync.current) return;
+    lastSync.current = sig;
     void api.syncTaskGroups(list).catch(() => {});
-  }, [tasks.tasks, state.configText, state.larkBound]);
+  }, [tasks.tasks, taskChat.sessions, state.configText, state.larkBound]);
   // 飞书需求群里群主的消息：进这个任务自己的对话（带任务完整的上下文 / 产物 / 工具），和在任务页里发一条一样；
   // 跑的时候主进程把过程和结果发回群里。任务的对话正在跑就排队，一个任务一次只处理一条
   const groupQ = useRef<GroupInboundDTO[]>([]);
   const [groupTick, setGroupTick] = useState(0);
-  const live = useRef({ tasks: tasks.tasks, sessions: taskChat.sessions, send: taskChat.send, cfg: state.configText, lark: !!state.larkBound });
-  live.current = { tasks: tasks.tasks, sessions: taskChat.sessions, send: taskChat.send, cfg: state.configText, lark: !!state.larkBound };
+  const live = useRef({ tasks: tasks.tasks, sessions: taskChat.sessions, send: taskChat.send, record: taskChat.recordGroup, cfg: state.configText, lark: !!state.larkBound });
+  live.current = { tasks: tasks.tasks, sessions: taskChat.sessions, send: taskChat.send, record: taskChat.recordGroup, cfg: state.configText, lark: !!state.larkBound };
+  // 群成员在群里 @ 机器人、由主进程答完的一问一答：记进对应任务的事件流（任务页里能看到群里问了什么、答了什么）
+  useEffect(
+    () =>
+      api.onGroupLog(m => {
+        const t = live.current.tasks.find(x => x.id === m.taskId);
+        if (!t) return;
+        live.current.record(t.sessionId, { tag: groupTag(m.userName, m.guest), question: m.question, answer: m.answer, ok: m.ok, startedAt: m.startedAt, endedAt: m.endedAt, ...(m.tokens ? { tokens: m.tokens } : {}) });
+      }),
+    [],
+  );
   useEffect(
     () =>
       api.onGroupInbound(m => {
@@ -146,8 +169,8 @@ function Shell({ state, refresh }: { state: AppState; refresh: () => void }) {
       const repoCfg = (parseCfg(live.current.cfg)?.repos ?? {}) as Record<string, { path?: string }>;
       const repos = t.repos.filter(n => repoCfg[n]?.path).map(n => ({ name: n, path: String(repoCfg[n].path) }));
       const need = s.turns.length === 0 || t.ctxSent !== sigOf(t);
-      const hint = "（这条消息来自飞书（需求群，或你和机器人的单聊里选定了这个任务）：你的回复会原样发回群里，请直接简短、适合在群里读；写文件 / 执行命令会先在群里问群主确认，不要向用户提问等待。）";
-      void live.current.send(`[群消息] ${m.text}`, undefined, `${need ? preamble(t, repos, live.current.lark) + "\n\n" : ""}${m.text}\n\n${hint}`, { sid: s.id, groupReq: m.reqId, ...(m.images?.length ? { images: m.images } : {}) });
+      const hint = `（这条消息来自飞书（需求群，或你和机器人的单聊里选定了这个任务）：你的回复会原样发回群里，不要向用户提问等待；写文件 / 执行命令会先在群里问群主确认。\n${GROUP_ANSWER_GUIDE}）`;
+      void live.current.send(`[群消息] ${m.text}`, undefined, `${need ? preamble(t, repos, live.current.lark) + "\n\n" : ""}${m.context ? m.context + "\n\n" : ""}${m.text}\n\n${hint}`, { sid: s.id, groupReq: m.reqId, ...(m.images?.length ? { images: m.images } : {}) });
       tasks.update(t.id, { ctxSent: sigOf(t) });
     }
   }, [groupTick, taskChat.sessions, tasks.tasks]);

@@ -9,6 +9,8 @@ export interface CardMeta {
   question?: string;
   /** 模型名（卡片底部） */
   model?: string;
+  /** 提问人的 open_id：做完 / 失败时在卡片正文开头 @ 他 */
+  at?: string;
   /** 已发生的工具调用（每次一行，只保留最近的） */
   tools?: string[];
   /** 工具调用总次数 */
@@ -19,6 +21,8 @@ export interface CardMeta {
   current?: string;
   /** 这一轮已经用了多久（毫秒）：进行中每次刷新都带上，做完是总耗时 */
   ms?: number;
+  /** 没做完（失败 / 中断 / 步数用完）时卡片底部的按钮：点一下重试 / 继续。token 对应会话里记下的原消息 */
+  retry?: { token: string; label: string };
 }
 
 /** 群里「流式」回复：先发一条「处理中」，过程中编辑同一条消息，做完把它改成最终答案 */
@@ -30,6 +34,8 @@ export interface StreamIO {
   edit(id: string, text: string, final?: boolean, failed?: boolean, meta?: CardMeta): Promise<boolean>;
   /** 另发一条新消息（超长的后半段、编辑失败时的兜底） */
   reply(text: string): Promise<void>;
+  /** 最终答案已经改到原来那条消息上之后调用（编辑消息不会推送通知，需要的话在这里另发一条 @ 提问人的提醒）；ms = 这一轮用了多久 */
+  done?(failed: boolean, ms: number): Promise<void>;
 }
 
 export interface StreamHandle {
@@ -136,6 +142,7 @@ export class ReplyStream implements StreamHandle {
       }
       if (ok) {
         for (const p of parts.slice(1)) await this.io.reply(p);
+        await this.io.done?.(failed, this.now() - this.startedAt).catch(() => {});
         return;
       }
       this.broken = true;

@@ -64,7 +64,21 @@ export function progressCard(text: string, done = false, failed = false, meta: C
     });
   }
 
-  elements.push(md(clip(text) || "…"));
+  // 做完 / 失败：开头 @ 提问人（卡片是「改」出来的，编辑不会推送，所以这里主要是让人一眼看到是回他的；提醒由 StreamIO.done 另发）
+  const at = finished && meta.at && /^ou_[A-Za-z0-9]+$/.test(meta.at) ? `<at id=${meta.at}></at> ` : "";
+  elements.push(md(at + (clip(text) || "…")));
+
+  // 没做完（失败 / 中断 / 步数用完）：给一个「重试 / 继续」按钮，不用再打字重发
+  if (failed && meta.retry?.token) {
+    const label = oneLine(meta.retry.label, 8) || "重试";
+    elements.push({
+      tag: "button",
+      text: { tag: "plain_text", content: `🔄 ${label}` },
+      type: "primary",
+      size: "small",
+      behaviors: [{ type: "callback", value: { k: "mh-retry", t: meta.retry.token } satisfies RetryCardValue }],
+    });
+  }
 
   // 底部一行小字：模型 · 状态 · 耗时。进行中也显示（耗时随每次刷新往前走），做完 / 失败时给出结论
   if (!finished || meta.ms !== undefined || meta.model) {
@@ -84,6 +98,11 @@ export function progressCard(text: string, done = false, failed = false, meta: C
     },
     body: { elements },
   });
+}
+
+export interface RetryCardValue {
+  k: "mh-retry";
+  t: string;
 }
 
 export interface ApprovalCardValue {
@@ -113,6 +132,38 @@ export function approvalDoneCard(prompt: string, verdict: "yes" | "no" | "timeou
   return card(verdict === "yes" ? "已确认" : "已取消", verdict === "yes" ? "green" : "grey", [
     { tag: "markdown", content: clip(prompt.replace(/\n*回复「确认」[^\n]*$/, ""), 2500) },
     { tag: "markdown", content: `${label}${by ? `（${by}）` : ""}` },
+  ]);
+}
+
+export interface AskCardValue {
+  k: "mh-ask";
+  t: string;
+  /** 选项序号（从 0 起）或 skip */
+  v: number | "skip";
+}
+
+/** AI 要主人拍板的单选题：每个选项一个按钮 + 跳过；也可以直接回复编号 / 文字 */
+export function askCard(q: { question: string; options?: string[]; allowText?: boolean }, index: number, total: number, token: string): string {
+  const opts = (q.options ?? []).slice(0, 8);
+  const btn = (label: string, v: number | "skip", type: "primary" | "default"): unknown => ({
+    tag: "button",
+    text: { tag: "plain_text", content: oneLine(label, 40) || "（空）" },
+    type,
+    value: { k: "mh-ask", t: token, v } satisfies AskCardValue,
+  });
+  return card(`需要你决定${total > 1 ? `（${index + 1}/${total}）` : ""}`, "orange", [
+    { tag: "markdown", content: clip(q.question.replace(/[<>]/g, " "), 1500) },
+    { tag: "action", actions: [...opts.map((o, i) => btn(o, i, i === 0 ? "primary" : "default")), btn("跳过", "skip", "default")] },
+    { tag: "note", elements: [{ tag: "plain_text", content: `${q.allowText !== false ? "也可以直接回复你的想法；" : ""}「跳过」= 让我自己判断；10 分钟没回复按跳过` }] },
+  ]);
+}
+
+/** 回答之后：按钮去掉，换成结论 */
+export function askDoneCard(question: string, result: string, by?: string): string {
+  const skipped = /跳过|超时|中断|取消|结束/.test(result);
+  return card(skipped ? "已跳过" : "已回答", skipped ? "grey" : "green", [
+    { tag: "markdown", content: clip(question.replace(/[<>]/g, " "), 1500) },
+    { tag: "markdown", content: `${result}${by ? `（${by}）` : ""}` },
   ]);
 }
 

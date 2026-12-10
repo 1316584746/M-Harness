@@ -368,10 +368,26 @@ export interface AdvanceRequestDTO {
   userWords: string;
 }
 
+/** 绑定了需求的群里，在主进程里答完的一问一答（群成员提问等）：界面记进任务的事件流 */
+export interface GroupLogDTO {
+  taskId: string;
+  userId: string;
+  userName?: string;
+  guest: boolean;
+  question: string;
+  answer: string;
+  ok: boolean;
+  startedAt: number;
+  endedAt: number;
+  tokens?: number;
+}
+
 export interface GroupInboundDTO {
   reqId: string;
   taskId: string;
   text: string;
+  /** 这条提问之前的群聊记录（给 AI 看的一段数据，不显示在对话记录里） */
+  context?: string;
   /** 群里发来的图片（已下载到本机） */
   images?: string[];
 }
@@ -704,6 +720,7 @@ export interface HarnessApi {
 
   onRunEvent(cb: (runKey: string, event: HarnessEvent) => void): () => void;
   onGroupInbound(cb: (m: GroupInboundDTO) => void): () => void;
+  onGroupLog(cb: (m: GroupLogDTO) => void): () => void;
   /** Agent 登记了「本轮结束后自动进入下一步」（advance_next）；是否放行由界面按用户原话核对 */
   onRunAdvance(cb: (m: AdvanceRequestDTO) => void): () => void;
   onApproval(cb: (req: ApprovalRequest) => void): () => void;

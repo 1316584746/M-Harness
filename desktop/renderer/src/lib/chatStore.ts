@@ -4,6 +4,8 @@ import { api } from "../api";
 import { skipPluginsFor, toolBudgetFor } from "./budget";
 import { type PasteRef, pasteBlock } from "./pasteText";
 import { applyQueuedEdit } from "./queueEdit";
+import { groupCatchUp } from "./groupCatchUp";
+import { continuePrompt, lastRunFromTurns, parseContinue } from "../../../../src/prompt/continue";
 
 /** 运行中按回车排队的消息 */
 export interface QueuedMsg {
@@ -234,7 +236,10 @@ export function useChatStore(state: AppState, storageKey = KEY) {
       const mirrorTitle = [cur?.title && (cur.turns.length > 0 || cur.fixedTitle) ? cur.title : text.replace(/\s+/g, " ").slice(0, 40), opts?.step?.name].filter(Boolean).join(" · ");
       let r: Awaited<ReturnType<typeof api.run>>;
       try {
-        const input = (runInput ?? text) + pasteBlock(opts?.pastes);
+        // 群里别人 @ 机器人问过、答过的（上次运行之后新记的）：补给模型当背景，追问时接得上
+        // 只说「继续」：把上一轮做到哪了整理给模型，让它接着做，而不是对着两个字乱猜（推进任务的步骤按钮不算）
+        const cont = opts?.step || opts?.fresh ? undefined : parseContinue(text);
+        const input = groupCatchUp(cur?.turns ?? []) + (cont ? continuePrompt(lastRunFromTurns(cur?.turns ?? []), cont.extra) : "") + (runInput ?? text) + pasteBlock(opts?.pastes);
         r = await api.run({ runKey: key, ...(opts?.groupReq ? { groupReq: opts.groupReq } : { mirror: { title: mirrorTitle, question: text } }), input, images: opts?.images?.length ? opts.images : undefined, provider: prov, history, workspace: ws, model: mdl, disabledTools: off.length ? off : undefined, sessionKey: sid, ...(opts?.fresh ? { fresh: true } : {}), ...(toolBudgetFor(opts?.step?.id) ? { toolBudget: toolBudgetFor(opts?.step?.id) } : {}), ...(skipPluginsFor(opts?.step?.id) ? { noPlugins: true } : { pluginTexts: [text, ...(cur?.turns ?? []).filter(t => t.role === "user").slice(-2).reverse().map(t => t.text)] }) });
       } catch (e: any) {
         // 主进程那边崩了 / 通道断了：不能让这一轮永远停在「运行中」，按失败处理并给出原因
@@ -328,6 +333,28 @@ export function useChatStore(state: AppState, storageKey = KEY) {
     void send(first.text, first.onFinished, first.runInput, first.images?.length || first.pastes?.length || first.step ? { ...(first.images?.length ? { images: first.images } : {}), ...(first.pastes?.length ? { pastes: first.pastes } : {}), ...(first.step ? { step: first.step } : {}) } : undefined);
   }, [queues, active, activeId, send]);
 
+  /**
+   * 飞书群里的一问一答（群成员 @ 机器人、主进程里答的）：记进指定对话（任务的事件流），只是记录，不触发运行。
+   * 问题带「[群消息·谁]」前缀，回答放成一段已完成的 AI 回复。
+   */
+  const recordGroup = useCallback((sid: string, e: { tag: string; question: string; answer: string; ok: boolean; startedAt: number; endedAt: number; tokens?: number }) => {
+    const turns: Turn[] = [
+      { id: uid(), role: "user", text: `${e.tag} ${e.question}`, events: [] },
+      {
+        id: uid(),
+        role: "assistant",
+        text: e.answer,
+        provider: "飞书群",
+        events: e.ok ? [{ type: "agent_progress", kind: "text", line: e.answer }] : [{ type: "agent_progress", kind: "error", line: e.answer }],
+        times: [e.endedAt],
+        startedAt: e.startedAt,
+        status: e.ok ? "done" : "error",
+        ...(e.tokens ? { tokens: e.tokens } : {}),
+      },
+    ];
+    setSessions(ss => ss.map(s => (s.id === sid ? { ...s, turns: [...s.turns, ...turns], updated: Date.now() } : s)));
+  }, []);
+
   // AI 运行中向操作人提的问题：等回答，回答 / 跳过 / 运行结束后移走
   const [asks, setAsks] = useState<AskRequest[]>([]);
   useEffect(() => api.onAsk(r => setAsks(a => [...a, r])), []);
@@ -336,7 +363,7 @@ export function useChatStore(state: AppState, storageKey = KEY) {
     return api.respondAsk(id, answers);
   }, []);
 
-  return { sessions, active, activeId, setActiveId, provider, workspace, model, disabledTools, setProvider, setModel, setDisabledTools, setWorkspace, newChat, newChatWith, send, abort, remove, asks, answerAsk, queued, enqueue, dequeue, editQueued };
+  return { sessions, active, activeId, setActiveId, provider, workspace, model, disabledTools, setProvider, setModel, setDisabledTools, setWorkspace, newChat, newChatWith, send, abort, remove, asks, answerAsk, queued, enqueue, dequeue, editQueued, recordGroup };
 }
 
 export type ChatStore = ReturnType<typeof useChatStore>;

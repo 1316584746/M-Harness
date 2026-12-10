@@ -45,7 +45,7 @@ import { fetchReadme, isRecKind, mcpRawFromReadme, topRepos, type RecRepo } from
 import { importGithubRepo, parseGithubUrl } from "./repo-import";
 import { copySkillFiles, PLATFORM_IDS, PLATFORM_NAME, platformFound, scanLocalFolder, scanPlatform, type LocalScan, type PlatformId } from "./local-import";
 import { ApprovalGate, approvalPrompt, replyBody, replyModeOf, type TaskGroupBinding } from "../../src/channels/group-task";
-import { sweepAttachments } from "../../src/channels/feishu-api";
+import { sweepAttachments, withRetry } from "../../src/channels/feishu-api";
 import { ProgressText, type StreamHandle } from "../../src/channels/stream";
 import type { IncomingMessage } from "../../src/channels/types";
 import { createChat, fetchWorkItemChat, inspectChat, parseChatRef, type WorkChat } from "../../src/tools/work-chat";
@@ -99,7 +99,7 @@ export const DEFAULT_CONFIG_TEXT = `{
   "defaultProvider": "deepseek",
   "workspace": ".",
   "traceDir": ".traces",
-  "limits": { "maxSteps": 20, "timeoutSec": 300, "contextTokens": 24000 },
+  "limits": { "maxSteps": 0, "timeoutSec": 300, "contextTokens": 24000 },
   "guard": {
     "policy": { "read": "allow", "write": "allow", "exec": "allow", "network": "allow" }
   },
@@ -163,7 +163,27 @@ export class Backend {
     this.configFile = path.join(home, "harness.config.json");
     if (!fs.existsSync(this.configFile)) fs.writeFileSync(this.configFile, DEFAULT_CONFIG_TEXT, "utf8");
     this.dropMockFromFile();
+    this.migrateStepLimit();
     this.reload();
+  }
+
+  /**
+   * 老版本默认把「每轮最多 20 步」写进了配置文件，glm 这类模型查个日志就用完被截断。现在默认不限步数（0）：
+   * 配置里还是旧默认值 20 的，改成 0 一次；之后想限制的话自己再写（不会再被改回去）。
+   */
+  private migrateStepLimit(): void {
+    const marker = path.join(this.home, ".limits-unlimited-steps");
+    if (fs.existsSync(marker)) return;
+    try {
+      const j = JSON.parse(fs.readFileSync(this.configFile, "utf8").replace(/^\uFEFF/, ""));
+      if (j?.limits && typeof j.limits === "object" && j.limits.maxSteps === 20) {
+        j.limits.maxSteps = 0;
+        fs.writeFileSync(this.configFile, JSON.stringify(j, null, 2) + "\n", "utf8");
+      }
+      fs.writeFileSync(marker, "1", "utf8");
+    } catch {
+      // 配置文件本身有问题时交给 reload() 去报；下次启动再试
+    }
   }
 
   /** 旧版本的配置文件里可能还留着内置的 mock 假模型：启动时把它从文件里清掉 */
@@ -1742,13 +1762,17 @@ export class Backend {
         dispatch: (b, msg) => this.groupDispatch(b, msg),
         stop: chatId => this.groupStop(chatId),
         tasks: () => this.openTasks,
+        // 群成员在群里问的、主进程里答的：同步给界面，记进任务的事件流（界面没开就算了，只是少一条记录）
+        record: (b, e) => {
+          if (this.host.ready?.()) this.host.send("group:log", { taskId: b.taskId, ...e });
+        },
       },
       this.groupGate,
     );
     // 群里发来的图片 / 文件下载到数据目录下（超过 30 天的顺手清掉）
     const attachDir = path.join(this.home, "feishu-attachments");
     sweepAttachments(attachDir);
-    const ch = new LarkCliChannel(cfg, l => this.log(l), undefined, { attachDir });
+    const ch = new LarkCliChannel(cfg, l => this.log(l), undefined, { attachDir, stateFile: path.join(this.home, "feishu-seen.json") });
     ch.start(
       m => void sessions.handle(m),
       a => {
@@ -1779,7 +1803,7 @@ export class Backend {
         at: Date.now(),
         ack: v => (clearTimeout(timer), resolve(v)),
       });
-      this.host.send("group:inbound", { reqId, taskId: b.taskId, text: msg.text, ...(msg.images?.length ? { images: msg.images } : {}) });
+      this.host.send("group:inbound", { reqId, taskId: b.taskId, text: msg.text, ...(msg.context ? { context: msg.context } : {}), ...(msg.images?.length ? { images: msg.images } : {}) });
     });
     if (!ok) this.groupPending.delete(reqId);
     return ok;
@@ -1842,7 +1866,7 @@ export class Backend {
   private mirror(): FeishuMirror {
     return (this._mirror ??= new FeishuMirror(
       () => this.config.channels.larkCli,
-      cfg => (a, s) => runOnce(cfg, a, s),
+      cfg => withRetry((a, s) => runOnce(cfg, a, s), l => this.log(l)),
       l => this.log(l),
     ));
   }

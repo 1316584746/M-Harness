@@ -3,6 +3,7 @@
  * 机器人主人在群里让改代码时，每个写文件 / 执行命令的动作要主人在群里回复「确认」才执行。
  */
 
+import { GROUP_ANSWER_GUIDE } from "../prompt/group";
 import type { IncomingMessage } from "./types";
 
 /** 一个已绑定需求群的任务（由桌面端把任务和群的关系同步给主进程） */
@@ -36,6 +37,37 @@ export interface GroupResolver {
   stop?(chatId: string): boolean;
   /** 桌面端里所有没完成的任务（含没关联需求群的），已按最近更新从新到旧排好：飞书里发 /任务 列出来供选 */
   tasks?(): TaskGroupBinding[];
+  /** 群里的一问一答是在主进程里答的（群成员提问、或界面接不了）：记到这个任务的事件流里，让人在任务页也能看到群里问了什么、答了什么 */
+  record?(b: TaskGroupBinding, e: GroupQA): void;
+}
+
+/** 群里的一问一答（给任务页事件流展示用） */
+export interface GroupQA {
+  userId: string;
+  /** 提问人的显示名；拿不到就是空 */
+  userName?: string;
+  /** 是群主本人还是群成员（访客） */
+  guest: boolean;
+  question: string;
+  /** 回给群里的文字 */
+  answer: string;
+  /** 这一轮是不是正常答完（失败 / 中断 = false） */
+  ok: boolean;
+  startedAt: number;
+  endedAt: number;
+  tokens?: number;
+}
+
+/** 反过来：从事件流里的一条用户消息认出它是不是群里来的。who = 群主 / 群成员名字 */
+export function parseGroupTag(text: string): { who: string; text: string } | undefined {
+  const m = /^\[群消息(?:·([^\]]*))?\]\s*/.exec(text);
+  return m ? { who: m[1]?.trim() || (m[1] === undefined ? "群主" : "群成员"), text: text.slice(m[0].length) } : undefined;
+}
+
+/** 任务事件流里这条群消息的开头标记：群主是「[群消息]」，群成员带上名字「[群消息·张三]」 */
+export function groupTag(userName: string | undefined, guest: boolean): string {
+  const n = (userName ?? "").replace(/[\[\]\s]+/g, " ").trim().slice(0, 20);
+  return guest ? `[群消息·${n || "群成员"}]` : "[群消息]";
 }
 
 /** 这个群这一轮该怎么回：任务里选了流式 / 整条就按任务的，选「跟随全局」看全局默认（不写 = 流式） */
@@ -46,6 +78,7 @@ export function replyModeOf(b: TaskGroupBinding, def?: "stream" | "whole"): "str
 /** 运行结果 → 发到群里的文字 */
 export function replyBody(r: { reason: string; text?: string; error?: string }): string {
   if (r.reason === "aborted") return `已中断。${r.text ? "\n" + r.text : ""}`;
+  if (r.reason === "max_steps") return `⚠️ 这一轮的步数用完了，先停在这里${r.text ? "，进展如下：\n\n" + r.text : "。"}\n\n回复「继续」我接着做。`;
   return r.reason === "final" ? r.text || "（模型没有返回内容）" : `任务未完成：${r.error ?? r.reason}${r.text ? "\n" + r.text : ""}`;
 }
 
@@ -54,9 +87,8 @@ export function groupSystem(b: TaskGroupBinding, guest: boolean, base?: string):
   const rules = [
     "你现在在飞书需求群里，这个群绑定了下面这个需求任务。群成员的提问请围绕它回答。",
     b.briefing,
-    "回答规则：",
-    "- 简短直接，适合在群里读；提到代码时给出 仓库/路径:行号。",
-    "- 查代码只用上面关联的仓库；查不到就明确说「没查到」，不要编。",
+    GROUP_ANSWER_GUIDE,
+    "- 查代码只用上面关联的仓库。",
     guest
       ? "- 现在提问的是群成员：你只能读，不能改文件、不能执行命令；对方要你改代码时，告诉他需要机器人的主人来发起。"
       : "- 现在说话的是机器人的主人：要改代码时，先用一两句话说清楚要改什么，再动手；每个写文件 / 执行命令的动作都会让主人在群里回复「确认」后才执行，被取消就不要再重试同一个动作。",

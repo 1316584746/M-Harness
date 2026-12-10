@@ -5877,6 +5877,10 @@ span.px-pill {
   font-size: 11px;
   font-weight: 600;
 }
+.flow-who.grp {
+  background: color-mix(in srgb, var(--ok, #2fb344) 16%, transparent);
+  color: var(--ok, #2fb344);
+}
 .flow-ai {
   display: flex;
   align-items: flex-start;

@@ -1,4 +1,5 @@
 import type { ChildProcessWithoutNullStreams } from "node:child_process";
+import fs from "node:fs";
 import path from "node:path";
 import readline from "node:readline";
 import type { HarnessConfig } from "../config";
@@ -6,8 +7,19 @@ import { spawnCli } from "../tools/cli-spawn";
 import { chunkText, type IncomingMessage } from "./types";
 import { ReplyStream, type CardMeta, type StreamHandle, type StreamIO } from "./stream";
 import type { ApprovalCardIO } from "./group-task";
-import { approvalCard, approvalDoneCard, parseCardAction, progressCard, type CardAction } from "./cards";
-import { MAX_FILES, MAX_IMAGES, downloadResource, explainFeishuError, fetchMessage, parseAttachments, quoteBlock, quoteLimiter, type Exec } from "./feishu-api";
+import { approvalCard, approvalDoneCard, askCard, askDoneCard, parseCardAction, progressCard, type CardAction } from "./cards";
+import type { AskCardIO } from "./ask-gate";
+import { MAX_FILES, MAX_IMAGES, TIMEOUT_CODE, withRetry, downloadResource, explainFeishuError, fetchChatContext, fetchMessage, parseAttachments, quoteBlock, quoteLimiter, type Exec } from "./feishu-api";
+
+/** 群里提问做得比较久才另发一条 @ 提问人的提醒（改卡片不会推送；很快就答完的，人还在看着，不用再打扰） */
+const NOTIFY_AFTER_MS = 20_000;
+/** 已处理的消息 id 记多久 / 最多记多少个（防重复处理；存盘后重启也认） */
+const SEEN_TTL_MS = 6 * 3600_000;
+const SEEN_MAX = 300;
+/** 群聊上下文默认带最近多少条 */
+const DEFAULT_CONTEXT = 20;
+/** 提问人的 open_id 才能 @（别的通道 / 老格式的 id 不 @） */
+const asAt = (sender: string, isGroup: boolean): string | undefined => (isGroup && /^ou_[A-Za-z0-9]+$/.test(sender) ? sender : undefined);
 
 export type LarkCliCfg = NonNullable<HarnessConfig["channels"]["larkCli"]>;
 
@@ -56,15 +68,20 @@ export class LarkCliChannel {
   private botOpenId?: string | null;
   private seen = new Map<string, number>();
   private quoteOk = quoteLimiter();
+  private contextOk = quoteLimiter();
+  private contextWarned = false;
+  private botCtxRetryAt = 0;
 
   constructor(
     private cfg: LarkCliCfg,
     private log: (s: string) => void = console.log,
     /** 测试时可替换：执行一次 lark-cli 子命令并返回 stdout */
-    private exec: Exec = (a, s, cwd) => runOnce(cfg, a, s, cwd),
+    private exec: Exec = withRetry((a, s, cwd) => runOnce(cfg, a, s, cwd), l => log(l)),
     /** attachDir：群里发来的图片 / 文件下载到哪（不给就不读附件） */
-    private opts: { attachDir?: string } = {},
-  ) {}
+    private opts: { attachDir?: string; stateFile?: string } = {},
+  ) {
+    this.loadSeen();
+  }
 
   /** onAction：点了卡片上的按钮（确认 / 取消）时回调；不给就不监听卡片事件 */
   start(onMessage: (m: IncomingMessage) => void, onAction?: (a: CardAction) => void): void {
@@ -169,7 +186,9 @@ export class LarkCliChannel {
       if (!hit) return;
     }
 
-    const reply = (text: string) => this.reply(messageId, text);
+    // 群里的回复都 @ 提问人（单聊不用）
+    const at = asAt(sender, isGroup);
+    const reply = (text: string) => this.reply(messageId, text, at);
     if (guest && !this.guestAllowed(sender)) {
       await reply("提问太频繁了，请稍等一会儿再问。").catch(() => {});
       return;
@@ -227,11 +246,18 @@ export class LarkCliChannel {
     text = [quote, text, ...notes].filter(Boolean).join("\n\n").trim();
     if (!text) return;
 
+    // 群里的聊天记录：「这个 / 上面那个」这类话要结合前面的聊天才看得懂。读不到不影响回答
+    const ctx = isGroup && typeof ev.chat_id === "string" ? await this.groupContext(ev.chat_id, messageId, sender) : { block: "" };
+    const context = ctx.block;
+    const userName = ctx.name ?? (typeof ev.sender_name === "string" && ev.sender_name ? ev.sender_name : undefined);
+
     onMessage({
       channel: this.name,
       conversationId: `feishu:${ev.chat_id}`,
       userId: sender,
       text,
+      ...(context ? { context } : {}),
+      ...(userName ? { userName } : {}),
       ...(images.length ? { images } : {}),
       reply,
       guest: guest || undefined,
@@ -239,9 +265,28 @@ export class LarkCliChannel {
       isGroup,
       react: emoji => this.react(messageId, emoji),
       sendImage: file => this.sendImage(messageId, file),
-      stream: meta => this.openStream(messageId, meta),
+      stream: meta => this.openStream(messageId, meta, at),
       approvalCard: this.cfg.card === false ? undefined : this.approvalCardIO(messageId),
+      askCard: this.cfg.card === false ? undefined : this.askCardIO(messageId),
     });
+  }
+
+  /** 读这个群最近的聊天记录，整理成给 AI 的一段；关了（groupContext=0）、限流、读不到都返回空串 */
+  private async groupContext(chatId: string, currentId: string, sender: string): Promise<{ block: string; name?: string }> {
+    const limit = this.cfg.groupContext ?? DEFAULT_CONTEXT;
+    if (limit <= 0 || !this.contextOk()) return { block: "" };
+    // 每个人的机器人权限不一样：机器人没开「读群消息」权限时会一直被拒，记住「改用你的登录身份读」，30 分钟后再试一次机器人（可能已经开了权限）
+    const userOnly = Date.now() < this.botCtxRetryAt;
+    const r = await fetchChatContext(this.exec, this.cfg.binArgs, chatId, { limit, excludeId: currentId, ...(userOnly ? { order: ["user" as const] } : {}) }).catch(e => ({ error: String(e?.message ?? e) }));
+    if (!("error" in r)) this.botCtxRetryAt = r.as === "user" ? (userOnly ? this.botCtxRetryAt : Date.now() + 30 * 60_000) : 0;
+    if ("error" in r) {
+      if (!this.contextWarned) {
+        this.contextWarned = true;
+        this.log(`[feishu-cli] 读不到群里的聊天记录（不影响回答，只是 AI 看不到前文）：${r.error}\n  → 到飞书开放平台给机器人开通「获取群组中所有消息」权限（im:message.group_msg）并发布版本；或到设置 → 办公集成里重新点一次飞书「登录」，登录有效时会自动改用你的账号去读（只读这个群）`);
+      }
+      return { block: "" };
+    }
+    return { block: r.block, ...(r.names[sender] ? { name: r.names[sender] } : {}) };
   }
 
   /**
@@ -276,19 +321,27 @@ export class LarkCliChannel {
   }
 
   /** 流式回复：先回一条「处理中」，之后编辑同一条消息；拿不到消息 id（没法编辑）就返回 undefined */
-  async openStream(messageId: string, meta?: CardMeta): Promise<StreamHandle | undefined> {
+  async openStream(messageId: string, meta?: CardMeta, at?: string): Promise<StreamHandle | undefined> {
     const flag = this.cfg.replyFormat === "markdown" ? "--markdown" : "--text";
     const useCard = this.cfg.card !== false;
+    const tag = at ? `<at user_id="${at}"></at> ` : "";
+    // 编辑消息不会推送通知：做得久的另发一条短提醒 @ 提问人（很快就答完的不打扰）
+    const done = at
+      ? async (failed: boolean, ms: number) => {
+          if (ms >= NOTIFY_AFTER_MS) await this.sendText(messageId, `${tag}${failed ? "这次没做完，原因见上面那条消息。" : "做完了，结果见上面那条消息。"}`, "--text");
+        }
+      : undefined;
     const s = new ReplyStream(
       useCard
         ? {
             // 卡片：蓝色「处理中」一直改到最终答案（变绿）；卡片发不出来 / 改不了就自动退回文字
             send: async (text, m) => (await this.sendCard(messageId, progressCard(text, false, false, m))) ?? (await this.sendText(messageId, text, flag)),
-            edit: async (id, text, final, failed, m) => (await this.patchCard(id, progressCard(text, !!final, !!failed, m))) || (await this.editText(id, text, flag)),
-            reply: text => this.reply(messageId, text),
+            edit: async (id, text, final, failed, m) => (await this.patchCard(id, progressCard(text, !!final, !!failed, m))) || (await this.editText(id, final ? tag + text : text, flag)),
+            reply: text => this.reply(messageId, text, at),
+            ...(done ? { done } : {}),
           }
-        : this.textIO(messageId, flag),
-      meta ? { meta } : {},
+        : this.textIO(messageId, flag, at, done),
+      { meta: { ...(meta ?? {}), ...(at ? { at } : {}) } },
     );
     return (await s.start()) ? s : undefined;
   }
@@ -302,11 +355,13 @@ export class LarkCliChannel {
     return (await this.exec([...this.cfg.binArgs, "im", "+messages-edit", "--as", "bot", "--message-id", id, flag, "-"], text)).code === 0;
   }
 
-  private textIO(messageId: string, flag: string): StreamIO {
+  private textIO(messageId: string, flag: string, at?: string, done?: StreamIO["done"]): StreamIO {
+    const tag = at ? `<at user_id="${at}"></at> ` : "";
     return {
       send: text => this.sendText(messageId, text, flag),
-      edit: (id, text) => this.editText(id, text, flag),
-      reply: text => this.reply(messageId, text),
+      edit: (id, text, final) => this.editText(id, final ? tag + text : text, flag),
+      reply: text => this.reply(messageId, text, at),
+      ...(done ? { done } : {}),
     };
   }
 
@@ -325,13 +380,17 @@ export class LarkCliChannel {
     return true;
   }
 
-  async reply(messageId: string, text: string): Promise<void> {
+  /** at：提问人的 open_id；给了就在第一段开头 @ 他（群里的回复用，会推送提醒） */
+  async reply(messageId: string, text: string, at?: string): Promise<void> {
     const flag = this.cfg.replyFormat === "markdown" ? "--markdown" : "--text";
+    const tag = at && /^ou_[A-Za-z0-9]+$/.test(at) ? `<at user_id="${at}"></at> ` : "";
+    let first = true;
     for (const part of chunkText(text, 3500)) {
       const r = await this.exec(
         [...this.cfg.binArgs, "im", "+messages-reply", "--message-id", messageId, "--as", "bot", flag, "-"],
-        part,
+        first ? tag + part : part,
       );
+      first = false;
       if (r.code !== 0) throw new Error(this.sendError("回复", r));
     }
   }
@@ -370,6 +429,17 @@ export class LarkCliChannel {
     };
   }
 
+  /** AI 向主人提问：发一张带选项按钮的卡片，回答后把按钮换成结论 */
+  private askCardIO(messageId: string): AskCardIO {
+    return {
+      open: async (token, q, index, total) => {
+        const id = await this.sendCard(messageId, askCard(q, index, total, token));
+        if (!id) return undefined;
+        return (result, by) => void this.patchCard(id, askDoneCard(q.question, result, by)).catch(() => {});
+      },
+    };
+  }
+
   private async getBotOpenId(): Promise<string | null> {
     if (this.botOpenId !== undefined) return this.botOpenId ?? null;
     try {
@@ -385,22 +455,73 @@ export class LarkCliChannel {
 
   private isDuplicate(id: string): boolean {
     const now = Date.now();
-    for (const [k, t] of this.seen) if (now - t > 10 * 60_000) this.seen.delete(k);
+    for (const [k, t] of this.seen) if (now - t > SEEN_TTL_MS) this.seen.delete(k);
     if (this.seen.has(id)) return true;
     this.seen.set(id, now);
+    // 超出上限就丢最早的
+    while (this.seen.size > SEEN_MAX) this.seen.delete(this.seen.keys().next().value as string);
+    this.saveSeen();
     return false;
+  }
+
+  /** 重启后接着认：已处理过的消息 id 存盘，长连接重连 / 软件重启时飞书补推的旧消息不会再答一遍 */
+  private loadSeen(): void {
+    const f = this.opts.stateFile;
+    if (!f) return;
+    try {
+      const j = JSON.parse(fs.readFileSync(f, "utf8"));
+      const now = Date.now();
+      for (const e of Array.isArray(j?.seen) ? j.seen : []) if (Array.isArray(e) && typeof e[0] === "string" && typeof e[1] === "number" && now - e[1] < SEEN_TTL_MS) this.seen.set(e[0], e[1]);
+    } catch {
+      /* 没有 / 损坏就当没有 */
+    }
+  }
+
+  private saveTimer?: NodeJS.Timeout;
+  private saveSeen(): void {
+    const f = this.opts.stateFile;
+    if (!f || this.saveTimer) return;
+    this.saveTimer = setTimeout(() => {
+      this.saveTimer = undefined;
+      try {
+        fs.mkdirSync(path.dirname(f), { recursive: true });
+        fs.writeFileSync(f, JSON.stringify({ seen: [...this.seen] }));
+      } catch {
+        /* 存不下不影响收发 */
+      }
+    }, 500);
+    this.saveTimer.unref?.();
   }
 }
 
-export function runOnce(cfg: LarkCliCfg, args: string[], stdin?: string, cwd?: string): Promise<{ code: number; stdout: string; stderr: string }> {
+/** 改消息 / 点表情这类应该很快的调用 15 秒没回就算卡住，其余 40 秒（卡住的 lark-cli 会堵住整条回复队列） */
+export const callTimeoutMs = (args: string[]): number => (args.includes("PATCH") || args.includes("+messages-edit") || args.includes("reactions") ? 15_000 : 40_000);
+
+export function runOnce(cfg: LarkCliCfg, args: string[], stdin?: string, cwd?: string, timeoutMs = callTimeoutMs(args)): Promise<{ code: number; stdout: string; stderr: string }> {
   return new Promise(resolve => {
     const child = spawnCli(cfg.bin, args, cwd ? { cwd } : {});
     let stdout = "";
     let stderr = "";
+    let settled = false;
+    const done = (r: { code: number; stdout: string; stderr: string }) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      resolve(r);
+    };
+    const timer = setTimeout(() => {
+      try {
+        child.kill();
+      } catch {
+        /* 已经退出 */
+      }
+      done({ code: TIMEOUT_CODE, stdout, stderr: `lark-cli 超时（${timeoutMs}ms）${stderr ? " " + stderr : ""}` });
+    }, timeoutMs);
+    timer.unref?.();
     child.stdout.on("data", d => (stdout += d));
     child.stderr.on("data", d => (stderr += d));
-    child.on("error", e => resolve({ code: -1, stdout, stderr: e.message }));
-    child.on("close", code => resolve({ code: code ?? -1, stdout, stderr }));
+    child.on("error", e => done({ code: -1, stdout, stderr: e.message }));
+    child.on("close", code => done({ code: code ?? -1, stdout, stderr }));
     child.stdin.on("error", () => {});
     child.stdin.end(stdin ?? "", "utf8");
   });

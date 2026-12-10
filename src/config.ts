@@ -149,13 +149,14 @@ export const ConfigSchema = z.object({
     .default({ order: [], hidden: [], overrides: {} }),
   limits: z
     .object({
-      maxSteps: z.number().default(20),
+      /** 自带循环的模型一轮最多几步；0 = 不限制（默认）：靠超时、「停止」和重复调用检测收尾 */
+      maxSteps: z.number().default(0),
       timeoutSec: z.number().default(300),
       /** 外部 Agent（Cursor SDK 等）一次运行的上限：方案设计这类任务动辄上百步，300 秒不够 */
       agentTimeoutSec: z.number().default(1800),
       contextTokens: z.number().default(24000),
     })
-    .default({ maxSteps: 20, timeoutSec: 300, agentTimeoutSec: 1800, contextTokens: 24000 }),
+    .default({ maxSteps: 0, timeoutSec: 300, agentTimeoutSec: 1800, contextTokens: 24000 }),
   guard: z
     .object({
       allowTools: z.array(z.string()).optional(),
@@ -274,6 +275,8 @@ export const ConfigSchema = z.object({
           card: z.boolean().optional(),
           /** 群里访客提问时，同时限制每人每分钟最多几条，防刷屏；不写就是 6 */
           guestRatePerMin: z.number().int().min(1).max(60).optional(),
+          /** 群里被 @ 时，带上这条提问之前最近多少条群聊记录给 AI 当上下文；不写就是 20，写 0 关闭（需要机器人有「获取群组中所有消息」权限，或本机登录过 lark-cli 用户身份） */
+          groupContext: z.number().int().min(0).max(50).optional(),
           /** 软件里的对话和结果同步发到你的飞书智能体（机器人单聊）里；不写就是开，写 false 关闭 */
           mirror: z.boolean().optional(),
         })
