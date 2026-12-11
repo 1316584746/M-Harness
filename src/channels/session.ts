@@ -316,9 +316,18 @@ export class SessionManager {
     if (!ok) await this.safeReply(msg, `没能交给任务「${f.title}」：M-Harness 窗口要开着、任务也要还在。稍后再试，或发「退出」结束。`);
   }
 
+  /** 群成员能不能指挥机器人改东西：机器人主人在设置里开的开关（默认关）；只对绑定了需求的群生效，主人本人不受它影响 */
+  private guestWrite(): boolean {
+    return !!this.rt.config.channels.larkCli?.guestWrite;
+  }
+
   private async runOne(s: Session, msg: IncomingMessage) {
     let provider = s.provider ?? this.rt.config.defaultProvider;
-    if (msg.guest) {
+    const bind = msg.isGroup && msg.chatId ? this.groups?.binding(msg.chatId) : undefined;
+    // 能不能改东西：机器人主人永远可以；群成员只有在开关打开、且这个群绑定了需求时才可以（和主人走同一条「改动要确认」的路）
+    const memberWrite = !!msg.guest && !!bind && this.guestWrite();
+    const canWrite = !msg.guest || memberWrite;
+    if (msg.guest && !memberWrite) {
       // 外部 Agent 不受只读护栏约束，不能给群里的访客用
       const g = this.rt.guestProvider(provider);
       if (!g) {
@@ -327,10 +336,9 @@ export class SessionManager {
       }
       provider = g;
     }
-    // 群绑定了需求任务：按这个需求答，工作区用关联仓库；主人改代码走「群里回复确认」，访客只读
-    const bind = msg.isGroup && msg.chatId ? this.groups?.binding(msg.chatId) : undefined;
+    // 群绑定了需求任务：按这个需求答，工作区用关联仓库；改代码走「群里回复确认」（主人，或开关打开时的群成员），其余访客只读
     const repoPath = bind ? bind.repos.map(n => this.groups?.repoPath(n)).find((p): p is string => !!p) : undefined;
-    const ownerInTaskGroup = !!bind && !msg.guest;
+    const ownerInTaskGroup = !!bind && canWrite;
     // 这个群同时绑了好几个任务：群里的提问只会进第一个，说一声（每个群半小时最多提示一次）
     const sib = bind && msg.chatId ? this.groups?.siblings?.(msg.chatId) ?? [] : [];
     if (bind && msg.chatId && sib.length > 1 && Date.now() - (this.notified.get(msg.chatId) ?? 0) > 30 * 60_000) {
@@ -372,8 +380,8 @@ export class SessionManager {
         // 主人在绑定了需求的群里：按配置里的护栏走（写 / 执行要问），问就在群里问；其余一律办公通道的只读
         mode: ownerInTaskGroup ? "local" : "channel",
         ...(ownerInTaskGroup ? { approve: (q: { tool: { name: string }; args: unknown; reason: string }) => this.gate.ask(msg.conversationId, msg.userId, approvalPrompt(q), t => msg.reply(t), msg.approvalCard) } : {}),
-        ...(bind ? { system: groupSystem(bind, !!msg.guest, this.rt.config.system), ...(repoPath ? { workspace: repoPath } : {}) } : msg.isGroup ? { system: [this.rt.config.system, unboundGroupRules(!!msg.guest)].filter(Boolean).join("\n\n") } : {}),
-        guest: msg.guest,
+        ...(bind ? { system: groupSystem(bind, !!msg.guest, this.rt.config.system, memberWrite), ...(repoPath ? { workspace: repoPath } : {}) } : msg.isGroup ? { system: [this.rt.config.system, unboundGroupRules(!!msg.guest)].filter(Boolean).join("\n\n") } : {}),
+        guest: msg.guest && !memberWrite,
         // 主人在场（访客不能决定事情）：AI 遇到要拍板的事可以在这里问，主人点按钮或回复
         ...(!msg.guest ? { ask: (qs: AskQuestion[], signal: AbortSignal) => this.asks.ask(msg.conversationId, msg.userId, qs, { send: t => msg.reply(t), ...(msg.askCard ? { card: msg.askCard } : {}) }, signal) } : {}),
         ...(stream && prog ? { emit: e => { const t = prog.feed(e); stream.setMeta?.(prog.meta()); if (t) stream.update(t); } } : {}),

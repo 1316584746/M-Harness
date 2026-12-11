@@ -3,6 +3,7 @@ import type { AppState, FeishuBotTestResult, IntegrationKind, IntegrationStatusD
 import { api } from "../../api";
 import { Icon } from "../../components/Icon";
 import { useConfigEditor } from "../../lib/configEdit";
+import { Switch } from "./Projects";
 
 interface RowDef {
   kind: IntegrationKind;
@@ -238,11 +239,44 @@ export function FeishuIntegration({ state, onChanged }: { state: AppState; onCha
         <CliRow key={r.kind} def={r} s={status[r.kind]} u={updates[r.kind]} loading={loading} integ={integ} />
       ))}
       <BotTest disabled={!status.lark?.installed} />
+      <GuestWrite state={state} onChanged={onChanged} />
       <DefaultSpace state={state} onChanged={onChanged} meegle={status.meegle} />
     </div>
   );
 }
 
+/** 群成员能不能指挥机器人改东西：关 = 只有机器人的主人能让它改文件 / 执行命令，成员只读；开 = 绑定了需求的群里成员也能指挥（动作仍要提问的人确认）。主人不受开关影响 */
+function GuestWrite({ state, onChanged }: { state: AppState; onChanged: () => void }) {
+  const ed = useConfigEditor(state, onChanged);
+  const lark = ed.cfg?.channels?.larkCli as { guestWrite?: boolean } | undefined;
+  const [err, setErr] = useState("");
+  const set = async (v: boolean) => {
+    setErr("");
+    const r = await ed.update(c => {
+      const l = c.channels?.larkCli as { guestWrite?: boolean } | undefined;
+      if (!l) return;
+      if (v) l.guestWrite = true;
+      else delete l.guestWrite;
+    });
+    if (!r.ok) setErr(r.error ?? "保存失败");
+  };
+  return (
+    <div className="int-row space" data-testid="feishu-guest-write">
+      <div>
+        <div className="int-label">允许群成员指挥机器人改动</div>
+        <div className="muted">
+          {!lark
+            ? "先在上面绑定飞书机器人"
+            : lark.guestWrite
+              ? "已开启：绑定了需求的群里，成员也能让机器人改代码、执行命令（每个动作仍要提问的人在群里回复「确认」）"
+              : "已关闭：群成员只能提问，改文件 / 执行命令只有机器人的主人能发起；主人不受这个开关影响"}
+        </div>
+        {err && <div className="muted" style={{ color: "var(--err)" }}>{err}</div>}
+      </div>
+      <Switch on={!!lark?.guestWrite} onChange={v => void set(v)} testid="feishu-guest-write-switch" />
+    </div>
+  );
+}
 const ago = (ms: number) => {
   const m = Math.max(0, Math.round((Date.now() - ms) / 60000));
   return m < 1 ? "刚刚" : m < 60 ? `${m} 分钟前` : m < 1440 ? `${Math.round(m / 60)} 小时前` : `${Math.round(m / 1440)} 天前`;

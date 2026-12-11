@@ -57,6 +57,7 @@ import { readRunPatch, saveRunChanges } from "./run-changes-store";
 import { fetchDingtalkTodos, fetchFeishuTodos, sortTodos, createFeishuSubtask, updateFeishuSubtask, type SubtaskCreated, type SubtaskResult, type SubtaskUpdate, type TodoSource } from "../../src/tools/workbench";
 import { addChild, patchChild } from "../shared/todoPatch";
 import { branchInfo, cloneRepo, detectBaseBranch, diffStat, inspectRepo, listBranches, repoStatus, startFeatureBranch, switchBranch, syncBaseBranch, type StartBranchResult } from "../../src/tools/git";
+import { ensureWorktree, removeWorktree } from "../../src/tools/worktree";
 import { authEnvFor, hostEnabled, probeHost } from "../../src/tools/git-hosts";
 import type {
   AppState,
@@ -79,6 +80,7 @@ import type {
   ToolInfo,
   TraceInfo,
   TraceLineDTO,
+  WorktreeDTO,
 } from "../shared/api";
 
 /** 主进程向渲染进程推送消息的出口（由 Electron 层实现，便于脱离 Electron 测试） */
@@ -292,18 +294,58 @@ export class Backend {
 
   // ───────────── 代码仓库 ─────────────
 
-  async listRepos(): Promise<RepoInfo[]> {
+  /** dirs：仓库名 → 任务独立工作区目录。给了就用这个目录的分支 / 状态，没给用仓库自己的目录 */
+  async listRepos(dirs?: Record<string, string>): Promise<RepoInfo[]> {
     const entries = Object.entries(this.config.repos);
     return Promise.all(
-      entries.map(async ([name, r]) => ({
-        name,
-        path: this.resolve(r.path),
-        url: r.url,
-        platform: r.platform,
-        base: await detectBaseBranch(this.resolve(r.path), r.branches?.base).catch(() => undefined),
-        status: await repoStatus(this.resolve(r.path)),
-      })),
+      entries.map(async ([name, r]) => {
+        const main = this.resolve(r.path);
+        const dir = dirs?.[name] ? path.resolve(dirs[name]) : main;
+        return {
+          name,
+          path: dir,
+          url: r.url,
+          platform: r.platform,
+          // 基线分支看仓库本体（工作区和它共用同一套分支）
+          base: await detectBaseBranch(main, r.branches?.base).catch(() => undefined),
+          status: await repoStatus(dir),
+        };
+      }),
     );
+  }
+
+  /** 任务的独立工作区目录：<数据目录>/worktrees/<任务id>/<仓库名> */
+  taskWorktreeDir(taskId: string, repoName: string): string {
+    const safe = (s: string) => s.replace(/[^\w.-]/g, "_").slice(0, 80) || "x";
+    return path.join(this.home, "worktrees", safe(taskId), safe(repoName));
+  }
+
+  /** 给任务在这个仓库里建（或复用）独立工作区 + 自己的开发分支；不动仓库原来的目录（不切分支、不 stash、不 pull） */
+  async taskWorktree(taskId: string, name: string, title: string): Promise<WorktreeDTO> {
+    const r = this.config.repos[name];
+    if (!r) return { name, ok: false, error: "没有登记过这个仓库" };
+    const res = await ensureWorktree(this.resolve(r.path), this.taskWorktreeDir(taskId, name), r.branches?.base, title, {
+      env: r.url ? authEnvFor(r.url, this.config.gitHosts) : undefined,
+      detach: !!r.readOnly,
+    });
+    return { name, ...res };
+  }
+
+  /** 任务删除时清掉它的独立工作区（有未提交改动的 git 会拒绝，目录和分支都留着，返回原因） */
+  async taskWorktreeRemove(items: Array<{ name: string; path: string }>): Promise<Array<{ name: string; ok: boolean; error?: string }>> {
+    const root = path.join(this.home, "worktrees");
+    const out: Array<{ name: string; ok: boolean; error?: string }> = [];
+    for (const it of items) {
+      const r = this.config.repos[it.name];
+      const dir = path.resolve(it.path);
+      // 只处理放在我们自己的 worktrees 目录下的，别删到别处
+      if (!r || !(dir + path.sep).toLowerCase().startsWith((root + path.sep).toLowerCase())) {
+        out.push({ name: it.name, ok: false, error: "不是这个任务的独立工作区" });
+        continue;
+      }
+      out.push({ name: it.name, ...(await removeWorktree(this.resolve(r.path), dir)) });
+    }
+    return out;
   }
 
   /** 关联仓库时：把它同步到基线分支的最新代码（fetch → 切基线分支 → 快进拉取；有未提交改动先 stash 暂存再切） */
@@ -314,7 +356,7 @@ export class Backend {
   }
 
   /** 「进行开发」开始前：给任务关联的每个仓库基于基线分支新建 feature-需求名称-日期 分支（只读仓库跳过） */
-  async repoStartBranch(names: string[], title: string) {
+  async repoStartBranch(names: string[], title: string, dirs?: Record<string, string>) {
     const out: Array<StartBranchResult & { name: string }> = [];
     for (const name of names) {
       const r = this.config.repos[name];
@@ -323,18 +365,24 @@ export class Backend {
         out.push({ name, ok: true, skipped: "这个仓库被设为只读，没有新建分支" });
         continue;
       }
+      // 有独立工作区的任务：分支关联时就建好了，这里不再去动任何目录
+      if (dirs?.[name]) {
+        const st = await repoStatus(path.resolve(dirs[name]));
+        out.push({ name, ok: !st.error, branch: st.branch, reused: true, ...(st.error ? { error: st.error } : {}) });
+        continue;
+      }
       out.push({ name, ...(await startFeatureBranch(this.resolve(r.path), r.branches?.base, title, { env: r.url ? authEnvFor(r.url, this.config.gitHosts) : undefined })) });
     }
     return out;
   }
 
   /** 任务关联仓库（按配置里的名字）当前的改动行数合计 */
-  async repoDiffStat(names: string[]): Promise<{ added: number; deleted: number; files: number; base?: string }> {
+  async repoDiffStat(names: string[], dirs?: Record<string, string>): Promise<{ added: number; deleted: number; files: number; base?: string }> {
     const sum: { added: number; deleted: number; files: number; base?: string } = { added: 0, deleted: 0, files: 0 };
     for (const n of names) {
       const r = this.config.repos[n];
       if (!r) continue;
-      const d = await diffStat(this.resolve(r.path), r.branches?.base);
+      const d = await diffStat(dirs?.[n] ? path.resolve(dirs[n]) : this.resolve(r.path), r.branches?.base);
       sum.base ??= d.base;
       sum.added += d.added;
       sum.deleted += d.deleted;
@@ -1807,7 +1855,7 @@ export class Backend {
         at: Date.now(),
         ack: v => (clearTimeout(timer), resolve(v)),
       });
-      this.host.send("group:inbound", { reqId, taskId: b.taskId, text: msg.text, ...(msg.context ? { context: msg.context } : {}), ...(msg.images?.length ? { images: msg.images } : {}) });
+      this.host.send("group:inbound", { reqId, taskId: b.taskId, text: msg.text, ...(msg.guest ? { guest: true, from: msg.userName ?? "" } : {}), ...(msg.context ? { context: msg.context } : {}), ...(msg.images?.length ? { images: msg.images } : {}) });
     });
     if (!ok) this.groupPending.delete(reqId);
     return ok;

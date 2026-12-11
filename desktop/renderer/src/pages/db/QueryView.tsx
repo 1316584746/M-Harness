@@ -1,12 +1,13 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import { isWritableEnv, type DbDialect, type DbQueryResult } from "../../../../shared/db";
+import { isWritableEnv, type DbDialect, type DbQueryResult, type DbRowOp, type DbStructure, type DbTableRef } from "../../../../shared/db";
 import type { Connection } from "../../../../shared/connections";
 import { api } from "../../api";
 import { Icon } from "../../components/Icon";
 import { download } from "../../lib/download";
 import { toXlsx, XLSX_MIME } from "../../lib/xlsx";
 import { saveQuery, type SavedQuery } from "../../lib/savedQueries";
-import { formatSql, isReadSql, splitStatements, statementAt, toCsv, toggleComment, toJson } from "../../lib/sqlText";
+import { cellText, formatSql, isLossy, isNull, isReadSql, splitStatements, statementAt, toCsv, toggleComment, toJson } from "../../lib/sqlText";
+import { editableSource } from "../../lib/queryEdit";
 import { DataGrid } from "./DataGrid";
 import { SqlEditor, type SqlEditorHandle } from "./SqlEditor";
 import { useCompletionSource } from "./useCompletionSource";
@@ -48,6 +49,12 @@ export function QueryView({ conns, init, active, onSaved }: { conns: Connection[
   const [editorH, setEditorH] = useState(240);
   const [gen, setGen] = useState(0);
   const [ran, setRan] = useState("");
+  /** 结果对应的、真正执行的那条语句（判断结果能不能直接改用） */
+  const [execSql, setExecSql] = useState("");
+  const [st, setSt] = useState<DbStructure | null>(null);
+  const [changes, setChanges] = useState<Map<number, Record<string, string | null>>>(new Map());
+  const [saving, setSaving] = useState(false);
+  const [msg, setMsg] = useState<{ ok: boolean; text: string } | null>(null);
 
   const dbName = database || conn?.fields.database || "";
 
@@ -88,10 +95,12 @@ export function QueryView({ conns, init, active, onSaved }: { conns: Connection[
     if (!isReadSql(text) && !window.confirm(`要在「${conn.name}」（${conn.env}）里执行这条语句吗？\n\n${text.slice(0, 300)}`)) return;
     setRunning(true);
     setErr("");
+    setMsg(null);
     const r = await api.dbQuery({ ...scope(), sql: text });
     setRunning(false);
     setRan(shown);
     if (r.ok) {
+      setExecSql(text);
       setRes(r.data);
       setGen(g => g + 1);
     } else {
@@ -109,6 +118,7 @@ export function QueryView({ conns, init, active, onSaved }: { conns: Connection[
     if (list.some(s => !isReadSql(s)) && !window.confirm(`要在「${conn.name}」（${conn.env}）里依次执行这 ${list.length} 条语句吗？其中有会修改数据的语句。\n\n${list.map(s => s.replace(/\s+/g, " ").slice(0, 80)).slice(0, 8).join("\n")}${list.length > 8 ? "\n…" : ""}`)) return;
     setRunning(true);
     setErr("");
+    setMsg(null);
     let last: DbQueryResult | null = null;
     for (let i = 0; i < list.length; i++) {
       const r = await api.dbQuery({ ...scope(), sql: list[i] });
@@ -121,6 +131,7 @@ export function QueryView({ conns, init, active, onSaved }: { conns: Connection[
       last = r.data;
     }
     setRunning(false);
+    setExecSql(list[list.length - 1]);
     setRes(last);
     setRan(`共执行 ${list.length} 条语句，这是最后一条的结果`);
     setGen(g => g + 1);
@@ -192,6 +203,64 @@ export function QueryView({ conns, init, active, onSaved }: { conns: Connection[
     el.addEventListener("pointermove", move);
     el.addEventListener("pointerup", up);
   };
+
+  // ───── 结果里直接改值：单表、选的都是原样字段的 SELECT，改完点「提交」写回 ─────
+  const source = useMemo(() => (writable && res?.columns.length ? editableSource(execSql) : null), [writable, res, execSql]);
+  const tableRef: DbTableRef | null = useMemo(() => {
+    if (!conn || !source) return null;
+    const pg = dialect === "postgresql";
+    return { connectionId: conn.id, database: pg ? dbName || undefined : source.schema || dbName || undefined, schema: pg ? source.schema || schema || undefined : undefined, table: source.table };
+  }, [conn?.id, source, dialect, dbName, schema]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => {
+    setChanges(new Map());
+    setSt(null);
+    if (!tableRef) return;
+    let live = true;
+    void api.dbStructure(tableRef).then(r => live && setSt(r.ok ? r.data : null));
+    return () => {
+      live = false;
+    };
+  }, [res, tableRef]); // eslint-disable-line react-hooks/exhaustive-deps
+  const resCols = res?.columns ?? [];
+  const pkCols = (st?.columns ?? []).filter(c => c.pk).map(c => c.name);
+  const hasPk = pkCols.length > 0 && pkCols.every(p => resCols.some(c => c.name === p));
+  const canWrite = !!tableRef && !!st && !st.view;
+  const canEdit = (r: number, c: number) => canWrite && hasPk && !!st!.columns.some(x => x.name === resCols[c]?.name) && !isLossy(res!.rows[r]?.[c]);
+  const onEdit = (r: number, c: number, value: string | null) => {
+    const name = resCols[c].name;
+    const orig = res!.rows[r][c];
+    const same = isNull(orig) ? value === null : value === cellText(orig);
+    setChanges(m => {
+      const next = new Map(m);
+      const row = { ...(next.get(r) ?? {}) };
+      if (same) delete row[name];
+      else row[name] = value;
+      if (Object.keys(row).length) next.set(r, row);
+      else next.delete(r);
+      return next;
+    });
+  };
+  const pending = [...changes.values()].reduce((a, c) => a + Object.keys(c).length, 0);
+  const commit = async () => {
+    if (!res || !tableRef || !pending) return;
+    const ops: DbRowOp[] = [...changes].map(([i, values]) => ({ kind: "update", key: Object.fromEntries(pkCols.map(p => [p, res.rows[i][resCols.findIndex(c => c.name === p)]])), values }));
+    setSaving(true);
+    setMsg(null);
+    const r = await api.dbApply({ ...tableRef, ops });
+    setSaving(false);
+    if (!r.ok) return setMsg({ ok: false, text: `提交失败，所有修改都没有生效：${r.error}` });
+    const n = pending;
+    await runText(execSql, ran);
+    setMsg({ ok: true, text: `已提交 ${n} 处修改，结果已刷新` });
+  };
+  const gridRows = useMemo(
+    () =>
+      (res?.rows ?? []).map((cells, i) => {
+        const ch = changes.get(i);
+        return ch ? { cells: cells.map((v, ci) => (resCols[ci].name in ch ? ch[resCols[ci].name] : v)), changed: resCols.map(c => c.name in ch) } : { cells };
+      }),
+    [res, changes], // eslint-disable-line react-hooks/exhaustive-deps
+  );
 
   if (!conn) return <div className="dg-empty" hidden={!active}>没有数据库连接</div>;
 
@@ -311,7 +380,25 @@ export function QueryView({ conns, init, active, onSaved }: { conns: Connection[
           </div>
         ) : res ? (
           res.columns.length ? (
-            <DataGrid testid="qv-grid" columns={res.columns.map(c => ({ name: c.name, type: c.dataType }))} rows={res.rows.map(cells => ({ cells }))} resetKey={gen} empty="查询没有返回数据" />
+            <>
+              {pending > 0 && (
+                <div className="tv-pending" data-testid="qv-pending">
+                  <span>
+                    有 <b>{pending}</b> 处修改还没提交
+                  </span>
+                  <span className="spacer" />
+                  <button className="btn sm" disabled={saving} onClick={() => setChanges(new Map())}>
+                    <Icon name="undo" size={13} /> 撤销
+                  </button>
+                  <button className="btn sm primary" data-testid="qv-commit" disabled={saving} onClick={() => void commit()}>
+                    <Icon name="check" size={13} /> {saving ? "提交中…" : "提交"}
+                  </button>
+                </div>
+              )}
+              {msg && <div className={`tv-msg ${msg.ok ? "ok" : "bad"}`}>{msg.text}</div>}
+              {tableRef && st && !st.view && !hasPk && <div className="tv-msg warn">{pkCols.length ? `结果里没有主键列（${pkCols.join("、")}），没法定位到某一行，所以不能改；把主键列加进 SELECT 就可以了。` : "这张表没有主键，没法定位到某一行，所以不能在这里改。"}</div>}
+              <DataGrid testid="qv-grid" columns={res.columns.map(c => ({ name: c.name, type: c.dataType, pk: pkCols.includes(c.name) || undefined }))} rows={gridRows} canEdit={canEdit} onEdit={onEdit} resetKey={gen} empty="查询没有返回数据" />
+            </>
           ) : (
             <div className="qv-ok" data-testid="qv-ok">
               <Icon name="check" size={16} /> 执行成功{res.affectedRows !== undefined ? `，影响 ${res.affectedRows} 行` : ""}
@@ -327,6 +414,7 @@ export function QueryView({ conns, init, active, onSaved }: { conns: Connection[
             <span className="dim mono qv-ran" title={ran}>
               {ran.replace(/\s+/g, " ").slice(0, 80)}
             </span>
+            {canWrite && hasPk && <span className="dim" data-testid="qv-editable">双击格子可以改值，改完点「提交」</span>}
             <span className="spacer" />
             {res.columns.length > 0 && (
               <>

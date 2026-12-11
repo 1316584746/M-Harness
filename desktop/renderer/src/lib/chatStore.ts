@@ -205,6 +205,9 @@ export function useChatStore(state: AppState, storageKey = KEY) {
     [activeId],
   );
 
+  /** 改指定对话的工作区（任务用：每个任务自己的独立工作区，不碰草稿里的默认工作区，免得串到别的任务） */
+  const setSessionWorkspace = useCallback((sid: string, w: string) => setSessions(ss => ss.map(s => (s.id === sid && s.workspace !== w ? { ...s, workspace: w } : s))), []);
+
   const send = useCallback(
     async (text: string, onFinished?: () => void, runInput?: string, opts?: { fresh?: boolean; images?: string[]; pastes?: PasteRef[]; step?: StepRef; sid?: string; groupReq?: string }) => {
       // sid：指定发到哪个对话（飞书群里的消息要进任务自己的对话，不管当前打开的是哪个）；groupReq：这一轮是群里问的，结果由主进程回复到群里
@@ -296,9 +299,9 @@ export function useChatStore(state: AppState, storageKey = KEY) {
 
   /** 新建一个空对话并切过去：每点一次「新建对话」就多一个；可指定工作区（如某个代码仓库） */
   const newChat = useCallback(
-    (ws?: string, opt?: { title?: string }) => {
+    (ws?: string, opt?: { title?: string; bare?: boolean }) => {
       const id = uid();
-      const s: Session = { id, title: opt?.title ?? "新对话", fixedTitle: opt?.title ? true : undefined, provider: draftProvider, model: draftModel, disabledTools: draftDisabled, workspace: ws ?? draftWorkspace, history: [], turns: [], updated: Date.now() };
+      const s: Session = { id, title: opt?.title ?? "新对话", fixedTitle: opt?.title ? true : undefined, provider: draftProvider, model: draftModel, disabledTools: draftDisabled, workspace: opt?.bare ? ws : (ws ?? draftWorkspace), history: [], turns: [], updated: Date.now() };
       setSessions(ss => [s, ...ss]);
       setActiveId(id);
       return id;
@@ -311,8 +314,9 @@ export function useChatStore(state: AppState, storageKey = KEY) {
   const [queues, setQueues] = useState<Record<string, QueuedMsg[]>>({});
   const queued = activeId ? (queues[activeId] ?? []) : [];
   const enqueue = useCallback(
-    (text: string, onFinished?: () => void, runInput?: string, images?: string[], step?: StepRef, pastes?: PasteRef[]) => {
-      if (activeId) setQueues(q => ({ ...q, [activeId]: [...(q[activeId] ?? []), { text, onFinished, runInput, images, step, pastes }] }));
+    (text: string, onFinished?: () => void, runInput?: string, images?: string[], step?: StepRef, pastes?: PasteRef[], sid?: string) => {
+      const id = sid ?? activeId;
+      if (id) setQueues(q => ({ ...q, [id]: [...(q[id] ?? []), { text, onFinished, runInput, images, step, pastes }] }));
     },
     [activeId],
   );
@@ -378,7 +382,7 @@ export function useChatStore(state: AppState, storageKey = KEY) {
     return api.respondAsk(id, answers);
   }, []);
 
-  return { sessions, active, activeId, setActiveId, provider, workspace, model, disabledTools, setProvider, setModel, setDisabledTools, setWorkspace, newChat, newChatWith, send, abort, remove, asks, answerAsk, queued, enqueue, dequeue, editQueued, recordGroup };
+  return { sessions, active, activeId, setActiveId, provider, workspace, model, disabledTools, setProvider, setModel, setDisabledTools, setWorkspace, setSessionWorkspace, newChat, newChatWith, send, abort, remove, asks, answerAsk, queued, enqueue, dequeue, editQueued, recordGroup };
 }
 
 export type ChatStore = ReturnType<typeof useChatStore>;

@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import type { AdvanceRequestDTO, AppState, McpServerDTO, RepoInfo, RepoSyncDTO, StartBranchDTO, WorkChatDTO } from "../../../shared/api";
+import type { AdvanceRequestDTO, AppState, McpServerDTO, RepoInfo, RepoSyncDTO, StartBranchDTO, WorkChatDTO, WorktreeDTO } from "../../../shared/api";
 import { md, startOfDay } from "../../../shared/schedule";
 import { api } from "../api";
 import { BranchPicker } from "../components/BranchPicker";
@@ -34,6 +34,7 @@ import { parseCfg } from "../lib/configEdit";
 import { buildRunView, fmtMs, fmtTokens } from "../lib/steps";
 import { progressDigest } from "../lib/flow";
 import { upstreamBlock } from "../lib/upstream";
+import { isolationNote, taskDirs } from "../lib/taskDirs";
 import { docKind, PHASE_TEXT, taskPhase, taskUrl, type Task, type TaskPhase, type TaskStore } from "../lib/taskStore";
 
 export const SOURCE_TEXT: Record<Task["source"], string> = { feishu: "飞书项目", dingtalk: "钉钉待办", manual: "手动新建" };
@@ -82,6 +83,8 @@ export function preamble(t: Task, repos: Array<{ name: string; path: string; sta
     lines.push(`读飞书的现成命令（直接用，不要先跑 --help）：\n- 工作项详情：meegle workitem get --project-key ${t.projectKey} --work-item-id ${t.itemId} --fields _all --page-size 200\n- 评论：meegle comment list --project-key ${t.projectKey} --work-item-id ${t.itemId}\n- 飞书文档：lark-cli docs +fetch --doc <文档链接> --doc-format markdown（文档很长时先加 --scope outline 看目录）`);
   }
   if (rs.length) lines.push(`关联仓库（需要看代码 / 改代码时就用这些）：\n${rs.map(r => `- ${r.name}：${r.path}${r.status?.branch ? `（当前分支 ${r.status.branch}）` : ""}`).join("\n")}`);
+  const iso = isolationNote(rs.filter(r => t.worktrees?.[r.name]?.path).map(r => ({ name: r.name, path: r.path, branch: r.status?.branch ?? t.worktrees?.[r.name]?.branch })));
+  if (iso) lines.push(iso);
   if (t.context.trim()) lines.push(`任务上下文：\n${t.context.trim()}`);
   const docs = t.docs ?? [];
   if (docs.length) {
@@ -106,7 +109,7 @@ export function preamble(t: Task, repos: Array<{ name: string; path: string; sta
   lines.push("回复里提到需求、文档、网页时，请用 Markdown 链接写成 [标题](完整网址)，界面里才能直接点开；只有标题没有网址的，请在后面补上网址。");
   return lines.join("\n");
 }
-export const sigOf = (t: Task) => JSON.stringify([t.repos, t.groupId ?? "", t.reqId ?? "", t.context.trim(), (t.docs ?? []).map(d => [d.title, d.content]), ...(t.prdUrl?.trim() ? [t.prdUrl.trim()] : [])]);
+export const sigOf = (t: Task) => JSON.stringify([t.repos, t.groupId ?? "", t.reqId ?? "", t.context.trim(), (t.docs ?? []).map(d => [d.title, d.content]), ...(t.prdUrl?.trim() ? [t.prdUrl.trim()] : []), ...(Object.keys(taskDirs(t)).length ? [taskDirs(t)] : [])]);
 
 type Pop = "info" | "ctx" | "mcp" | "repo" | "group" | null;
 
@@ -223,11 +226,20 @@ export function TaskPage({
   const [diff, setDiff] = useState<{ added: number; deleted: number; files: number; base?: string } | null>(null);
   const [mcp, setMcp] = useState<McpServerDTO[] | null>(null);
   const reposKey = task.repos.join("|");
+  // 这个任务在各仓库里的独立工作区：分支、改动、对话的工作目录都看这里，不看仓库原来的目录（那是你在 IDEA 里用的）
+  const dirs = taskDirs(task);
+  const dirsKey = JSON.stringify(dirs);
+  const dirsRef = useRef(dirs);
+  dirsRef.current = dirs;
+  const loadSeq = useRef(0);
   const loadRepos = useCallback(() => {
-    void api.listRepos().then(setRepos).catch(() => setRepos([]));
-    void api.repoDiffStat(task.repos).then(setDiff).catch(() => setDiff(null));
+    // 连着读了几次时只认最后一次的结果，慢到的旧结果（比如还没带上新工作区目录的）不能盖掉新的
+    const seq = ++loadSeq.current;
+    const fresh = () => seq === loadSeq.current;
+    void api.listRepos(dirsRef.current).then(r => fresh() && setRepos(r)).catch(() => fresh() && setRepos([]));
+    void api.repoDiffStat(task.repos, dirsRef.current).then(d => fresh() && setDiff(d)).catch(() => fresh() && setDiff(null));
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [reposKey]);
+  }, [reposKey, dirsKey]);
   useEffect(loadRepos, [loadRepos, phase]);
   useEffect(() => {
     let alive = true;
@@ -251,7 +263,7 @@ export function TaskPage({
   const [pop, setPop] = useState<Pop>(null);
   // 任务页是常驻的（切到设置再回来不会重建）：设置里新增 / 修改了仓库、或打开关联仓库 / 基本信息时，重新读一遍仓库列表
   useEffect(() => {
-    void api.listRepos().then(setRepos).catch(() => {});
+    loadRef.current();
   }, [state.configText, pop === "repo" || pop === "info"]);
   const bar = useRef<HTMLDivElement>(null);
   useEffect(() => {
@@ -313,21 +325,36 @@ export function TaskPage({
   const [syncRes, setSyncRes] = useState<Record<string, RepoSyncDTO>>({});
   const loadRef = useRef(loadRepos);
   loadRef.current = loadRepos; // 同步结束时用最新的（带着新关联的仓库），别用发起时的旧闭包
+  /**
+   * 给这个任务在仓库里建独立工作区（git worktree）+ 自己的开发分支：基于基线分支最新代码，放在应用自己的数据目录里。
+   * 不动仓库原来的目录——不切分支、不 stash、不 pull——所以你在 IDEA 里切分支不影响任务，任务之间也互不影响。
+   */
   const syncRepo = async (name: string) => {
     setSyncing(s => new Set([...s, name]));
-    const r = await api.repoSync(name).catch((e): RepoSyncDTO => ({ ok: false, switched: false, pulled: false, error: e instanceof Error ? e.message : String(e) }));
+    const r = await api.taskWorktree(task.id, name, task.title).catch((e): WorktreeDTO => ({ name, ok: false, error: e instanceof Error ? e.message : String(e) }));
+    if (r.ok && r.path) tasks.setWorktree(task.id, name, { path: r.path, ...(r.branch ? { branch: r.branch } : {}) });
     setSyncing(s => new Set([...s].filter(n => n !== name)));
-    setSyncRes(m => ({ ...m, [name]: r }));
-    loadRef.current();
+    setSyncRes(m => ({
+      ...m,
+      [name]: { ok: r.ok, switched: false, pulled: false, ...(r.branch ? { branch: r.branch } : {}), ...(r.base ? { base: r.base } : {}), ...(r.skipped ? { skipped: r.skipped } : {}), ...(r.error ? { error: `没能建独立工作区，暂时直接用仓库目录：${r.error}` } : {}) },
+    }));
+    // 建好了：dirs 一变，上面的 effect 会自己重读；没建成才需要在这里读一次
+    if (!(r.ok && r.path)) loadRef.current();
   };
   const setTaskRepos = (names: string[]) => {
     const added = names.filter(n => !task.repos.includes(n));
     tasks.update(task.id, { repos: names });
-    const first = repos.find(r => r.name === names[0]);
-    // 对话的工作区跟着第一个关联仓库走
-    if (first && chat.activeId === task.sessionId) chat.setWorkspace(first.path);
-    for (const n of added) void syncRepo(n);
+    for (const n of added) if (!task.worktrees?.[n]) void syncRepo(n);
   };
+  const isolate = (name: string) => {
+    if (window.confirm(`给这个任务单独建一个「${name}」的工作区？\n\n会基于基线分支新建这个任务自己的分支，放在应用的数据目录里；之后分支、改动、AI 干活都在那里，不再用仓库原来的目录。\n仓库原来目录里已有的分支和改动不会被动，也不会带过去。`)) void syncRepo(name);
+  };
+  // 对话的工作区跟着第一个关联仓库走（有独立工作区就是它）；正在建工作区的先不动，免得 AI 先在仓库原目录里开工
+  const wsWant = task.repos.map(n => repos.find(r => r.name === n)).find(r => r && r.path && r.status.exists && !syncing.has(r.name))?.path;
+  useEffect(() => {
+    if (wsWant && session && session.workspace !== wsWant) chat.setSessionWorkspace(task.sessionId, wsWant);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [wsWant, session?.workspace, task.sessionId]);
 
   // ───── 输入 ─────
   const [input, setInput] = useState(() => (turns.length === 0 ? taskPrompt(task) : ""));
@@ -362,8 +389,9 @@ export function TaskPage({
     // extra：只发给 AI、不存进对话记录的附加内容（比如这一步已有的产物）
     const runInput = extra ? `${base ?? text}\n\n${extra}` : base;
     // AI 还在运行：先排队，这一轮结束后自动发
-    if (running) chat.enqueue(text, onChanged, runInput, imgs, opts.step, pst);
-    else void chat.send(text, onChanged, runInput, { ...opts, ...(imgs.length ? { images: imgs } : {}), ...(pst.length ? { pastes: pst } : {}) });
+    // 一律带上这个任务自己的对话 id：不依赖「当前打开的是哪个对话」，切换任务时不会发到别人的对话里
+    if (running) chat.enqueue(text, onChanged, runInput, imgs, opts.step, pst, task.sessionId);
+    else void chat.send(text, onChanged, runInput, { ...opts, sid: task.sessionId, ...(imgs.length ? { images: imgs } : {}), ...(pst.length ? { pastes: pst } : {}) });
     tasks.update(task.id, { ctxSent: sigOf(task) });
   };
   /** 推进到下一步。「进行开发」先基于基线分支把开发分支（feature-需求名称-日期）建好、切过去，再让 AI 开工 */
@@ -389,7 +417,7 @@ export function TaskPage({
     const extraAll = [up, extra, deliver].filter(Boolean).join("\n\n") || undefined;
     const opts = { fresh: o.fresh, ...(extraAll ? { extra: extraAll } : {}), ...(o.stepId && stepDef ? { step: { id: o.stepId, name: stepDef.name } } : {}) };
     if (o.stepId !== "build" || !task.repos.length) return send(text, opts);
-    const rs = await api.repoStartBranch(task.repos, task.title).catch((e): StartBranchDTO[] => [{ name: task.repos[0], ok: false, error: e instanceof Error ? e.message : String(e) }]);
+    const rs = await api.repoStartBranch(task.repos, task.title, dirs).catch((e): StartBranchDTO[] => [{ name: task.repos[0], ok: false, error: e instanceof Error ? e.message : String(e) }]);
     loadRef.current();
     const note = branchNote(rs);
     send(note ? `${text}\n\n${note}` : text, opts);
@@ -438,7 +466,7 @@ export function TaskPage({
       digest || "（上次没有留下可用的进度，只能重新开始，但请更快地定位，不要整仓遍历。）",
     ].join("\n");
     const up = r.user.step ? upstreamBlock(rounds, r.user.step.id, r.user.step.name) : undefined;
-    void chat.send(r.user.text, onChanged, `${preamble(task, repos, state.larkBound)}\n\n${r.user.text}${up ? `\n\n${up}` : ""}\n\n${note}`, { ...(r.user.images?.length ? { images: r.user.images } : {}), ...(r.user.pastes?.length ? { pastes: r.user.pastes } : {}), ...(r.user.step ? { step: r.user.step } : {}) });
+    void chat.send(r.user.text, onChanged, `${preamble(task, repos, state.larkBound)}\n\n${r.user.text}${up ? `\n\n${up}` : ""}\n\n${note}`, { sid: task.sessionId, ...(r.user.images?.length ? { images: r.user.images } : {}), ...(r.user.pastes?.length ? { pastes: r.user.pastes } : {}), ...(r.user.step ? { step: r.user.step } : {}) });
     tasks.update(task.id, { ctxSent: sigOf(task) });
   };
   const attach = async (kind: "file" | "folder") => {
@@ -497,17 +525,27 @@ export function TaskPage({
       <div className="task-bar" ref={bar}>
         <div className="task-repos" data-testid="task-repos">
           {picked.map(r => (
-            <span key={r.name} className={`repo-chip${r.status.exists ? "" : " gone"}`} data-testid="task-repo" title={r.path}>
+            <span key={r.name} className={`repo-chip${r.status.exists ? "" : " gone"}`} data-testid="task-repo" data-isolated={dirs[r.name] ? "1" : undefined} title={dirs[r.name] ? `这个任务的独立工作区：${r.path}` : r.path}>
               <Icon name="repo" size={13} />
               <b>{r.name}</b>
               {syncing.has(r.name) ? (
                 <em className="syncing" data-testid="task-repo-syncing">
-                  <span className="spinner" /> 同步基线分支…
+                  <span className="spinner" /> 创建独立工作区…
                 </em>
               ) : (
                 r.status.exists && r.status.branch && <BranchPicker dir={r.path} compact down initial={r.status.branch} refreshKey={`${r.status.branch}:${r.status.changed}`} onSwitched={() => loadRef.current()} />
               )}
               {r.status.changed > 0 && <i className="dirty" title={`${r.status.changed} 个文件有改动`} />}
+              {dirs[r.name] && r.status.exists && (
+                <button className="repo-open" data-testid="task-repo-open" title={`打开这个任务的工作区目录（可以在 IDEA 里用它：${r.path}）`} onClick={() => void api.openPath(r.path)}>
+                  <Icon name="folder" size={12} />
+                </button>
+              )}
+              {r.status.exists && !dirs[r.name] && !syncing.has(r.name) && (
+                <button className="repo-iso" data-testid="task-repo-isolate" title="现在和别的任务、和你在 IDEA 里打开的是同一个目录，切分支会互相影响。点这里给这个任务单独建一个工作区和分支" onClick={() => isolate(r.name)}>
+                  独立
+                </button>
+              )}
               <button aria-label="取消关联" onClick={() => setTaskRepos(task.repos.filter(n => n !== r.name))}>
                 <Icon name="x" size={11} />
               </button>
@@ -523,7 +561,7 @@ export function TaskPage({
                 {free.map(r => (
                   <button key={r.name} className="pop-item" data-testid="pop-repo-item" onClick={() => (setTaskRepos([...task.repos, r.name]), setPop(null))}>
                     <b>{r.name}</b>
-                    <em data-testid="pop-repo-base" title={r.status.branch && r.base && r.status.branch !== r.base ? `当前在 ${r.status.branch}，关联后会切到基线分支 ${r.base}` : undefined}>
+                    <em data-testid="pop-repo-base" title={r.base ? `关联后会基于基线分支 ${r.base} 给这个任务单独建工作区和分支，不会动你现在目录里的分支和改动` : undefined}>
                       {r.status.exists ? (r.base ? `基线 ${r.base}` : r.status.branch ?? "") : "目录不存在"}
                     </em>
                   </button>
@@ -534,11 +572,11 @@ export function TaskPage({
         </div>
 
         {/* 同步成功不再提示（分支名就在标签上）；只有出错、或者暂存了你的未提交改动（要告诉你去哪恢复）才显示 */}
-        {picked.some(r => syncRes[r.name] && (syncRes[r.name].error || syncRes[r.name].stashed)) && (
+        {picked.some(r => syncRes[r.name] && (syncRes[r.name].error || syncRes[r.name].stashed || syncRes[r.name].skipped)) && (
           <div className="repo-notes" data-testid="task-repo-notes">
             {picked.map(r => {
               const s = syncRes[r.name];
-              if (!s || !(s.error || s.stashed)) return null;
+              if (!s || !(s.error || s.stashed || s.skipped)) return null;
               const text = s.error ? `${r.name}：${s.error}` : `${r.name}：${s.skipped ?? `已暂存 ${s.stashed} 个未提交文件（git stash）`}`;
               return (
                 <span key={r.name} className={`repo-note ${s.error ? "bad" : "warn"}`}>

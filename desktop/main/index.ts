@@ -214,7 +214,12 @@ function registerIpc() {
   });
   ipcMain.handle("image:save", (_e, bytes: Uint8Array, mime: string) => backend.saveImage(bytes, String(mime ?? "")));
   ipcMain.handle("image:data-url", (_e, p: string) => backend.imageDataUrl(String(p ?? "")));
-  ipcMain.handle("repo:list", () => backend.listRepos());
+  const dirMap = (v: unknown): Record<string, string> | undefined => (v && typeof v === "object" ? Object.fromEntries(Object.entries(v as Record<string, unknown>).filter(([, d]) => typeof d === "string" && d).map(([k, d]) => [k, String(d)])) : undefined);
+  ipcMain.handle("repo:list", (_e, dirs: unknown) => backend.listRepos(dirMap(dirs)));
+  ipcMain.handle("repo:worktree", (_e, taskId: string, name: string, title: string) => backend.taskWorktree(String(taskId), String(name), String(title ?? "")));
+  ipcMain.handle("repo:worktree-remove", (_e, items: unknown) =>
+    backend.taskWorktreeRemove(Array.isArray(items) ? items.map(i => ({ name: String(i?.name ?? ""), path: String(i?.path ?? "") })) : []),
+  );
   ipcMain.handle("automation:list", () => backend.automation.list());
   ipcMain.handle("automation:save", (_e, input: any) => backend.automation.saveItem(input));
   ipcMain.handle("automation:remove", (_e, id: string) => backend.automation.remove(String(id)));
@@ -228,8 +233,8 @@ function registerIpc() {
   ipcMain.handle("defects:transition", (_e, key: string, tid: string) => backend.defectTransition(String(key), String(tid)));
   ipcMain.handle("automation:running", () => backend.automation.list().filter(a => backend.automation.isRunning(a.id)).map(a => a.id));
   ipcMain.handle("repo:sync", (_e, name: string) => backend.repoSync(String(name)));
-  ipcMain.handle("repo:start-branch", (_e, names: string[], title: string) => backend.repoStartBranch(Array.isArray(names) ? names.map(String) : [], String(title ?? "")));
-  ipcMain.handle("repo:diffstat", (_e, names: unknown) => backend.repoDiffStat(Array.isArray(names) ? names.map(String) : []));
+  ipcMain.handle("repo:start-branch", (_e, names: string[], title: string, dirs: unknown) => backend.repoStartBranch(Array.isArray(names) ? names.map(String) : [], String(title ?? ""), dirMap(dirs)));
+  ipcMain.handle("repo:diffstat", (_e, names: unknown, dirs: unknown) => backend.repoDiffStat(Array.isArray(names) ? names.map(String) : [], dirMap(dirs)));
   ipcMain.handle("task:folder", async (_e, id: string, open: boolean) => {
     const dir = backend.taskFolder(String(id));
     if (open && !process.env.HARNESS_DBX_OPEN_LOG) await shell.openPath(dir);

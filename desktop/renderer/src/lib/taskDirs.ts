@@ -1,0 +1,26 @@
+/** 任务在某个仓库里的独立工作区（git worktree）：目录 + 所在分支 */
+export interface TaskWorktree {
+  path: string;
+  branch?: string;
+}
+
+/** 任务各仓库的独立工作区目录（仓库名 → 目录），只含还关联着的仓库 */
+export function taskDirs(t: { repos: string[]; worktrees?: Record<string, TaskWorktree> }): Record<string, string> {
+  return Object.fromEntries(t.repos.filter(n => t.worktrees?.[n]?.path).map(n => [n, t.worktrees![n].path]));
+}
+
+/**
+ * 给 AI 的「隔离工作区」说明：这些目录是系统为这个任务专门检出的 git worktree，不是用户在 IDEA 里打开的那个仓库目录。
+ * worktree 和原仓库共用同一份分支，AI 在里面乱动基线分支会连原仓库一起改掉，所以要把规矩讲清楚。
+ */
+export function isolationNote(items: Array<{ name: string; path: string; branch?: string }>): string {
+  if (!items.length) return "";
+  return [
+    "⚠️ 任务隔离工作区（git worktree）：下面这些目录是系统为本任务专门检出的，不是用户在 IDEA 里打开的原仓库目录，改动互不影响：",
+    ...items.map(i => `  - ${i.name}：${i.path}${i.branch ? `（任务分支 ${i.branch}）` : ""}`),
+    "  - 任务分支已经检出好：不要自己 checkout / switch 到别的分支，也不要 cd 到原仓库目录去改代码；",
+    "  - git 的 status / diff / add / commit / push 在这里照常用；但它和原仓库共用同一份分支，所以绝不能在这里创建、重置、移动本地基线分支（git checkout -B / git branch -f / git reset 到基线分支）——会连原仓库的同名分支一起改掉；要基线的内容用 origin/<基线分支>；",
+    "  - 已被原仓库或别的任务检出的分支无法直接 checkout；要基于某个分支 / 提交工作，用 git checkout -b <新分支名> <起点>；",
+    "  - 依赖目录（node_modules、target 等被忽略的文件）不在这里，需要时自己安装。",
+  ].join("\n");
+}

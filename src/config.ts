@@ -269,6 +269,8 @@ export const ConfigSchema = z.object({
           autoStart: z.boolean().optional(),
           /** 群里任何成员 @ 机器人都能提问（访客只读：不能写文件 / 执行命令 / 联网，也不能切模型或清上下文）；不写就是开，写 false 则只有「允许的用户」能在群里用 */
           groupOpen: z.boolean().optional(),
+          /** 群成员（不在「允许的用户」里的人）能不能在绑定了需求的群里指挥机器人改东西（改文件 / 执行命令）：开 = 能（每个动作仍要提问的人在群里回复「确认」）；不写或 false = 只有机器人的主人能改，成员只读。主人本人不受它影响 */
+          guestWrite: z.boolean().optional(),
           /** 绑定了需求的群里，AI 默认怎么回：stream = 先发「处理中」再边做边改、做完改成答案；whole = 做完整条发送。任务里单独设置了就按任务的；不写就是 stream */
           groupReply: z.enum(["stream", "whole"]).optional(),
           /** 群里的进度 / 结果 / 确认用卡片（蓝色处理中 → 绿色完成、带按钮的确认）；不写就是开，写 false 退回纯文字消息 */

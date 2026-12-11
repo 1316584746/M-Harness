@@ -184,3 +184,38 @@ describe("需求群里的提问（SessionManager）", () => {
     }
   });
 });
+
+describe("群成员改动开关（channels.larkCli.guestWrite）", () => {
+  it("关：成员只读不派发；开：绑定的群里成员也派给任务对话（带 guest 标记），没绑定的群仍只读；主人不受影响", async () => {
+    const llm = await startEchoLlm();
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "mh-grp-"));
+    const mkRt = (guestWrite?: boolean) =>
+      new Runtime(parseConfig({ traceDir: path.join(dir, "t"), defaultProvider: "echo", providers: { echo: llm.provider }, channels: { larkCli: { enabled: true, ...(guestWrite === undefined ? {} : { guestWrite }) } } } as never));
+    const run = async (guestWrite: boolean | undefined, over: Partial<IncomingMessage>) => {
+      const dispatched: Array<{ guest?: boolean }> = [];
+      const sm = new SessionManager(mkRt(guestWrite), () => {}, {
+        binding: id => (id === "oc_req" ? bind : undefined),
+        repoPath: () => dir,
+        dispatch: async (_b, m) => (dispatched.push({ guest: m.guest }), true),
+      });
+      await sm.handle({ channel: "feishu-cli", conversationId: "feishu:oc_req", userId: "ou_g", text: "改一下退款", chatId: "oc_req", isGroup: true, reply: async () => {}, ...over });
+      return dispatched;
+    };
+    try {
+      expect(await run(undefined, { guest: true })).toEqual([]);
+      expect(await run(false, { guest: true })).toEqual([]);
+      expect(await run(true, { guest: true })).toEqual([{ guest: true }]);
+      expect(await run(true, { guest: true, chatId: "oc_other", conversationId: "feishu:oc_other" })).toEqual([]);
+      expect((await run(false, {})).length).toBe(1);
+      expect((await run(true, {})).length).toBe(1);
+    } finally {
+      await llm.close();
+    }
+  });
+
+  it("成员改动提示：开关开时不再写「只能读」", () => {
+    const g = groupSystem(bind, true, undefined, true);
+    expect(g).not.toContain("不能改文件");
+    expect(g).toContain("允许群成员指挥");
+  });
+});

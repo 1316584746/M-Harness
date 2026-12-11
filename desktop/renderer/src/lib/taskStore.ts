@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { TodoItemDTO } from "../../../shared/api";
 import { isRunning, type Session } from "./chatStore";
+import type { TaskWorktree } from "./taskDirs";
 
 export interface TaskDoc {
   id: string;
@@ -50,6 +51,8 @@ export interface Task {
   end?: number;
   /** 关联的代码仓库（配置里的名字） */
   repos: string[];
+  /** 每个仓库里这个任务自己的独立工作区（git worktree）：仓库名 → 目录 / 分支。有了就在这里干活，不动仓库原来的目录，任务之间、和你在 IDEA 里的分支互不影响 */
+  worktrees?: Record<string, TaskWorktree>;
   /** 任务上下文（旧版的一段文字）：每次发给 AI 前都会带上 */
   context: string;
   /** 任务上下文文档：一条一条加（链接 / 本机路径 / 文字），发给 AI 前一起带上 */
@@ -174,8 +177,20 @@ export function useTaskStore() {
   /** 只改字段、不算"最近活动"（比如同步需求的最新信息） */
   const quiet = useCallback((id: string, patch: Partial<Task>) => setTasks(ts => ts.map(t => (t.id === id ? { ...t, ...patch } : t))), []);
   const remove = useCallback((id: string) => setTasks(ts => ts.filter(t => t.id !== id)), []);
+  /** 记下 / 清掉任务在某个仓库里的独立工作区（异步建好后回写，所以用函数式更新，不会盖掉期间的别的修改） */
+  const setWorktree = useCallback(
+    (id: string, repo: string, wt: TaskWorktree | undefined) =>
+      setTasks(ts =>
+        ts.map(t => {
+          if (t.id !== id) return t;
+          const { [repo]: _old, ...rest } = t.worktrees ?? {};
+          return { ...t, worktrees: wt ? { ...rest, [repo]: wt } : rest, updated: Date.now() };
+        }),
+      ),
+    [],
+  );
 
-  return { tasks, find, add, update, quiet, remove };
+  return { tasks, find, add, update, quiet, remove, setWorktree };
 }
 
 export type TaskStore = ReturnType<typeof useTaskStore>;

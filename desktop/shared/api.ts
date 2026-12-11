@@ -152,6 +152,19 @@ export interface RepoSyncDTO {
   error?: string;
 }
 
+/** 任务的独立工作区（git worktree） */
+export interface WorktreeDTO {
+  name: string;
+  ok: boolean;
+  path?: string;
+  branch?: string;
+  base?: string;
+  created?: boolean;
+  reused?: boolean;
+  skipped?: string;
+  error?: string;
+}
+
 export interface StartBranchDTO {
   name: string;
   ok: boolean;
@@ -395,6 +408,10 @@ export interface GroupInboundDTO {
   reqId: string;
   taskId: string;
   text: string;
+  /** 发言的是群成员（不是机器人的主人）：只有主人开了「允许群成员改动」才会派到这里 */
+  guest?: boolean;
+  /** 群成员的显示名 */
+  from?: string;
   /** 这条提问之前的群聊记录（给 AI 看的一段数据，不显示在对话记录里） */
   context?: string;
   /** 群里发来的图片（已下载到本机） */
@@ -509,7 +526,8 @@ export interface HarnessApi {
   pickWorkspace(): Promise<string | null>;
   pickFolder(title?: string): Promise<string | null>;
   /** 已登记仓库及其当前状态（分支、未提交改动、领先/落后） */
-  listRepos(): Promise<RepoInfo[]>;
+  /** dirs：仓库名 → 任务独立工作区目录；给了就读那个目录的分支 / 状态 */
+  listRepos(dirs?: Record<string, string>): Promise<RepoInfo[]>;
   /** 这些仓库（配置里的名字）相对 HEAD 的改动行数合计 */
   /** 自动化任务 */
   automationList(): Promise<import("./automation").Automation[]>;
@@ -536,9 +554,13 @@ export interface HarnessApi {
   /** 关联仓库时同步到基线分支最新代码 */
   repoSync(name: string): Promise<RepoSyncDTO>;
   /** 「进行开发」开始前：给每个仓库基于基线分支新建 feature-需求名称-日期 分支并切过去 */
-  repoStartBranch(names: string[], title: string): Promise<StartBranchDTO[]>;
+  repoStartBranch(names: string[], title: string, dirs?: Record<string, string>): Promise<StartBranchDTO[]>;
+  /** 给任务在仓库里建（或复用）独立工作区 + 自己的开发分支，不动仓库原来的目录 */
+  taskWorktree(taskId: string, name: string, title: string): Promise<WorktreeDTO>;
+  /** 任务删除时清掉独立工作区（有未提交改动的会拒绝） */
+  taskWorktreeRemove(items: Array<{ name: string; path: string }>): Promise<Array<{ name: string; ok: boolean; error?: string }>>;
   /** 任务关联仓库的改动：在功能分支上是相对基线分支（base），否则是未提交的改动 */
-  repoDiffStat(names: string[]): Promise<{ added: number; deleted: number; files: number; base?: string }>;
+  repoDiffStat(names: string[], dirs?: Record<string, string>): Promise<{ added: number; deleted: number; files: number; base?: string }>;
   /** 任务的专属文件夹；open=true 时同时在资源管理器里打开，返回路径 */
   taskFolder(id: string, open?: boolean): Promise<string>;
   /** 插件商店数据；refresh=true 时忽略缓存重新拉远程插件源 */

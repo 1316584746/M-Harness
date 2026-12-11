@@ -105,7 +105,7 @@ function Shell({ state, refresh }: { state: AppState; refresh: () => void }) {
           updated: t.updated,
           taskId: t.id,
           title: t.title,
-          briefing: [preamble(t, t.repos.filter(n => repoCfg[n]?.path).map(n => ({ name: n, path: String(repoCfg[n].path) })), state.larkBound), artifacts].filter(Boolean).join("\n\n"),
+          briefing: [preamble(t, t.repos.filter(n => repoCfg[n]?.path).map(n => ({ name: n, path: t.worktrees?.[n]?.path ?? String(repoCfg[n].path) })), state.larkBound), artifacts].filter(Boolean).join("\n\n"),
           repos: t.repos.filter(n => repoCfg[n]?.path),
           reply: t.groupReply ?? "global",
         };
@@ -167,10 +167,10 @@ function Shell({ state, refresh }: { state: AppState; refresh: () => void }) {
       if (isRunning(s)) continue;
       groupQ.current = groupQ.current.filter(q => q !== m);
       const repoCfg = (parseCfg(live.current.cfg)?.repos ?? {}) as Record<string, { path?: string }>;
-      const repos = t.repos.filter(n => repoCfg[n]?.path).map(n => ({ name: n, path: String(repoCfg[n].path) }));
+      const repos = t.repos.filter(n => repoCfg[n]?.path).map(n => ({ name: n, path: t.worktrees?.[n]?.path ?? String(repoCfg[n].path) }));
       const need = s.turns.length === 0 || t.ctxSent !== sigOf(t);
-      const hint = `（这条消息来自飞书（需求群，或你和机器人的单聊里选定了这个任务）：你的回复会原样发回群里，不要向用户提问等待；写文件 / 执行命令会先在群里问群主确认。\n${GROUP_ANSWER_GUIDE}）`;
-      void live.current.send(`[群消息] ${m.text}`, undefined, `${need ? preamble(t, repos, live.current.lark) + "\n\n" : ""}${m.context ? m.context + "\n\n" : ""}${m.text}\n\n${hint}`, { sid: s.id, groupReq: m.reqId, ...(m.images?.length ? { images: m.images } : {}) });
+      const hint = `（这条消息来自飞书（需求群，或你和机器人的单聊里选定了这个任务）：你的回复会原样发回群里，不要向用户提问等待；写文件 / 执行命令会先在群里问发这条消息的人确认。${m.guest ? `（发消息的是群成员「${m.from || "群成员"}」，不是机器人的主人；主人已允许群成员指挥你改动，只做和这个需求有关的事。）` : ""}\n${GROUP_ANSWER_GUIDE}）`;
+      void live.current.send(`${groupTag(m.from, !!m.guest)} ${m.text}`, undefined, `${need ? preamble(t, repos, live.current.lark) + "\n\n" : ""}${m.context ? m.context + "\n\n" : ""}${m.text}\n\n${hint}`, { sid: s.id, groupReq: m.reqId, ...(m.images?.length ? { images: m.images } : {}) });
       tasks.update(t.id, { ctxSent: sigOf(t) });
     }
   }, [groupTick, taskChat.sessions, tasks.tasks]);
@@ -182,7 +182,6 @@ function Shell({ state, refresh }: { state: AppState; refresh: () => void }) {
     const t = setTimeout(() => setFlash(null), 2200);
     return () => clearTimeout(t);
   }, [flash]);
-  const [assistantOpen, setAssistantOpen] = useState(false);
   const [assistantWide, setAssistantWide] = useState(false);
   const [dbFocus, setDbFocus] = useState<DbFocus | null>(null);
   const [dbRun, setDbRun] = useState<DbRunReq | null>(null);
@@ -213,6 +212,17 @@ function Shell({ state, refresh }: { state: AppState; refresh: () => void }) {
   /** 点左上角的图标 / 名字：回首页 */
   const onHomeClick = () => setTab("home");
   const [tab, setTab] = useState("home");
+  /** 右上角的 AI 助手是「哪个页面打开的就只在哪个页面显示」：在数据库页打开，切到别的页面就收起，回来还在 */
+  const [assistantTabs, setAssistantTabs] = useState<string[]>([]);
+  // 任务页每个任务算一个页面：在这个任务里打开的助手，切到别的任务就不再显示
+  const pageKey = tab === "task" ? `task:${activeTask ?? ""}` : tab;
+  const assistantOpen = assistantTabs.includes(pageKey);
+  const setAssistantOpen = (f: boolean | ((o: boolean) => boolean)) =>
+    setAssistantTabs(ts => {
+      const cur = ts.includes(pageKey);
+      const next = typeof f === "function" ? f(cur) : f;
+      return next === cur ? ts : next ? [...ts, pageKey] : ts.filter(x => x !== pageKey);
+    });
   /** 右侧助手当前用哪一套对话：数据库页用数据库页自己的，其余页面用通用的（互不串） */
   const assistant = tab === "database" ? dbAssistant : generalAssistant;
   const [dbMounted, setDbMounted] = useState(false);
@@ -333,7 +343,7 @@ function Shell({ state, refresh }: { state: AppState; refresh: () => void }) {
   const taskFromItem = (item: TaskSeed, open = false) => {
     let t = tasks.find(item.source, item.id);
     if (!t) {
-      const sid = taskChat.newChat(undefined, { title: item.title });
+      const sid = taskChat.newChat(undefined, { title: item.title, bare: true });
       t = tasks.add(item, sid);
     } else {
       tasks.quiet(t.id, { title: item.title, node: item.node, sub: item.sub, url: item.url, projectKey: item.projectKey ?? t.projectKey, start: item.start, end: item.end, done: false });
@@ -343,7 +353,12 @@ function Shell({ state, refresh }: { state: AppState; refresh: () => void }) {
   };
   const removeTask = (id: string) => {
     const t = tasks.tasks.find(x => x.id === id);
-    if (t) taskChat.remove(t.sessionId);
+    if (t) {
+      taskChat.remove(t.sessionId);
+      // 清掉它的独立工作区目录（有没提交的改动 git 会拒绝，那就留着；分支一直保留）
+      const wts = Object.entries(t.worktrees ?? {}).map(([name, w]) => ({ name, path: w.path }));
+      if (wts.length) void api.taskWorktreeRemove(wts).catch(() => {});
+    }
     tasks.remove(id);
     if (activeTask === id) {
       setActiveTask(null);
@@ -372,7 +387,8 @@ function Shell({ state, refresh }: { state: AppState; refresh: () => void }) {
     };
     window.addEventListener("keydown", h);
     return () => window.removeEventListener("keydown", h);
-  }, []);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [tab]);
 
   /** 底部 Dock：只放主要页面和设置；助手 / 缺陷 / 自动化 / 回放 / 主题这些小工具收在底部状态栏右侧 */
   const dockGroups: DockItem[][] = [

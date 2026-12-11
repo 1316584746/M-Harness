@@ -83,15 +83,17 @@ export function replyBody(r: { reason: string; text?: string; error?: string }):
 }
 
 /** 群里这一轮的系统提示：围绕绑定的需求回答；访客只读，主人改动要确认 */
-export function groupSystem(b: TaskGroupBinding, guest: boolean, base?: string): string {
+export function groupSystem(b: TaskGroupBinding, guest: boolean, base?: string, memberWrite = false): string {
   const rules = [
     "你现在在飞书需求群里，这个群绑定了下面这个需求任务。群成员的提问请围绕它回答。",
     b.briefing,
     GROUP_ANSWER_GUIDE,
     "- 查代码只用上面关联的仓库。",
-    guest
-      ? "- 现在提问的是群成员：你只能读，不能改文件、不能执行命令；对方要你改代码时，告诉他需要机器人的主人来发起。"
-      : "- 现在说话的是机器人的主人：要改代码时，先用一两句话说清楚要改什么，再动手；每个写文件 / 执行命令的动作都会让主人在群里回复「确认」后才执行，被取消就不要再重试同一个动作。",
+    guest && memberWrite
+      ? "- 现在提问的是群成员（机器人的主人已经允许群成员指挥你改动）：可以按他的要求改代码、执行命令；要改时先用一两句话说清楚要改什么，再动手；每个写文件 / 执行命令的动作都会让提问的人在群里回复「确认」后才执行，被取消就不要再重试同一个动作。只做和这个需求、关联仓库有关的事。"
+      : guest
+        ? "- 现在提问的是群成员：你只能读，不能改文件、不能执行命令；对方要你改代码时，告诉他需要机器人的主人来发起。"
+        : "- 现在说话的是机器人的主人：要改代码时，先用一两句话说清楚要改什么，再动手；每个写文件 / 执行命令的动作都会让主人在群里回复「确认」后才执行，被取消就不要再重试同一个动作。",
   ];
   return [base, rules.join("\n")].filter(Boolean).join("\n\n");
 }

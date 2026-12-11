@@ -487,6 +487,16 @@ try {
   await ev(click("assistant-close"));
   await until(`!document.querySelector('[data-testid="assistant-panel"]')`);
   ok("可以关闭助手面板", true);
+  // 助手面板只在打开它的页面显示：切到别的页面就收起，回来还在
+  await ev(click("nav-assistant"));
+  await until(`document.querySelector('[data-testid="assistant-panel"]')`);
+  await ev(click("nav-workbench"));
+  await until(`document.querySelector('[data-testid="workbench"]') && !document.querySelector('[data-testid="workbench"]').closest('[hidden]')`);
+  ok("在别的页面打开的助手面板，切到另一个页面就不再显示", await ev(`!document.querySelector('[data-testid="assistant-panel"]') && !document.querySelector('[data-testid="nav-assistant"]').classList.contains('on')`));
+  await ev(click("nav-chat"));
+  await until(`document.querySelector('[data-testid="assistant-panel"]')`);
+  await ev(click("assistant-close"));
+  await until(`!document.querySelector('[data-testid="assistant-panel"]')`);
 
   // 模型选择器：缺 Key 的 provider 标记为不可用
   await ev(click("provider-trigger"));
@@ -1333,7 +1343,15 @@ else { console.error("unknown"); process.exit(2); }`,
   await until(`document.querySelector('[data-testid="task-repo"]')`);
   await until(`!document.querySelector('[data-testid="task-repo-syncing"]')`, 20000);
   await sleep(500);
-  ok("可以关联代码仓库，显示仓库名和当前分支", await ev(`(() => { const t = document.querySelector('[data-testid="task-repo"]').innerText; return t.includes('demo') && t.includes('main'); })()`));
+  ok("可以关联代码仓库，显示仓库名和这个任务自己的开发分支", await ev(`(() => { const t = document.querySelector('[data-testid="task-repo"]').innerText; return t.includes('demo') && t.includes('feature-飞书排期A-'); })()`));
+  // 每个任务一个独立工作区：关联时在数据目录里建 worktree + 自己的分支，仓库原来的目录（你在 IDEA 里用的）不动
+  const wt = await ev(`document.querySelector('[data-testid="task-repo"]').title.replace('这个任务的独立工作区：', '')`);
+  const gw = (...a) => spawnSync("git", ["-c", "user.name=t", "-c", "user.email=t@t", ...a], { cwd: wt });
+  const feat = gw("branch", "--show-current").stdout.toString().trim();
+  ok("关联仓库给任务建了独立工作区：自己的 feature 分支，仓库原目录仍在 main、里面的改动没被动", (await ev(`document.querySelector('[data-testid="task-repo"]').dataset.isolated`)) === "1" && wt !== demoRepo && fs.existsSync(wt) && /^feature-飞书排期A-\d{8}$/.test(feat) && g("branch", "--show-current").stdout.toString().trim() === "main" && fs.existsSync(path.join(demoRepo, "dirty.txt")) && gw("status", "--porcelain").stdout.toString().trim() === "");
+  fs.appendFileSync(path.join(wt, "README.md"), "line a\nline b\n");
+  fs.writeFileSync(path.join(wt, "dirty.txt"), "x");
+  fs.writeFileSync(path.join(wt, "AGENTS.md"), "y");
   ok("同步成功不再弹提示文案（分支名就在标签上），同步结束后也没有转圈", await ev(`!document.querySelector('[data-testid="task-repo-notes"]') && !document.querySelector('[data-testid="task-repo-syncing"]')`));
   ok("仓库标签是一行：仓库名不换行，分支名是小标签", await ev(`(() => { const c = document.querySelector('[data-testid="task-repo"]'); return c.getBoundingClientRect().height < 34 && c.querySelector('b').getBoundingClientRect().height < 22 && !!c.querySelector('[data-testid="task-repo-branch"]'); })()`));
   await shot("0m-task-repo-chip");
@@ -1347,18 +1365,15 @@ else { console.error("unknown"); process.exit(2); }`,
   await shot("0m-task-repo-branch-menu");
   await ev(click("branch-side-x"));
   await until(`document.querySelector('[data-testid="task-repo-branch"]').innerText.includes('side-x')`);
-  ok("选中别的分支后真的切过去了", g("branch", "--show-current").stdout.toString().trim() === "side-x");
+  ok("选中别的分支后真的在任务的工作区里切过去了（仓库原目录不动）", gw("branch", "--show-current").stdout.toString().trim() === "side-x" && g("branch", "--show-current").stdout.toString().trim() === "main");
   await ev(click("task-repo-branch"));
-  await until(`document.querySelector('[data-testid="branch-main"]')`);
-  await ev(click("branch-main"));
-  await until(`document.querySelector('[data-testid="task-repo-branch"]').innerText.includes('main')`);
-  ok("切回 main", g("branch", "--show-current").stdout.toString().trim() === "main");
-  // 「进行开发」前：基于基线分支新建 feature-需求名称-日期（这里直接调同一个接口，避免多发一轮对话影响后面的检查）
-  const sb = await ev(`window.harness.repoStartBranch(['demo'], '飞书排期A')`);
-  const feat = g("branch", "--show-current").stdout.toString().trim();
-  ok("进行开发前基于基线分支新建 feature-需求名称-日期 并切过去", sb?.[0]?.ok === true && sb[0].created === true && sb[0].base === "main" && /^feature-飞书排期A-\d{8}$/.test(feat) && sb[0].branch === feat);
-  g("switch", "main");
-  g("branch", "-D", feat);
+  await until(`document.querySelector('[data-testid="branch-${feat}"]')`);
+  await ev(click(`branch-${feat}`));
+  await until(`document.querySelector('[data-testid="task-repo-branch"]').innerText.includes('${feat}')`);
+  ok("切回任务自己的开发分支", gw("branch", "--show-current").stdout.toString().trim() === feat);
+  // 「进行开发」前：任务已经有自己的分支和工作区，不再去动任何目录（这里直接调同一个接口，避免多发一轮对话影响后面的检查）
+  const sb = await ev(`window.harness.repoStartBranch(['demo'], '飞书排期A', { demo: ${JSON.stringify(wt)} })`);
+  ok("进行开发前：任务已有独立分支，直接沿用，仓库原目录仍在 main", sb?.[0]?.ok === true && sb[0].reused === true && sb[0].branch === feat && g("branch", "--show-current").stdout.toString().trim() === "main");
   await until(`document.querySelector('[data-testid="task-diff"]').innerText.includes('+4')`);
   ok("改动统计的是关联仓库相对基线分支的新增 / 删除行数（README 改了 2 行 + 两个未跟踪文件各 1 行 = +4，含未提交的）", await ev(`document.querySelector('[data-testid="task-diff"]').innerText.includes('+4')`));
   await ev(click("task-ctx-btn"));
@@ -2245,6 +2260,27 @@ else { console.error("unknown"); process.exit(2); }`,
       await until(`document.querySelector('[data-testid="db-query-view"]:not([hidden]) [data-testid="qv-count"]')`);
       ok("运行查询：结果表格 + 行数", (await ev(`document.querySelector('[data-testid="db-query-view"]:not([hidden]) [data-testid="qv-count"]').innerText.startsWith('3 行') && document.querySelectorAll('[data-testid="db-query-view"]:not([hidden]) [data-testid="qv-grid"] tbody tr').length === 3`)));
       await shot("0s-db-query");
+      // 查询结果里直接改值：单表、原样字段的 SELECT，双击改 → 提交 → 写进库并刷新
+      const qvv = s => `document.querySelector('[data-testid="db-query-view"]:not([hidden]) ${s}')`;
+      await until(`${qvv('[data-testid="qv-editable"]')}`);
+      const qcell = (r, c) => qvv(`[data-testid="qv-grid"] tbody tr:nth-child(${r}) td:nth-child(${c + 2})`);
+      const before = await rows("select name from wb_t where id = 1");
+      await dbl(qcell(1, 1));
+      await typeCell("QV-EDIT");
+      await until(qvv('[data-testid="qv-pending"]'));
+      ok("查询结果里改一格：出现「待提交」条，库里还没变", (await ev(`${qcell(1, 1)}.classList.contains('changed')`)) && (await rows("select name from wb_t where id = 1")) === before);
+      await ev(`${qvv('[data-testid="qv-commit"]')}.click()`);
+      await until(`!${qvv('[data-testid="qv-pending"]')} && ${qcell(1, 1)}.innerText.trim() === 'QV-EDIT'`);
+      ok("提交后写进库，结果表格自动刷新", (await rows("select name from wb_t where id = 1")) === '[["QV-EDIT"]]');
+      await ev(`window.harness.dbQuery({ connectionId: ${JSON.stringify(dTest)}, sql: ${JSON.stringify(`update wb_t set name = '${JSON.parse(before)[0][0]}' where id = 1`)} }).then(() => true)`);
+      // 带别名 / 函数的结果不能改：改了写回哪个字段说不清
+      await ev(setVal(qin, "SELECT id, name AS n FROM public.wb_t ORDER BY id;\n", "HTMLTextAreaElement", "input"));
+      await ev(`${qvv('[data-testid="qv-run"]')}.click(); true`);
+      await until(`${qvv('[data-testid="qv-grid"] tbody tr')}`);
+      ok("带别名的查询结果不能改", await ev(`!${qvv('[data-testid="qv-editable"]')} && !${qvv('[data-testid="qv-grid"] td.editable')}`));
+      await ev(setVal(qin, 'SELECT "id", name\nFROM public.wb_t\nWHERE id >= 1 -- 全部\nORDER BY id;\n', "HTMLTextAreaElement", "input"));
+      await ev(`${qvv('[data-testid="qv-run"]')}.click(); true`);
+      await until(`${qvv('[data-testid="qv-editable"]')}`);
       // 选中一段 SQL 再运行：只运行选中的那一段（外层是 DELETE 也一样，这里用 SELECT 外套一层）
       const selSql = "select * from wb_t where id in (\n  select id from wb_t where id > 1\n);\n";
       const selPart = "select id from wb_t where id > 1";
