@@ -75,7 +75,8 @@ function KeyAccounts({
     load();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [type, baseURL]);
-  // 登录（校验）成功：按厂商记下 Key + 用户名，列表刷新
+  // 仅在「当前 Key 的校验结果刚变为 ok」时记入；不能把 apiKey 放进依赖——
+  // 下拉换 Key 后首帧父组件 probe 仍是上一把的 ok，会把新 Key 记成旧账号的姓名。
   useEffect(() => {
     if (probe.status !== "ok" || !probe.res?.ok || apiKey.trim().length < 8) return;
     const u = probe.res.user ?? {};
@@ -90,7 +91,8 @@ function KeyAccounts({
       })
       .then(setList)
       .catch(() => {});
-  }, [probe.status, probe.res?.ok, probe.res?.user?.name, probe.res?.user?.email, probe.res?.user?.keyName, apiKey, type, baseURL]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- 见上：只跟 probe 结果走
+  }, [probe.status, probe.res]);
 
   if (!list.length) return null;
   const options = list.map(a => ({ value: a.apiKey, label: accountLabel(a), hint: a.email && a.name ? a.email : undefined }));
