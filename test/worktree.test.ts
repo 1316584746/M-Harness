@@ -41,6 +41,46 @@ describe("ensureWorktree：每个任务一个独立工作区", () => {
   });
   const dirOf = (id: string) => path.join(root, "worktrees", id, "repo");
 
+  it("老任务迁移（adopt）：开发分支正被仓库目录检出 → 分支和没提交的改动（含新文件）搬进工作区，仓库目录退回基线", async () => {
+    git(work, "switch", "-c", "feature-导出报表-20261120");
+    commit(work, "done.txt", "已提交\n");
+    fs.writeFileSync(path.join(work, "a.txt"), "改过的\n");
+    fs.writeFileSync(path.join(work, "new.txt"), "新文件\n");
+
+    const r = await ensureWorktree(work, dirOf("t1"), "release", "导出报表", { now: DAY, adopt: true });
+    expect(r).toMatchObject({ ok: true, branch: "feature-导出报表-20261120", reused: true });
+    expect(r.skipped).toBeUndefined();
+    const wt = dirOf("t1");
+    expect(git(wt, "branch", "--show-current")).toBe("feature-导出报表-20261120");
+    expect(fs.readFileSync(path.join(wt, "done.txt"), "utf8").replace(/\r/g, "")).toBe("已提交\n");
+    expect(fs.readFileSync(path.join(wt, "a.txt"), "utf8").replace(/\r/g, "")).toBe("改过的\n");
+    expect(fs.readFileSync(path.join(wt, "new.txt"), "utf8").replace(/\r/g, "")).toBe("新文件\n");
+    // 仓库目录：回到基线分支、干干净净、没有残留 stash
+    expect(git(work, "branch", "--show-current")).toBe("release");
+    expect(git(work, "status", "--porcelain")).toBe("");
+    expect(git(work, "stash", "list")).toBe("");
+  });
+
+  it("老任务迁移：分支没人检出 → 直接在工作区检出它；找不到任务的分支 → 照常新建", async () => {
+    git(work, "switch", "-c", "feature-导出报表-20261120");
+    commit(work, "done.txt", "已提交\n");
+    git(work, "switch", "release");
+    const r = await ensureWorktree(work, dirOf("t1"), "release", "导出报表", { now: DAY, adopt: true });
+    expect(r).toMatchObject({ ok: true, branch: "feature-导出报表-20261120", reused: true });
+    expect(fs.existsSync(path.join(dirOf("t1"), "done.txt"))).toBe(true);
+
+    const f = await ensureWorktree(work, dirOf("t2"), "release", "别的需求", { now: DAY, adopt: true });
+    expect(f).toMatchObject({ ok: true, branch: "feature-别的需求-20261123", created: true });
+  });
+
+  it("老任务迁移：别的需求的分支不会被误搬", async () => {
+    git(work, "switch", "-c", "feature-别的需求-20261120");
+    fs.writeFileSync(path.join(work, "wip.txt"), "别人的改动");
+    const r = await ensureWorktree(work, dirOf("t1"), "release", "导出报表", { now: DAY, adopt: true });
+    expect(r.branch).toBe("feature-导出报表-20261123");
+    expect(git(work, "branch", "--show-current")).toBe("feature-别的需求-20261120");
+    expect(fs.existsSync(path.join(work, "wip.txt"))).toBe(true);
+  });
   it("基于远端最新的基线分支新建 feature 分支 + 目录；仓库原来的目录一点不动", async () => {
     commit(other, "b.txt", "new\n");
     git(other, "push", "origin", "HEAD:release");

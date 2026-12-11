@@ -556,7 +556,8 @@ export interface HarnessApi {
   /** 「进行开发」开始前：给每个仓库基于基线分支新建 feature-需求名称-日期 分支并切过去 */
   repoStartBranch(names: string[], title: string, dirs?: Record<string, string>): Promise<StartBranchDTO[]>;
   /** 给任务在仓库里建（或复用）独立工作区 + 自己的开发分支，不动仓库原来的目录 */
-  taskWorktree(taskId: string, name: string, title: string): Promise<WorktreeDTO>;
+  /** adopt：老任务迁移——任务自己的开发分支和没提交的改动搬进独立工作区，而不是另起新分支 */
+  taskWorktree(taskId: string, name: string, title: string, adopt?: boolean): Promise<WorktreeDTO>;
   /** 任务删除时清掉独立工作区（有未提交改动的会拒绝） */
   taskWorktreeRemove(items: Array<{ name: string; path: string }>): Promise<Array<{ name: string; ok: boolean; error?: string }>>;
   /** 任务关联仓库的改动：在功能分支上是相对基线分支（base），否则是未提交的改动 */

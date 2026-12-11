@@ -321,12 +321,13 @@ export class Backend {
   }
 
   /** 给任务在这个仓库里建（或复用）独立工作区 + 自己的开发分支；不动仓库原来的目录（不切分支、不 stash、不 pull） */
-  async taskWorktree(taskId: string, name: string, title: string): Promise<WorktreeDTO> {
+  async taskWorktree(taskId: string, name: string, title: string, adopt = false): Promise<WorktreeDTO> {
     const r = this.config.repos[name];
     if (!r) return { name, ok: false, error: "没有登记过这个仓库" };
     const res = await ensureWorktree(this.resolve(r.path), this.taskWorktreeDir(taskId, name), r.branches?.base, title, {
       env: r.url ? authEnvFor(r.url, this.config.gitHosts) : undefined,
       detach: !!r.readOnly,
+      adopt,
     });
     return { name, ...res };
   }

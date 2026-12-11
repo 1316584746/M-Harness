@@ -9187,3 +9187,24 @@ button.ft-row.tool:not(.can):hover{background:none}
   border-radius: 9px;
   opacity: 0.85;
 }
+
+/* 数据表格：日期 / 时间选择弹层 */
+.dtp { position: fixed; z-index: 200; width: 232px; padding: 8px; background: var(--surface); border: 1px solid var(--border-strong); border-radius: 10px; box-shadow: 0 8px 28px rgba(0, 0, 0, 0.28); font-family: var(--font); font-size: 12.5px; color: var(--text); outline: none; }
+.dtp-head { display: flex; align-items: center; justify-content: space-between; padding: 0 2px 6px; font-weight: 600; }
+.dtp-head button { width: 24px; height: 24px; border: 0; border-radius: 6px; background: transparent; color: var(--text-2); font-size: 16px; line-height: 1; }
+.dtp-head button:hover { background: var(--surface-2); color: var(--text); }
+.dtp-grid { display: grid; grid-template-columns: repeat(7, 1fr); gap: 2px; }
+.dtp-wk { text-align: center; color: var(--text-3); font-size: 11px; padding: 2px 0; }
+.dtp-day { height: 26px; border: 0; border-radius: 6px; background: transparent; color: var(--text); font-size: 12px; padding: 0; }
+.dtp-day.out { color: var(--text-3); opacity: 0.55; }
+.dtp-day:hover { background: var(--surface-2); }
+.dtp-day.on { background: var(--accent); color: var(--accent-text); opacity: 1; }
+.dtp-time { display: flex; align-items: center; justify-content: center; gap: 4px; margin-top: 8px; padding-top: 8px; border-top: 1px solid var(--border); }
+.dtp-time input { width: 52px; height: 26px; text-align: center; border: 1px solid var(--border-strong); border-radius: 6px; background: var(--surface-2); color: var(--text); outline: none; padding: 0 2px; font-family: var(--mono); outline-offset: 0; }
+.dtp-time input:focus { border-color: var(--accent); }
+.dtp-foot { display: flex; align-items: center; gap: 8px; margin-top: 8px; }
+.dtp-foot button { height: 26px; padding: 0 10px; border: 1px solid var(--border-strong); border-radius: 6px; background: var(--surface-2); color: var(--text-2); font-size: 12px; }
+.dtp-foot button:hover { color: var(--text); }
+.dtp-foot button.primary { background: var(--accent); border-color: var(--accent); color: var(--accent-text); }
+.dtp-preview { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--text-3); font-family: var(--mono); font-size: 11px; text-align: center; }
+.dg-edit .dtp input { margin: 0; }

@@ -216,7 +216,7 @@ function registerIpc() {
   ipcMain.handle("image:data-url", (_e, p: string) => backend.imageDataUrl(String(p ?? "")));
   const dirMap = (v: unknown): Record<string, string> | undefined => (v && typeof v === "object" ? Object.fromEntries(Object.entries(v as Record<string, unknown>).filter(([, d]) => typeof d === "string" && d).map(([k, d]) => [k, String(d)])) : undefined);
   ipcMain.handle("repo:list", (_e, dirs: unknown) => backend.listRepos(dirMap(dirs)));
-  ipcMain.handle("repo:worktree", (_e, taskId: string, name: string, title: string) => backend.taskWorktree(String(taskId), String(name), String(title ?? "")));
+  ipcMain.handle("repo:worktree", (_e, taskId: string, name: string, title: string, adopt?: boolean) => backend.taskWorktree(String(taskId), String(name), String(title ?? ""), !!adopt));
   ipcMain.handle("repo:worktree-remove", (_e, items: unknown) =>
     backend.taskWorktreeRemove(Array.isArray(items) ? items.map(i => ({ name: String(i?.name ?? ""), path: String(i?.path ?? "") })) : []),
   );

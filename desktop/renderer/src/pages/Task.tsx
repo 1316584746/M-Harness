@@ -329,9 +329,9 @@ export function TaskPage({
    * 给这个任务在仓库里建独立工作区（git worktree）+ 自己的开发分支：基于基线分支最新代码，放在应用自己的数据目录里。
    * 不动仓库原来的目录——不切分支、不 stash、不 pull——所以你在 IDEA 里切分支不影响任务，任务之间也互不影响。
    */
-  const syncRepo = async (name: string) => {
+  const syncRepo = async (name: string, adopt = false) => {
     setSyncing(s => new Set([...s, name]));
-    const r = await api.taskWorktree(task.id, name, task.title).catch((e): WorktreeDTO => ({ name, ok: false, error: e instanceof Error ? e.message : String(e) }));
+    const r = await api.taskWorktree(task.id, name, task.title, adopt).catch((e): WorktreeDTO => ({ name, ok: false, error: e instanceof Error ? e.message : String(e) }));
     if (r.ok && r.path) tasks.setWorktree(task.id, name, { path: r.path, ...(r.branch ? { branch: r.branch } : {}) });
     setSyncing(s => new Set([...s].filter(n => n !== name)));
     setSyncRes(m => ({
@@ -344,11 +344,22 @@ export function TaskPage({
   const setTaskRepos = (names: string[]) => {
     const added = names.filter(n => !task.repos.includes(n));
     tasks.update(task.id, { repos: names });
-    for (const n of added) if (!task.worktrees?.[n]) void syncRepo(n);
+    for (const n of added) if (!task.worktrees?.[n]) (adopted.current.add(`${task.id}:${n}`), void syncRepo(n));
   };
-  const isolate = (name: string) => {
-    if (window.confirm(`给这个任务单独建一个「${name}」的工作区？\n\n会基于基线分支新建这个任务自己的分支，放在应用的数据目录里；之后分支、改动、AI 干活都在那里，不再用仓库原来的目录。\n仓库原来目录里已有的分支和改动不会被动，也不会带过去。`)) void syncRepo(name);
-  };
+  // 老任务（以前直接在仓库目录里开发的）：打开任务时自动搬进独立工作区——任务自己的开发分支和没提交的改动一起带过去；AI 正在干活时先不动，等它停了再来
+  const adopted = useRef(new Set<string>());
+  useEffect(() => {
+    if (running) return;
+    for (const n of task.repos) {
+      const r = repos.find(x => x.name === n);
+      if (!r) continue;
+      const key = `${task.id}:${r.name}`;
+      if (!r.status.exists || task.worktrees?.[r.name] || syncing.has(r.name) || adopted.current.has(key)) continue;
+      adopted.current.add(key);
+      void syncRepo(r.name, true);
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [running, repos.map(r => `${r.name}:${r.status.exists}`).join(","), task.repos.join(","), task.id, task.worktrees]);
   // 对话的工作区跟着第一个关联仓库走（有独立工作区就是它）；正在建工作区的先不动，免得 AI 先在仓库原目录里开工
   const wsWant = task.repos.map(n => repos.find(r => r.name === n)).find(r => r && r.path && r.status.exists && !syncing.has(r.name))?.path;
   useEffect(() => {
@@ -541,9 +552,9 @@ export function TaskPage({
                   <Icon name="folder" size={12} />
                 </button>
               )}
-              {r.status.exists && !dirs[r.name] && !syncing.has(r.name) && (
-                <button className="repo-iso" data-testid="task-repo-isolate" title="现在和别的任务、和你在 IDEA 里打开的是同一个目录，切分支会互相影响。点这里给这个任务单独建一个工作区和分支" onClick={() => isolate(r.name)}>
-                  独立
+              {r.status.exists && !dirs[r.name] && !syncing.has(r.name) && syncRes[r.name]?.ok === false && (
+                <button className="repo-iso" data-testid="task-repo-isolate" title={`没能自动建独立工作区（${syncRes[r.name]?.error ?? "未知原因"}）。点这里重试`} onClick={() => void syncRepo(r.name, true)}>
+                  重试独立
                 </button>
               )}
               <button aria-label="取消关联" onClick={() => setTaskRepos(task.repos.filter(n => n !== r.name))}>

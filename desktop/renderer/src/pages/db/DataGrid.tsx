@@ -1,5 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { Icon } from "../../components/Icon";
+import { DateTimePicker } from "../../components/DateTimePicker";
+import { dtKind, formatDt, parseDt } from "../../lib/dateTimeEdit";
 import { cellText, isNull } from "../../lib/sqlText";
 
 export interface GridCol {
@@ -78,6 +80,8 @@ export function DataGrid({
   const [editing, setEditing0] = useState<Ed | null>(null);
   /** 提交时读这份：点「NULL」按钮后输入框被拆掉，不能再因为失焦又提交一次 */
   const edRef = useRef<Ed | null>(null);
+  /** 正在编辑的输入框：日期时间选择弹层贴着它弹出来 */
+  const [edInput, setEdInput] = useState<HTMLInputElement | null>(null);
   const setEditing = (e: Ed | null) => {
     edRef.current = e;
     setEditing0(e);
@@ -168,17 +172,27 @@ export function DataGrid({
                       onDoubleClick={() => editable && setEditing({ r, c: ci, text: unset || isNull(v) ? "" : cellText(v), nul: false })}
                     >
                       {isEd ? (
-                        <span className="dg-edit">
-                          <input
-                            autoFocus
-                            value={editing.text}
-                            onChange={e => setEditing({ ...editing, text: e.target.value, nul: false })}
-                            onKeyDown={e => {
-                              if (e.key === "Enter") commit();
-                              else if (e.key === "Escape") setEditing(null);
-                            }}
-                            onBlur={() => commit()}
-                          />
+                        <span
+                          className="dg-edit"
+                          onKeyDown={e => {
+                            if (e.key === "Enter") commit();
+                            else if (e.key === "Escape") setEditing(null);
+                          }}
+                          onBlur={e => {
+                            // 焦点还在这个格子里（输入框 / 日期选择弹层 / NULL 按钮）就不算失焦
+                            if (!e.currentTarget.contains(e.relatedTarget as Node | null)) commit();
+                          }}
+                        >
+                          <input ref={setEdInput} autoFocus value={editing.text} onChange={e => setEditing({ ...editing, text: e.target.value, nul: false })} />
+                          {dtKind(c.type) && (
+                            <DateTimePicker
+                              kind={dtKind(c.type)!}
+                              value={editing.nul ? undefined : parseDt(editing.text, dtKind(c.type)!)}
+                              anchor={edInput}
+                              onChange={dt => setEditing({ r: editing.r, c: editing.c, text: formatDt(dt, dtKind(c.type)!), nul: false })}
+                              onDone={() => commit()}
+                            />
+                          )}
                           <button className="dg-null" title="设为 NULL" onMouseDown={e => (e.preventDefault(), commit(true))}>
                             NULL
                           </button>

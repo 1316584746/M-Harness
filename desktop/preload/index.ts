@@ -32,7 +32,7 @@ const api: HarnessApi = {
   onDefectsOpen: cb => on<[]>("defects:open", () => cb()),
   repoSync: name => ipcRenderer.invoke("repo:sync", name),
   repoStartBranch: (names, title, dirs) => ipcRenderer.invoke("repo:start-branch", names, title, dirs),
-  taskWorktree: (taskId, name, title) => ipcRenderer.invoke("repo:worktree", taskId, name, title),
+  taskWorktree: (taskId, name, title, adopt) => ipcRenderer.invoke("repo:worktree", taskId, name, title, adopt),
   taskWorktreeRemove: items => ipcRenderer.invoke("repo:worktree-remove", items),
   repoDiffStat: (names, dirs) => ipcRenderer.invoke("repo:diffstat", names, dirs),
   taskFolder: (id, open) => ipcRenderer.invoke("task:folder", id, open),

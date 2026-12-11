@@ -43,6 +43,63 @@ async function listWorktrees(repoDir: string): Promise<Array<{ dir: string; bran
 }
 
 /**
+ * 老任务迁移：这个任务自己的开发分支（feature-需求名称-*）已经存在时，让独立工作区直接用它，而不是另起一个新分支。
+ * - 分支没人占用（没被仓库目录或别的工作区检出）：直接在新目录里检出它；
+ * - 分支正被仓库目录检出（任务的代码和没提交的改动都在那里）：把没提交的改动（含新文件）暂存，仓库目录退回基线分支
+ *   （没有本地基线就脱离到当前提交），在新目录里检出这个分支，再把暂存的改动放回去——代码和改动原样搬过去，一样不丢；
+ *   中途哪一步失败都会还原仓库目录。
+ * 找不到这个任务的分支就返回 undefined，由调用方照常新建。
+ */
+async function adoptBranch(repoDir: string, taskDir: string, base: string, title: string): Promise<WorktreeResult | undefined> {
+  const prefix = featureBranchName(title).replace(/\d{8}$/, "");
+  const refs = await runGit(["for-each-ref", "--format=%(refname:short)", "--sort=-committerdate", `refs/heads/${prefix}*`], repoDir, undefined, 20);
+  const mine = refs.out.split(/\r?\n/).map(s => s.trim()).filter(Boolean);
+  if (!mine.length) return undefined;
+  const wts = await listWorktrees(repoDir);
+  const main = wts[0];
+  const inMain = main?.branch && mine.includes(main.branch) ? main.branch : undefined;
+  const usedElsewhere = new Set(wts.slice(1).map(w => w.branch).filter((b): b is string => !!b));
+  const free = mine.find(b => b !== inMain && !usedElsewhere.has(b));
+  const branch = inMain ?? free;
+  if (!branch) return undefined;
+  fs.mkdirSync(path.dirname(taskDir), { recursive: true });
+  const add = () => runGit(["worktree", "add", taskDir, branch], repoDir, undefined, 120);
+  if (!inMain) {
+    const r = await add();
+    return r.code === 0 ? { ok: true, path: path.resolve(taskDir), branch, base, created: true, reused: true } : undefined;
+  }
+
+  const st = await repoStatus(repoDir);
+  const dirty = st.changed > 0;
+  const stashMsg = `m-harness-adopt-${Date.now()}`;
+  if (dirty) {
+    const s = await runGit(["stash", "push", "-u", "-m", stashMsg], repoDir, undefined, 120);
+    if (s.code !== 0) return { ok: false, base, error: `没能暂存仓库目录里没提交的改动，没有动它：${last(s.err || s.out)}` };
+  }
+  const restore = async () => {
+    await runGit(["switch", branch], repoDir, undefined, 60);
+    if (dirty) await runGit(["stash", "pop"], repoDir, undefined, 120);
+  };
+  const hasLocalBase = (await runGit(["rev-parse", "--verify", "--quiet", `refs/heads/${base}`], repoDir, undefined, 15)).code === 0;
+  const off = await runGit(hasLocalBase ? ["switch", base] : ["switch", "--detach"], repoDir, undefined, 60);
+  if (off.code !== 0) {
+    await restore();
+    return { ok: false, base, error: `没能让仓库目录让出分支 ${branch}：${last(off.err || off.out)}（已原样还原）` };
+  }
+  const r = await add();
+  if (r.code !== 0) {
+    await restore();
+    return { ok: false, base, error: `创建工作区失败：${last(r.err || r.out)}（仓库目录已原样还原）` };
+  }
+  let skipped: string | undefined;
+  if (dirty) {
+    const pop = await runGit(["stash", "pop"], taskDir, undefined, 120);
+    if (pop.code !== 0) skipped = `没提交的改动没能自动放回，还在暂存里（git stash list 里的 ${stashMsg}）：${last(pop.err || pop.out)}`;
+  }
+  return { ok: true, path: path.resolve(taskDir), branch, base, created: true, reused: true, skipped };
+}
+
+/**
  * 保证这个任务在 taskDir 有一个独立工作区：
  * - 已经有了就直接用（不动里面的任何东西）；
  * - 没有就基于基线分支最新的代码（优先 origin/<基线>）新建：feature-需求名称-日期 分支 + 工作区目录；
@@ -55,7 +112,7 @@ export async function ensureWorktree(
   taskDir: string,
   configuredBase: string | undefined,
   title: string,
-  opts: { signal?: AbortSignal; env?: Record<string, string>; now?: Date; detach?: boolean } = {},
+  opts: { signal?: AbortSignal; env?: Record<string, string>; now?: Date; detach?: boolean; adopt?: boolean } = {},
 ): Promise<WorktreeResult> {
   const st = await repoStatus(repoDir);
   if (!st.exists) return { ok: false, error: "仓库目录不存在" };
@@ -72,6 +129,12 @@ export async function ensureWorktree(
 
   const base = await detectBaseBranch(repoDir, configuredBase);
   if (!base) return { ok: false, error: "没有找到基线分支（可以在设置里给这个仓库填基线分支）" };
+
+  // 老任务（以前直接在仓库目录里开发的）：把它自己的开发分支和没提交的改动搬进独立工作区，不用重新来过
+  if (opts.adopt && !opts.detach) {
+    const r = await adoptBranch(repoDir, taskDir, base, title);
+    if (r) return r;
+  }
 
   const notes: string[] = [];
   const hasRemote = (await runGit(["remote"], repoDir, undefined, 15)).out.trim().length > 0;
