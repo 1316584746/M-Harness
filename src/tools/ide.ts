@@ -66,13 +66,19 @@ export function whichOnPath(name: string, envPath = process.env.PATH ?? ""): str
   return undefined;
 }
 
-/** 常见安装位置（按 IDE 细分；也导出一个合并列表给旧测试） */
-export function candidateIdeBins(home = os.homedir(), programFiles = process.env["ProgramFiles"] ?? "C:\\Program Files", localAppData = process.env.LOCALAPPDATA ?? "", ide?: IdeId): string[] {
+/** 常见安装位置（按 IDE 细分；也导出一个合并列表给旧测试）。platform 可注入，方便 Linux CI 测 Windows 路径规则 */
+export function candidateIdeBins(
+  home = os.homedir(),
+  programFiles = process.env["ProgramFiles"] ?? "C:\\Program Files",
+  localAppData = process.env.LOCALAPPDATA ?? "",
+  ide?: IdeId,
+  platform: NodeJS.Platform = process.platform,
+): string[] {
   const ids = ide ? [ide] : (Object.keys(IDE_DEFS) as IdeId[]);
   const out: string[] = [];
   for (const id of ids) {
     const d = IDE_DEFS[id];
-    if (win) {
+    if (platform === "win32") {
       for (const root of [programFiles, process.env["ProgramFiles(x86)"] ?? ""].filter(Boolean)) {
         try {
           if (d.winDirPrefix) {
@@ -94,7 +100,7 @@ export function candidateIdeBins(home = os.homedir(), programFiles = process.env
         out.push(path.join(localAppData, "JetBrains", "Toolbox", "scripts", `${d.toolboxScript}.cmd`));
         out.push(path.join(localAppData, "JetBrains", "Toolbox", "scripts", `${d.toolboxScript}.bat`));
       }
-    } else if (process.platform === "darwin") {
+    } else if (platform === "darwin") {
       for (const app of d.macApps ?? []) {
         out.push(`/Applications/${app}/Contents/MacOS/${d.pathBins[0]}`);
         out.push(`/Applications/${app}/Contents/Resources/app/bin/${d.pathBins[0]}`);

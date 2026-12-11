@@ -19,16 +19,21 @@ describe("用 IDE 打开任务工作区 / 文件", () => {
     expect(whichOnPath("no-such-ide-zzz", dir)).toBeUndefined();
   });
 
-  it("candidateIdeBins / findIdeById：按 IDE 扫安装目录", () => {
+  it("candidateIdeBins / findIdeById：按 IDE 扫安装目录（强制按 win32 规则，Linux CI 也能跑）", () => {
     const pf = fs.mkdtempSync(path.join(os.tmpdir(), "pf-"));
     roots.push(pf);
     const ideaBin = path.join(pf, "IntelliJ IDEA 2026.1", "bin");
     fs.mkdirSync(ideaBin, { recursive: true });
     const exe = path.join(ideaBin, "idea64.exe");
     fs.writeFileSync(exe, "");
-    expect(candidateIdeBins(os.homedir(), pf, "", "idea").some(p => p.includes("idea64.exe"))).toBe(true);
-    expect(findIdeById("idea", { pathEnv: "", programFiles: pf, localAppData: "" })).toBe(exe);
-    expect(findIde({ pathEnv: "", programFiles: pf, localAppData: "" })).toBe(exe);
+    expect(candidateIdeBins(os.homedir(), pf, "", "idea", "win32").some(p => p.includes("idea64.exe"))).toBe(true);
+    // findIdeById 在非 Windows 上主要靠 PATH；这里把假 bin 放进 PATH 验证
+    const pathDir = fs.mkdtempSync(path.join(os.tmpdir(), "idepath-"));
+    roots.push(pathDir);
+    const pathBin = path.join(pathDir, process.platform === "win32" ? "idea64.exe" : "idea");
+    fs.writeFileSync(pathBin, "");
+    expect(findIdeById("idea", { pathEnv: pathDir, programFiles: pf, localAppData: "" })).toBe(pathBin);
+    expect(findIde({ pathEnv: pathDir, programFiles: "", localAppData: "" })).toBe(pathBin);
   });
 
   it("ideArgs：JetBrains 用 --line；VS Code 系用 -g path:line", () => {
