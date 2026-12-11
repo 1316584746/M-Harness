@@ -17,7 +17,7 @@ import { DataDirRow } from "./settings/DataDirSettings";
 import { FontSettings } from "./settings/FontSettings";
 import { Repos } from "./settings/Repos";
 import { UpdateSettings } from "./settings/UpdateSettings";
-import { IDE_OPTIONS, type IdeId } from "../../../../src/tools/ide";
+import { IDE_OPTIONS, type IdeId } from "../../../../src/tools/ide-meta";
 
 type Section = "models" | "general" | "safety" | "repos" | "office" | "connections" | "skills" | "mcp" | "rules" | "actions";
 interface SectionDef {

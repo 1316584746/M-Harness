@@ -2,14 +2,16 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { spawn } from "node:child_process";
+import { IDE_DEFS, IDE_OPTIONS, type IdeId, ideArgs, parseIdeId } from "./ide-meta";
+
+export type { IdeId } from "./ide-meta";
+export { IDE_OPTIONS, ideArgs, parseIdeId } from "./ide-meta";
 
 /**
  * 用本机 IDE 打开目录 / 文件（可选跳到行号）。
  * 任务独立工作区已经检出了开发分支：直接把那个目录交给 IDE，不必再在原来的仓库窗口里切分支
  * （Git 同一时刻只允许一个工作区停在同一个分支上，原窗口切不过去是正常的）。
  */
-
-export type IdeId = "idea" | "pycharm" | "webstorm" | "cursor" | "vscode";
 
 export interface IdeLaunch {
   ok: boolean;
@@ -19,32 +21,6 @@ export interface IdeLaunch {
 }
 
 const win = process.platform === "win32";
-
-export const IDE_OPTIONS: Array<{ id: IdeId; label: string }> = [
-  { id: "idea", label: "IntelliJ IDEA" },
-  { id: "pycharm", label: "PyCharm" },
-  { id: "webstorm", label: "WebStorm" },
-  { id: "cursor", label: "Cursor" },
-  { id: "vscode", label: "VS Code" },
-];
-
-type IdeDef = {
-  family: "jetbrains" | "vscode";
-  pathBins: string[];
-  winExe: string[];
-  winDirPrefix?: string;
-  toolboxScript?: string;
-  macApps?: string[];
-  winProgramDirs?: string[];
-};
-
-const IDE_DEFS: Record<IdeId, IdeDef> = {
-  idea: { family: "jetbrains", pathBins: ["idea64", "idea"], winExe: ["idea64.exe", "idea.bat", "idea.exe"], winDirPrefix: "IntelliJ IDEA", toolboxScript: "idea", macApps: ["IntelliJ IDEA.app", "IntelliJ IDEA CE.app"] },
-  pycharm: { family: "jetbrains", pathBins: ["pycharm64", "pycharm"], winExe: ["pycharm64.exe", "pycharm.bat"], winDirPrefix: "PyCharm", toolboxScript: "pycharm", macApps: ["PyCharm.app"] },
-  webstorm: { family: "jetbrains", pathBins: ["webstorm64", "webstorm"], winExe: ["webstorm64.exe", "webstorm.bat"], winDirPrefix: "WebStorm", toolboxScript: "webstorm", macApps: ["WebStorm.app"] },
-  cursor: { family: "vscode", pathBins: ["cursor"], winExe: ["Cursor.exe"], winProgramDirs: ["cursor", "Cursor"], macApps: ["Cursor.app"] },
-  vscode: { family: "vscode", pathBins: ["code"], winExe: ["Code.exe"], winProgramDirs: ["Microsoft VS Code"], macApps: ["Visual Studio Code.app"] },
-};
 
 function exists(p: string): boolean {
   try {
@@ -130,21 +106,6 @@ export function findIde(opts: { pathEnv?: string; programFiles?: string; localAp
     if (hit) return hit;
   }
   return undefined;
-}
-
-/** 各厂商打开文件 / 目录的参数（对齐 Flowship） */
-export function ideArgs(ide: IdeId, target: string, line?: number): string[] {
-  const family = IDE_DEFS[ide].family;
-  if (family === "vscode") {
-    if (line && line > 0) return ["-g", "--", `${target}:${line}`];
-    return ["-n", "--", target];
-  }
-  if (line && line > 0) return ["--line", String(line), target];
-  return [target];
-}
-
-export function parseIdeId(v: unknown): IdeId | undefined {
-  return typeof v === "string" && v in IDE_DEFS ? (v as IdeId) : undefined;
 }
 
 /**

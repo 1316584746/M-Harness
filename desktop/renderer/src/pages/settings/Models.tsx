@@ -6,7 +6,7 @@ import { Req, useRequired } from "../../components/Required";
 import { SearchSelect } from "../../components/SearchSelect";
 import { envVarFor, useConfigEditor, type Cfg } from "../../lib/configEdit";
 import { normalizeEndpoint } from "../../../../shared/endpoint";
-import { accountLabel } from "../../../../../src/tools/provider-accounts";
+import { accountLabel } from "../../../../../src/tools/provider-account-meta";
 
 const TYPE_LABEL: Record<string, string> = {
   "openai-compat": "OpenAI 兼容",

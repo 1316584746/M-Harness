@@ -1,9 +1,9 @@
 {
   "name": "m-harness",
-  "version": "0.2.33",
+  "version": "0.2.34",
   "private": true,
   "type": "module",
-  "description": "多模型、可接入办公 OA 的 Agent Harness（引擎 + CLI + 桌面端 + 飞书/钉钉通道）",
+  "description": "多模型、可接入办公 OA �?Agent Harness（引�?+ CLI + 桌面�?+ 飞书/钉钉通道�?,
   "author": "M-Harness",
   "main": "out/main/index.cjs",
   "engines": {
