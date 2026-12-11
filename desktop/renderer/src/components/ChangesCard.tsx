@@ -3,7 +3,7 @@ import { createPortal } from "react-dom";
 import type { FileChangeDTO } from "../../../shared/api";
 import { api } from "../api";
 import { highlight } from "../lib/highlight";
-import { langOf, parsePatch, sumChanges } from "../lib/diffView";
+import { firstJumpLine, langOf, parsePatch, sumChanges } from "../lib/diffView";
 import { Icon } from "./Icon";
 
 const POP_W = 760;
@@ -51,12 +51,14 @@ function DiffPreview({ file, patch }: { file: FileChangeDTO; patch: string | und
 
 /**
  * 「已编辑 N 个文件 +增 -删」：AI 这一轮改了哪些文件；鼠标放到某一行，弹出这个文件的改动（行号、增删底色、高亮）。
+ * 点一行：用设置里的「代码跳转 IDE」打开该文件（尽量跳到第一处改动行）。
  * diff 正文不随对话保存，第一次放上去时才向主进程要。
  */
 export function ChangesCard({ runId, changes }: { runId?: string; changes: FileChangeDTO[] }) {
   const total = useMemo(() => sumChanges(changes), [changes]);
   const [hover, setHover] = useState<{ file: FileChangeDTO; rect: DOMRect } | null>(null);
   const [patches, setPatches] = useState<Record<string, string>>({});
+  const [root, setRoot] = useState<string | undefined>(undefined);
   const timer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
 
   const cancelClose = () => clearTimeout(timer.current);
@@ -65,6 +67,10 @@ export function ChangesCard({ runId, changes }: { runId?: string; changes: FileC
     timer.current = setTimeout(() => setHover(null), 160);
   };
   useEffect(() => () => clearTimeout(timer.current), []);
+  useEffect(() => {
+    if (!runId) return;
+    void api.runChangeRoot(runId).then(r => setRoot(r || undefined)).catch(() => setRoot(undefined));
+  }, [runId]);
 
   const show = useCallback(
     (file: FileChangeDTO, el: HTMLElement) => {
@@ -82,6 +88,28 @@ export function ChangesCard({ runId, changes }: { runId?: string; changes: FileC
     },
     [runId, patches],
   );
+
+  const openFile = async (file: FileChangeDTO) => {
+    if (!root) {
+      window.alert("找不到这次改动对应的仓库目录（可能是升级前的旧记录），没法跳到 IDE");
+      return;
+    }
+    // 相对路径里不要出现 ..，防一下错位
+    if (file.path.includes("..") || file.path.startsWith("/") || /^[A-Za-z]:/.test(file.path)) {
+      window.alert("文件路径异常，没法跳到 IDE");
+      return;
+    }
+    let patch = patches[file.path];
+    if (patch === undefined && runId && !file.binary) {
+      patch = await api.runChangePatch(runId, file.path).catch(() => "");
+      setPatches(p => ({ ...p, [file.path]: patch ?? "" }));
+    }
+    const line = patch ? firstJumpLine(patch, file.status) : undefined;
+    const sep = root.includes("\\") ? "\\" : "/";
+    const abs = root.replace(/[\\/]+$/, "") + sep + file.path.replace(/\\/g, sep);
+    const r = await api.openInIde({ path: abs, ...(line ? { line } : {}) });
+    if (!r.ok) window.alert(r.error ?? "打开失败");
+  };
 
   if (!changes.length) return null;
 
@@ -105,12 +133,21 @@ export function ChangesCard({ runId, changes }: { runId?: string; changes: FileC
           <b>已编辑 {changes.length} 个文件</b>
           <span className="cc-sum">
             <i className="add">+{total.added}</i> <i className="del">-{total.removed}</i>
+            <span className="cc-hint"> · 点文件用 IDE 打开</span>
           </span>
         </div>
       </div>
       <div className="cc-list">
         {changes.map(f => (
-          <div key={f.path} className={`cc-row${hover?.file.path === f.path ? " on" : ""}`} data-testid="changes-row" onMouseEnter={e => show(f, e.currentTarget)} onMouseLeave={closeSoon}>
+          <div
+            key={f.path}
+            className={`cc-row${hover?.file.path === f.path ? " on" : ""}`}
+            data-testid="changes-row"
+            title={`${f.path}（点击用 IDE 打开）`}
+            onMouseEnter={e => show(f, e.currentTarget)}
+            onMouseLeave={closeSoon}
+            onClick={() => void openFile(f)}
+          >
             <span className="cc-path" title={f.path}>
               {f.path}
             </span>

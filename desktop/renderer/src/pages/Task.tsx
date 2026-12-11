@@ -548,9 +548,23 @@ export function TaskPage({
               )}
               {r.status.changed > 0 && <i className="dirty" title={`${r.status.changed} 个文件有改动`} />}
               {dirs[r.name] && r.status.exists && (
-                <button className="repo-open" data-testid="task-repo-open" title={`打开这个任务的工作区目录（可以在 IDEA 里用它：${r.path}）`} onClick={() => void api.openPath(r.path)}>
-                  <Icon name="folder" size={12} />
-                </button>
+                <>
+                  <button
+                    className="repo-ide"
+                    data-testid="task-repo-ide"
+                    title={`用设置里的「代码跳转 IDE」打开这个任务的工作区（已在分支 ${r.status.branch ?? ""} 上）。不要在原来的仓库窗口里切这个分支——Git 同时只允许一个目录停在同一分支上，原窗口会提示「打开工作树」；点这里直接打开任务自己的目录即可。`}
+                    onClick={() =>
+                      void api.openInIde(r.path).then(x => {
+                        if (!x.ok) window.alert(x.error ?? "打开失败");
+                      })
+                    }
+                  >
+                    IDE
+                  </button>
+                  <button className="repo-open" data-testid="task-repo-open" title={`在资源管理器中显示：${r.path}`} onClick={() => void api.openPath(r.path)}>
+                    <Icon name="folder" size={12} />
+                  </button>
+                </>
               )}
               {r.status.exists && !dirs[r.name] && !syncing.has(r.name) && syncRes[r.name]?.ok === false && (
                 <button className="repo-iso" data-testid="task-repo-isolate" title={`没能自动建独立工作区（${syncRes[r.name]?.error ?? "未知原因"}）。点这里重试`} onClick={() => void syncRepo(r.name, true)}>

@@ -42,3 +42,13 @@ export function langOf(file: string): string {
 export function sumChanges(files: Array<{ added: number; removed: number }>): { added: number; removed: number } {
   return files.reduce((s, f) => ({ added: s.added + f.added, removed: s.removed + f.removed }), { added: 0, removed: 0 });
 }
+
+/** 改动预览里适合跳转的第一行：优先新增行，其次上下文；删除文件用旧行号 */
+export function firstJumpLine(patch: string, status?: "A" | "M" | "D"): number | undefined {
+  const lines = parsePatch(patch);
+  for (const l of lines) if (l.kind === "add" && l.new) return l.new;
+  for (const l of lines) if (l.kind === "ctx" && l.new) return l.new;
+  if (status === "D") for (const l of lines) if (l.kind === "del" && l.old) return l.old;
+  for (const l of lines) if (l.kind === "del" && l.old) return l.old;
+  return undefined;
+}

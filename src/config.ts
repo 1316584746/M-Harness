@@ -82,6 +82,11 @@ export type McpServerConfig = z.infer<typeof McpServerCfg>;
 export const ConfigSchema = z.object({
   /** 默认使用的模型 / Agent（providers 里的名字）；留空表示还没配置 */
   defaultProvider: z.string().default(""),
+  /**
+   * 代码跳转 IDE：任务页「IDE」按钮、改动列表点文件时用哪个编辑器打开。
+   * idea / pycharm / webstorm / cursor / vscode
+   */
+  jumpIde: z.enum(["idea", "pycharm", "webstorm", "cursor", "vscode"]).default("idea"),
   workspace: z.string().default("."),
   traceDir: z.string().default(".traces"),
   system: z

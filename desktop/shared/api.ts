@@ -45,6 +45,15 @@ export interface KeyProbeDTO {
   at?: number;
 }
 
+/** 某厂商下记过的一条 API Key（登录校验成功后写入） */
+export interface ProviderAccountDTO {
+  apiKey: string;
+  name?: string;
+  email?: string;
+  keyName?: string;
+  savedAt: number;
+}
+
 /** 首页：天气（按 IP 定位或指定城市） */
 export interface WeatherDTO {
   ok: boolean;
@@ -654,9 +663,22 @@ export interface HarnessApi {
   inspectRepo(dir: string): Promise<RepoInspectDTO>;
   cloneRepo(url: string, parentDir: string, name: string): Promise<{ ok: boolean; path?: string; error?: string }>;
   openPath(p: string): Promise<void>;
+  /**
+   * 用设置里的「代码跳转 IDE」打开路径：任务工作区目录，或改动列表里的文件（可带行号）。
+   * 传字符串时等同于 { path }。
+   */
+  openInIde(req: string | { path: string; line?: number; ide?: string }): Promise<{ ok: boolean; error?: string }>;
+  /** 某次运行改动所在的仓库根目录（拼改动文件的绝对路径） */
+  runChangeRoot(runId: string): Promise<string>;
   /** 读 / 写数据目录下 .env 中的变量（API Key 放这里，不进配置文件） */
   getSecret(name: string): Promise<string>;
   setSecret(name: string, value: string): Promise<{ ok: boolean; error?: string }>;
+  /** 某厂商下登录成功过的 API Key 列表（姓名 / 邮箱可下拉选） */
+  listProviderAccounts(type: string, baseURL?: string): Promise<ProviderAccountDTO[]>;
+  /** 校验成功后记下这条 Key（同 Key 更新用户信息） */
+  rememberProviderAccount(req: { type: string; baseURL?: string; apiKey: string; name?: string; email?: string; keyName?: string }): Promise<ProviderAccountDTO[]>;
+  /** 从该厂商的已记列表里删掉一条 */
+  forgetProviderAccount(req: { type: string; baseURL?: string; apiKey: string }): Promise<ProviderAccountDTO[]>;
   /** 用（可能尚未保存的）Key 向服务商校验、取模型列表，并尽可能取回 Key 所属账号信息 */
   listModels(req: { type: string; baseURL?: string; apiKey?: string }): Promise<KeyProbeDTO>;
   /** 真发一次很小的对话请求，验证地址 / 协议 / Key / 模型名都对得上 */
@@ -738,6 +760,7 @@ export interface HarnessApi {
   run(req: RunRequest): Promise<RunOutcome>;
   /** 某次运行里某个改动文件的 diff 正文（空串 = 没有 / 已过期） */
   runChangePatch(runId: string, file: string): Promise<string>;
+  // runChangeRoot 见上
   abort(runKey: string): Promise<void>;
   respondApproval(id: string, approved: boolean, remember: boolean): Promise<void>;
   /** 回答 AI 的提问；answers 传 null = 跳过 */

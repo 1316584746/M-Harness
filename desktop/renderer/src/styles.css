@@ -841,6 +841,11 @@ pre.mini {
   font-size: 12px;
   font-family: var(--mono);
 }
+.cc-hint {
+  color: var(--text-3);
+  font-family: var(--font);
+  font-weight: 400;
+}
 .cc i {
   font-style: normal;
   font-weight: 600;
@@ -9187,6 +9192,20 @@ button.ft-row.tool:not(.can):hover{background:none}
   border-radius: 9px;
   opacity: 0.85;
 }
+.repo-chip > button.repo-ide {
+  width: auto;
+  padding: 0 6px;
+  font-size: 10.5px;
+  font-weight: 700;
+  letter-spacing: 0.02em;
+  color: var(--accent);
+  border: 1px solid color-mix(in srgb, var(--accent) 55%, transparent);
+  border-radius: 9px;
+  opacity: 0.95;
+}
+.repo-chip > button.repo-ide:hover {
+  background: var(--accent-soft);
+}
 
 /* 数据表格：日期 / 时间选择弹层 */
 .dtp { position: fixed; z-index: 200; width: 232px; padding: 8px; background: var(--surface); border: 1px solid var(--border-strong); border-radius: 10px; box-shadow: 0 8px 28px rgba(0, 0, 0, 0.28); font-family: var(--font); font-size: 12.5px; color: var(--text); outline: none; }
@@ -9208,3 +9227,5 @@ button.ft-row.tool:not(.can):hover{background:none}
 .dtp-foot button.primary { background: var(--accent); border-color: var(--accent); color: var(--accent-text); }
 .dtp-preview { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--text-3); font-family: var(--mono); font-size: 11px; text-align: center; }
 .dg-edit .dtp input { margin: 0; }
+.key-accounts { display: flex; align-items: center; gap: 6px; margin-bottom: 6px; }
+.key-accounts > *:first-child { flex: 1; min-width: 0; }

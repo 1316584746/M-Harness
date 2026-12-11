@@ -18,6 +18,7 @@ import { SKILL_NAME } from "../../src/prompt/skills";
 import { Runtime } from "../../src/runtime";
 import { probeKey } from "../../src/models/probe";
 import { pingModel } from "../../src/models/ping";
+import { forgetAccount, listAccounts, rememberAccount, vendorKey } from "../../src/tools/provider-accounts";
 import { dwsCheckUpdate, dwsStatus, installCli, larkCheckUpdate, larkCreateProfile, larkProfileExists, larkStatus, loginCli, type LoginHooks } from "../../src/tools/cli-status";
 import { feishuProjectSpaces, feishuProjectStatus } from "../../src/tools/feishu-project";
 import { PluginMarket } from "./plugins";
@@ -53,7 +54,7 @@ import { createChat, fetchWorkItemChat, inspectChat, parseChatRef, type WorkChat
 import { advanceNextTool } from "../../src/tools/advance-next";
 import { findReplyImages } from "../../src/channels/images-out";
 import { diffSnapshots, snapshotWorkTree, type WorkSnap } from "../../src/tools/run-changes";
-import { readRunPatch, saveRunChanges } from "./run-changes-store";
+import { readRunPatch, readRunRoot, saveRunChanges } from "./run-changes-store";
 import { fetchDingtalkTodos, fetchFeishuTodos, sortTodos, createFeishuSubtask, updateFeishuSubtask, type SubtaskCreated, type SubtaskResult, type SubtaskUpdate, type TodoSource } from "../../src/tools/workbench";
 import { addChild, patchChild } from "../shared/todoPatch";
 import { branchInfo, cloneRepo, detectBaseBranch, diffStat, inspectRepo, listBranches, repoStatus, startFeatureBranch, switchBranch, syncBaseBranch, type StartBranchResult } from "../../src/tools/git";
@@ -1451,6 +1452,28 @@ export class Backend {
     return { ok: true };
   }
 
+  /** 按厂商记住的 API Key 列表（provider-accounts.json） */
+  private accountsFile(): string {
+    return path.join(this.home, "provider-accounts.json");
+  }
+
+  listProviderAccounts(type: string, baseURL?: string) {
+    return listAccounts(this.accountsFile(), vendorKey(type, baseURL));
+  }
+
+  rememberProviderAccount(req: { type: string; baseURL?: string; apiKey: string; name?: string; email?: string; keyName?: string }) {
+    return rememberAccount(this.accountsFile(), vendorKey(req.type, req.baseURL), {
+      apiKey: req.apiKey,
+      ...(req.name ? { name: req.name } : {}),
+      ...(req.email ? { email: req.email } : {}),
+      ...(req.keyName ? { keyName: req.keyName } : {}),
+    });
+  }
+
+  forgetProviderAccount(req: { type: string; baseURL?: string; apiKey: string }) {
+    return forgetAccount(this.accountsFile(), vendorKey(req.type, req.baseURL), req.apiKey);
+  }
+
   listModels(req: { type?: string; baseURL?: string; apiKey?: string }): Promise<KeyProbeDTO> {
     return probeKey(req);
   }
@@ -1576,7 +1599,7 @@ export class Backend {
       const after = await snapshotWorkTree(before.root);
       if (!after) return undefined;
       const { files, patches } = await diffSnapshots(before, after);
-      saveRunChanges(path.join(this.home, "run-changes"), runId, patches);
+      saveRunChanges(path.join(this.home, "run-changes"), runId, patches, before.root);
       return files;
     } catch {
       return undefined;
@@ -1586,6 +1609,16 @@ export class Backend {
   /** 取某次运行里某个文件的 diff 正文 */
   runChangePatch(runId: string, file: string): string {
     return readRunPatch(path.join(this.home, "run-changes"), String(runId), String(file));
+  }
+
+  /** 这次运行改动所在的仓库根（拼绝对路径用） */
+  runChangeRoot(runId: string): string {
+    return readRunRoot(path.join(this.home, "run-changes"), String(runId));
+  }
+
+  /** 设置里的「代码跳转 IDE」 */
+  jumpIde(): string {
+    return (this.config as { jumpIde?: string }).jumpIde ?? "idea";
   }
 
   // ───────────── 缺陷提醒 ─────────────

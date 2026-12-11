@@ -17,6 +17,7 @@ import { DataDirRow } from "./settings/DataDirSettings";
 import { FontSettings } from "./settings/FontSettings";
 import { Repos } from "./settings/Repos";
 import { UpdateSettings } from "./settings/UpdateSettings";
+import { IDE_OPTIONS, type IdeId } from "../../../../src/tools/ide";
 
 type Section = "models" | "general" | "safety" | "repos" | "office" | "connections" | "skills" | "mcp" | "rules" | "actions";
 interface SectionDef {
@@ -30,7 +31,7 @@ interface SectionDef {
 }
 const SECTIONS: Array<SectionDef | "divider"> = [
   { id: "models", label: "模型", icon: "brain", color: "#7c5cff", keywords: "api key 密钥 provider agent cursor deepseek openai claude" },
-  { id: "general", label: "偏好", icon: "settings", color: "#8a8f98", keywords: "外观 主题 字体 缩放 工作区 开机 自启动 启动 更新 版本 数据目录" },
+  { id: "general", label: "偏好", icon: "settings", color: "#8a8f98", keywords: "外观 主题 字体 缩放 工作区 开机 自启动 启动 更新 版本 数据目录 IDE idea cursor vscode 代码跳转" },
   { id: "safety", label: "安全与限制", icon: "shield", color: "#1fb36b", keywords: "权限 审批 读取 写入 执行 命令 网络" },
   { id: "repos", label: "代码仓库", icon: "folder", color: "#f59a23", keywords: "git github gitlab gitee token 分支 clone" },
   { id: "office", label: "办公集成", icon: "chat", color: "#2f7bff", keywords: "飞书 钉钉 lark meegle 消息通道 项目管理" },
@@ -51,6 +52,31 @@ function Row({ title, desc, children }: { title: string; desc?: ReactNode; child
       </div>
       <div className="srow-ctl">{children}</div>
     </div>
+  );
+}
+
+/** 任务页「IDE」按钮、改动列表点文件时用哪个编辑器 */
+function JumpIdeRow({ state, onChanged }: { state: AppState; onChanged: () => void }) {
+  const ed = useConfigEditor(state, onChanged);
+  const cur = (ed.cfg?.jumpIde as IdeId | undefined) ?? "idea";
+  const [err, setErr] = useState("");
+  const set = async (id: IdeId) => {
+    setErr("");
+    const r = await ed.update(c => {
+      c.jumpIde = id;
+    });
+    if (!r.ok) setErr(r.error ?? "保存失败");
+  };
+  return (
+    <Row title="代码跳转 IDE" desc={<>任务页仓库旁的「IDE」按钮、对话里改动列表点文件时，用哪个编辑器打开。{err && <span style={{ color: "var(--err)" }}> {err}</span>}</>}>
+      <select className="input" data-testid="jump-ide" value={cur} onChange={e => void set(e.target.value as IdeId)}>
+        {IDE_OPTIONS.map(o => (
+          <option key={o.id} value={o.id}>
+            {o.label}
+          </option>
+        ))}
+      </select>
+    </Row>
   );
 }
 
@@ -173,6 +199,7 @@ export function Settings({
                       </div>
                     </Row>
                     <FontSettings />
+                    <JumpIdeRow state={state} onChanged={onChanged} />
                     <Row title="工作区" desc="工具只能读写此目录">
                       <code className="path">{state.workspace}</code>
                       <button className="btn sm" onClick={changeWorkspace}>

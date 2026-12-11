@@ -3,7 +3,8 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { afterAll, describe, expect, it } from "vitest";
-import { langOf, parsePatch, sumChanges } from "../desktop/renderer/src/lib/diffView";
+import { firstJumpLine, langOf, parsePatch, sumChanges } from "../desktop/renderer/src/lib/diffView";
+import { readRunChanges, readRunPatch, readRunRoot, saveRunChanges } from "../desktop/main/run-changes-store";
 import { diffSnapshots, parseNameStatus, parseNumstat, snapshotWorkTree, trimPatch } from "../src/tools/run-changes";
 
 const dir = fs.mkdtempSync(path.join(os.tmpdir(), "run-changes-"));
@@ -48,6 +49,25 @@ describe("界面上的 diff 解析", () => {
   it("语言按扩展名、合计", () => {
     expect(langOf("src/Foo.JAVA")).toBe("java");
     expect(sumChanges([{ added: 2, removed: 1 }, { added: 3, removed: 0 }])).toEqual({ added: 5, removed: 1 });
+  });
+  it("firstJumpLine：优先新增行，删除文件用旧行号", () => {
+    expect(firstJumpLine("@@ -10,3 +10,3 @@\n ctx\n-old\n+new\n", "M")).toBe(11);
+    expect(firstJumpLine("@@ -0,0 +1,2 @@\n+a\n+b\n", "A")).toBe(1);
+    expect(firstJumpLine("@@ -5,1 +0,0 @@\n-bye\n", "D")).toBe(5);
+  });
+});
+
+describe("run-changes 落盘", () => {
+  it("记下 root；兼容旧扁平格式", () => {
+    const d = fs.mkdtempSync(path.join(os.tmpdir(), "rcs-"));
+    saveRunChanges(d, "r1", { "a.ts": "@@ -1 +1 @@\n-a\n+b\n" }, "E:/repo");
+    expect(readRunRoot(d, "r1").replace(/\\/g, "/")).toMatch(/E:\/repo$/i);
+    expect(readRunPatch(d, "r1", "a.ts")).toContain("+b");
+    expect(readRunChanges(d, "r1").root?.replace(/\\/g, "/")).toMatch(/E:\/repo$/i);
+    fs.writeFileSync(path.join(d, "r2.json"), JSON.stringify({ "b.ts": "+x" }));
+    expect(readRunPatch(d, "r2", "b.ts")).toBe("+x");
+    expect(readRunRoot(d, "r2")).toBe("");
+    fs.rmSync(d, { recursive: true, force: true });
   });
 });
 

@@ -1,11 +1,12 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import type { AppState, KeyProbeDTO } from "../../../../shared/api";
+import type { AppState, KeyProbeDTO, ProviderAccountDTO } from "../../../../shared/api";
 import { api } from "../../api";
 import { Icon } from "../../components/Icon";
 import { Req, useRequired } from "../../components/Required";
 import { SearchSelect } from "../../components/SearchSelect";
 import { envVarFor, useConfigEditor, type Cfg } from "../../lib/configEdit";
 import { normalizeEndpoint } from "../../../../shared/endpoint";
+import { accountLabel } from "../../../../../src/tools/provider-accounts";
 
 const TYPE_LABEL: Record<string, string> = {
   "openai-compat": "OpenAI 兼容",
@@ -50,6 +51,72 @@ export function KeyInput({ value, onChange, placeholder }: { value: string; onCh
       <button className="btn icon" type="button" onClick={() => setShow(!show)} title={show ? "隐藏" : "显示"}>
         <Icon name={show ? "eyeOff" : "eye"} size={16} />
       </button>
+    </div>
+  );
+}
+
+/** 该厂商下登录成功过的账号：下拉切换；校验成功后自动记入 */
+function KeyAccounts({
+  type,
+  baseURL,
+  apiKey,
+  onPick,
+  probe,
+}: {
+  type: string;
+  baseURL: string;
+  apiKey: string;
+  onPick: (key: string) => void;
+  probe: ReturnType<typeof useKeyProbe>;
+}) {
+  const [list, setList] = useState<ProviderAccountDTO[]>([]);
+  const load = () => void api.listProviderAccounts(type, baseURL || undefined).then(setList).catch(() => setList([]));
+  useEffect(() => {
+    load();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [type, baseURL]);
+  // 登录（校验）成功：按厂商记下 Key + 用户名，列表刷新
+  useEffect(() => {
+    if (probe.status !== "ok" || !probe.res?.ok || apiKey.trim().length < 8) return;
+    const u = probe.res.user ?? {};
+    void api
+      .rememberProviderAccount({
+        type,
+        baseURL: baseURL || undefined,
+        apiKey,
+        ...(u.name ? { name: u.name } : {}),
+        ...(u.email ? { email: u.email } : {}),
+        ...(u.keyName ? { keyName: u.keyName } : {}),
+      })
+      .then(setList)
+      .catch(() => {});
+  }, [probe.status, probe.res?.ok, probe.res?.user?.name, probe.res?.user?.email, probe.res?.user?.keyName, apiKey, type, baseURL]);
+
+  if (!list.length) return null;
+  const options = list.map(a => ({ value: a.apiKey, label: accountLabel(a), hint: a.email && a.name ? a.email : undefined }));
+  const known = list.some(a => a.apiKey === apiKey);
+  return (
+    <div className="key-accounts" data-testid="key-accounts">
+      <SearchSelect
+        value={known ? apiKey : ""}
+        onChange={v => onPick(v)}
+        options={options}
+        placeholder="选择已登录过的账号"
+        searchPlaceholder="搜索姓名 / 邮箱 / 密钥名"
+        testid="key-account-pick"
+        allowCustom={false}
+      />
+      {known && (
+        <button
+          className="btn icon"
+          type="button"
+          title="从已记列表里去掉这个账号（不影响当前输入框和 .env）"
+          data-testid="key-account-forget"
+          onClick={() => void api.forgetProviderAccount({ type, baseURL: baseURL || undefined, apiKey }).then(setList)}
+        >
+          <Icon name="trash" size={14} />
+        </button>
+      )}
     </div>
   );
 }
@@ -329,7 +396,8 @@ export function ProviderCard({
       </div>
 
       {HAS_KEY.has(type) && (
-        <Field label="API Key" hint={<>保存在 <code>.env</code>（{envVar}）</>}>
+        <Field label="API Key" hint={<>保存在 <code>.env</code>（{envVar}）。登录校验成功后按厂商自动记住，可下拉切换账号</>}>
+          <KeyAccounts type={type} baseURL={d.baseURL} apiKey={d.apiKey} probe={probe} onPick={v => set("apiKey", v)} />
           <KeyInput value={d.apiKey} onChange={v => set("apiKey", v)} />
           <KeyInfo probe={probe} />
         </Field>

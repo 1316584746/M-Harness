@@ -13,6 +13,7 @@ import { PLUGIN_SCHEME } from "../shared/pluginhost";
 import type { ConnectionInput } from "../shared/connections";
 import type { SlsQueryReq } from "../shared/sls";
 import { hideChildWindows } from "./hide-windows";
+import { openInIde, parseIdeId } from "../../src/tools/ide";
 
 // Windows：所有子进程默认不弹控制台窗口（Cursor SDK / 插件 / 第三方包里没写 windowsHide 的 spawn 会一闪而过）
 hideChildWindows();
@@ -321,6 +322,27 @@ function registerIpc() {
     if (rel.startsWith("..") || path.isAbsolute(rel)) return; // 必须真的在 home 里面（D:\M-Harness-data-x 这种同前缀的目录不算）
     shell.showItemInFolder(abs);
   });
+  // 用设置里的「代码跳转 IDE」打开路径（任务工作区目录，或改动列表里的文件:行）
+  // 目录：必须在 home/worktrees 下；文件：必须在 home/worktrees 或已登记仓库目录下
+  ipcMain.handle("path:open-ide", (_e, req: string | { path?: string; line?: number; ide?: string }) => {
+    const body = typeof req === "string" ? { path: req } : (req ?? {});
+    const abs = path.resolve(String(body.path ?? ""));
+    const wt = path.resolve(home, "worktrees");
+    const underWt = (() => {
+      const rel = path.relative(wt, abs);
+      return !!rel && !rel.startsWith("..") && !path.isAbsolute(rel);
+    })();
+    const underRepo = Object.values(backend.config.repos ?? {}).some(r => {
+      if (!r?.path) return false;
+      const root = path.resolve(String(r.path));
+      const rel = path.relative(root, abs);
+      return rel === "" || (!!rel && !rel.startsWith("..") && !path.isAbsolute(rel));
+    });
+    if (!underWt && !underRepo) return { ok: false, error: "只能打开任务工作区或已登记仓库里的路径" };
+    const ide = parseIdeId(body.ide) ?? parseIdeId(backend.jumpIde());
+    const line = typeof body.line === "number" && body.line > 0 ? Math.floor(body.line) : undefined;
+    return openInIde(abs, { ide, preferred: ide, ...(line ? { line } : {}) });
+  });
 
   ipcMain.handle("project:feishu-status", () => backend.feishuProjectStatus());
   ipcMain.handle("integration:status", (_e, kind: string) => backend.integrationStatus(String(kind)));
@@ -343,6 +365,20 @@ function registerIpc() {
   ipcMain.handle("project:feishu-spaces", () => backend.feishuSpaces());
   ipcMain.handle("secret:get", (_e, name: string) => backend.getSecret(String(name)));
   ipcMain.handle("secret:set", (_e, name: string, value: string) => backend.setSecret(String(name), String(value)));
+  ipcMain.handle("provider-accounts:list", (_e, type: string, baseURL?: string) => backend.listProviderAccounts(String(type), baseURL ? String(baseURL) : undefined));
+  ipcMain.handle("provider-accounts:remember", (_e, req) =>
+    backend.rememberProviderAccount({
+      type: String(req?.type ?? ""),
+      baseURL: req?.baseURL != null ? String(req.baseURL) : undefined,
+      apiKey: String(req?.apiKey ?? ""),
+      name: req?.name != null ? String(req.name) : undefined,
+      email: req?.email != null ? String(req.email) : undefined,
+      keyName: req?.keyName != null ? String(req.keyName) : undefined,
+    }),
+  );
+  ipcMain.handle("provider-accounts:forget", (_e, req) =>
+    backend.forgetProviderAccount({ type: String(req?.type ?? ""), baseURL: req?.baseURL != null ? String(req.baseURL) : undefined, apiKey: String(req?.apiKey ?? "") }),
+  );
   ipcMain.handle("models:list", (_e, req) => backend.listModels(req ?? {}));
   ipcMain.handle("models:test", (_e, req) => backend.testModel(req ?? {}));
   ipcMain.handle("theme:set", (_e, theme: string) => {
@@ -357,6 +393,7 @@ function registerIpc() {
   ipcMain.handle("run:start", (_e, req: RunRequest) => backend.run(req));
   ipcMain.handle("run:abort", (_e, runKey: string) => backend.abort(runKey));
   ipcMain.handle("run:change-patch", (_e, runId: string, file: string) => backend.runChangePatch(String(runId), String(file)));
+  ipcMain.handle("run:change-root", (_e, runId: string) => backend.runChangeRoot(String(runId)));
   ipcMain.handle("ask:respond", (_e, id: string, answers: unknown) => backend.respondAsk(String(id), Array.isArray(answers) ? (answers as never) : null));
   ipcMain.handle("approval:respond", (_e, id: string, ok: boolean, remember: boolean) =>
     backend.respondApproval(id, !!ok, !!remember),
