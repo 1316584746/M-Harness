@@ -12,6 +12,7 @@ import { dropMockProviders, loadConfig, parseConfig, type HarnessConfig } from "
 import { readTrace } from "../../src/core/trace";
 import type { AskAnswer, AskQuestion, HarnessEvent, Tool } from "../../src/core/types";
 import { McpManager } from "../../src/mcp/manager";
+import { firedPrompt, ScheduleBook, scheduleTool, waitTool } from "../../src/tools/schedule";
 import { loadProjectRules } from "../../src/prompt/rules";
 import { SKILL_NAME } from "../../src/prompt/skills";
 import { Runtime } from "../../src/runtime";
@@ -139,6 +140,8 @@ export class Backend {
   private rt!: Runtime;
   /** MCP 连接在配置重载之间保持，只重连有变化的服务 */
   private mcp = new McpManager();
+  /** Agent 在对话里设的定时：到点把它留的话发回界面里同一个对话（只在内存里，关软件就没了） */
+  private schedules = new ScheduleBook(it => this.host.send("run:scheduled", { sessionKey: it.sessionKey, id: it.id, title: it.title, text: firedPrompt(it) }));
   private configError?: string;
   private runs = new Map<string, AbortController>();
   /** 还有对话 / 任务在运行（自动更新要等它们跑完再重启） */
@@ -1483,7 +1486,8 @@ export class Backend {
         approve: g ? q => this.groupGate.ask(g.msg.conversationId, g.msg.userId, approvalPrompt(q), t => g.msg.reply(t), g.msg.approvalCard) : ({ tool, args, reason }) => this.askApproval(req.runKey, tool, args, reason),
         ...(g ? {} : { ask: (questions: any, signal: any) => this.askUser(req.runKey, questions, signal) }),
         // 任务里用户说了「做完直接提测」这类话时，Agent 用它登记「本轮结束后自动推进」；授权由界面按用户原话核对
-        ...(g ? {} : { hostTools: { advance_next: advanceNextTool(r => this.host.send("run:advance", { runKey: req.runKey, ...r })) } }),
+        // schedule 只给界面里的对话（飞书群里没有「发回同一个对话」的去处）；wait 谁都能用
+        hostTools: { wait: waitTool(ac.signal), ...(g ? {} : { advance_next: advanceNextTool(r => this.host.send("run:advance", { runKey: req.runKey, ...r })), ...(req.sessionKey ? { schedule: scheduleTool(this.schedules, req.sessionKey) } : {}) }) },
         emit: (e: HarnessEvent) => {
           this.host.send("run:event", { runKey: req.runKey, event: e });
           const t = prog?.feed(e);
@@ -2043,6 +2047,7 @@ export class Backend {
     void this._db?.closeAll();
     for (const a of this._auto?.list() ?? []) this._auto?.abort(a.id);
     this.channelStop();
+    this.schedules.dispose();
     void this.mcp.dispose();
   }
 }

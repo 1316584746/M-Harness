@@ -16,6 +16,7 @@ import { builtinTools } from "./tools/builtin";
 import { dingtalkProjectTools } from "./tools/dingtalk-project";
 import { feishuProjectTools } from "./tools/feishu-project";
 import { McpManager } from "./mcp/manager";
+import { findToolHostTool, mcpNote, scopeMcpTools } from "./prompt/mcp-scope";
 import { customOfficePrompt } from "./prompt/office";
 import { buildRulesSection } from "./prompt/rules";
 import { scanSkills, skillTool, skillsPrompt, type Skill } from "./prompt/skills";
@@ -187,11 +188,22 @@ export class Runtime {
         };
       }
     }
-    const hostTools = provider.kind === "agent" ? { ...toHostTools(pluginTools, { guard, approve, root, signal, ask, emit }), ...gitHost, ...(req.hostTools ?? {}) } : undefined;
+    // 外部 Agent 同样看不到本软件里配置的 MCP：把已连接的 MCP 工具挂给它（走同一套护栏），并给一个 find_tool 在整个软件里找工具；
+    // 用户点名的 MCP 服务没连上 / 被停用时，把原因告诉它，别让它回答「调不到」就算了
+    const mcpOn = provider.kind === "agent" && !req.guest && !req.noPlugins;
+    const mcpScope = mcpOn ? scopeMcpTools(this.mcp.tools().filter(t => !req.disabledTools?.includes(t.name)), this.mcp.status(), [req.input, ...(req.pluginTexts ?? [])]) : undefined;
+    const mcpHost: Record<string, HostTool> = mcpScope
+      ? {
+          ...toHostTools(mcpScope.keep, { guard, approve, root, signal, ask, emit }),
+          find_tool: findToolHostTool({ servers: () => this.mcp.status(), tools: () => this.tools, skills: () => this.allSkills(root).filter(s => s.enabled), mounted: () => [...mcpScope.keep, ...pluginTools].map(t => t.name) }),
+        }
+      : {};
+    const mcpPrompt = mcpScope && (mcpScope.keep.length || mcpScope.dropped.length || mcpScope.unavailable.length || this.mcp.status().length) ? mcpNote(mcpScope, mcpScope.keep) : undefined;
+    const hostTools = provider.kind === "agent" ? { ...toHostTools(pluginTools, { guard, approve, root, signal, ask, emit }), ...mcpHost, ...gitHost, ...(req.hostTools ?? {}) } : undefined;
     // 按需挂载时没挂上的插件：告诉它有这些能力但这一轮没挂，别自己去装客户端 / 另找办法；真需要就请用户点名
     const droppedNote = scope?.dropped.length ? `【未挂载的插件】为了少占上下文，这一轮没有挂上这些插件的工具：${scope.dropped.join("、")}。用户的话里没提到它们；如果任务确实需要，请在回复里告诉用户“需要用 xxx 插件，请在话里点名”，不要自己去装客户端或另找办法。` : undefined;
     const pluginNote = pluginTools.length ? `【插件工具】你可以直接调用名字以 plugin__ 开头的工具，它们是用户在「插件中心」里允许你用的插件能力（${[...new Set(pluginTools.map(t => t.name.split("__")[1]))].join("、")}）。用户让你操作这些插件对应的东西（查数据库、发 HTTP 请求、连服务器等）时，优先用它们，不要自己去装客户端或另找办法；写操作会弹窗让用户批准。` : undefined;
-    const system = [req.system ?? this.config.system, buildRulesSection(this.config.rules, root), skillsPrompt(skills), customOfficePrompt(this.config.office), safety, req.ask ? askGuidePrompt() : undefined, pluginNote, mode === "local" && looksLikeIncident(req.input, ...(req.pluginTexts ?? [])) ? incidentPrompt() : undefined].filter(Boolean).join("\n\n");
+    const system = [req.system ?? this.config.system, buildRulesSection(this.config.rules, root), skillsPrompt(skills), customOfficePrompt(this.config.office), safety, req.ask ? askGuidePrompt() : undefined, pluginNote, mcpPrompt, mode === "local" && looksLikeIncident(req.input, ...(req.pluginTexts ?? [])) ? incidentPrompt() : undefined].filter(Boolean).join("\n\n");
 
     const result = await run({
       deadline,

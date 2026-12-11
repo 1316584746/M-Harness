@@ -333,6 +333,21 @@ export function useChatStore(state: AppState, storageKey = KEY) {
     void send(first.text, first.onFinished, first.runInput, first.images?.length || first.pastes?.length || first.step ? { ...(first.images?.length ? { images: first.images } : {}), ...(first.pastes?.length ? { pastes: first.pastes } : {}), ...(first.step ? { step: first.step } : {}) } : undefined);
   }, [queues, active, activeId, send]);
 
+  // Agent 设的定时到点（主进程里计时）：把它留的话发回设定时的那个对话；那一轮还在跑就排队，等结束后再发
+  const sendRef = useRef(send);
+  sendRef.current = send;
+  useEffect(
+    () =>
+      api.onRunScheduled(m => {
+        const s = ref.current.find(x => x.id === m.sessionKey);
+        if (!s) return; // 不在这个存档里（任务页和对话页各有一份），或对话已被删除
+        const text = `⏰ 定时「${m.title}」到点了`;
+        if (isRunning(s)) setQueues(q => ({ ...q, [s.id]: [...(q[s.id] ?? []), { text, runInput: m.text }] }));
+        else void sendRef.current(text, undefined, m.text, { sid: s.id });
+      }),
+    [],
+  );
+
   /**
    * 飞书群里的一问一答（群成员 @ 机器人、主进程里答的）：记进指定对话（任务的事件流），只是记录，不触发运行。
    * 问题带「[群消息·谁]」前缀，回答放成一段已完成的 AI 回复。

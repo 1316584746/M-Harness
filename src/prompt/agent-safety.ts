@@ -12,6 +12,18 @@ export const AGENT_EFFICIENCY = [
 ].join("\n");
 
 /**
+ * 跑命令和做对外动作的规矩（借鉴 Flowship）：会自动改写文件的命令、起了不退出的进程、不经确认的对外动作，都是踩过的坑。
+ * 和 AGENT_EFFICIENCY 一样，续接旧会话时每轮任务后面再带一遍，所以保持简短。
+ */
+export const AGENT_GUARDS = [
+  "【命令与对外动作】",
+  "- 不跑会自动改写文件的命令：lint --fix、eslint --fix、prettier --write、format、codemod、任何带 --fix / --write 的命令。跑仓库 package.json 里的 script 前，先读它实际展开成什么（很多仓库的 lint 内部就是 --fix）；要校验就用只读的 typecheck / tsc --noEmit / 不带 fix 的 lint。",
+  "- 不起不会自己退出的命令：dev server（dev / serve / start）、--watch、tail -f、交互式 REPL，它们会让这一轮挂死、还留下杀不掉的后台进程。要验证就跑一次性命令；确实要看页面效果，请用户自己起。",
+  "- 对外动作（提 MR、推送代码、发消息、改工作项状态）：用户这条消息明确要你做才直接做；是你自己觉得该做、用户只是在提问（「能提测吗」）、或说了「先别」，就先问一下再做。永远不要自动合并 MR；强推、删分支、删数据这类撤不回的，先确认具体要做什么。",
+  "- 不确定的事不要写成确定的：「待定」「大概」「可能」不要混进交付内容里，要么查清楚，要么问清楚。",
+].join("\n");
+
+/**
  * 外部 Agent（Cursor / CLI Agent）的操作边界。它们用自己的终端和文件工具，不受 harness 的路径沙箱约束，
  * 只能靠提示词让它们守规矩：别越界去改别的任务 / 别的仓库的东西，会影响别处的操作先问人。
  * 起因：用户让它「切到 master」，master 被另一个任务的工作区占着，它没问就把那个工作区的 HEAD 脱离了。
@@ -26,5 +38,7 @@ export function agentSafetyPrompt(root: string, canAsk: boolean): string {
     "- 用户的指令只授权它字面说的那件事，不顺带做别的清理或修复；做了范围之外的事要在回复里明确说出来。",
     "",
     AGENT_EFFICIENCY,
+    "",
+    AGENT_GUARDS,
   ].join("\n");
 }

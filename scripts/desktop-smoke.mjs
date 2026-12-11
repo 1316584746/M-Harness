@@ -1012,10 +1012,11 @@ try {
   ok("再次开启后恢复 2/2", true);
   await ev(click("mcp-picker"));
   await ev(setVal('[data-testid="composer-input"]', "/", "HTMLTextAreaElement", "input"));
-  await until(`document.querySelector('[data-testid="action-menu"]')`);
-  ok("输入 / 出现动作菜单", (await ev(`document.querySelector('[data-testid="action-menu"]').innerText`)).includes("写周报"));
+  await until(`document.querySelector('[data-testid="slash-menu"]')`);
+  ok("输入 / 出现动作菜单", (await ev(`document.querySelector('[data-testid="slash-menu"]').innerText`)).includes("写周报"));
+  ok("「/」菜单里也有 MCP 服务和按键提示", (await ev(`document.querySelector('[data-testid="slash-menu"]').innerText`)).includes("smoke") && (await ev(`document.querySelector('[data-testid="slash-menu"]').innerText`)).includes("Enter 确认"));
   await shot("9e-action-menu");
-  await ev(`document.querySelector('[data-testid^="action-item-"]').dispatchEvent(new MouseEvent('mousedown', { bubbles: true }))`);
+  await ev(`document.querySelector('[data-testid^="slash-item-a:"]').dispatchEvent(new MouseEvent('mousedown', { bubbles: true }))`);
   await sleep(200);
   ok("选中动作后模板填入输入框", (await ev(`document.querySelector('[data-testid="composer-input"]').value`)) === "请根据以下内容写周报：（用中文）");
   ok("光标停在 {{input}} 的位置", (await ev(`document.querySelector('[data-testid="composer-input"]').selectionStart`)) === "请根据以下内容写周报：".length);

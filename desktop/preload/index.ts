@@ -155,6 +155,7 @@ const api: HarnessApi = {
   onGroupInbound: cb => on<[any]>("group:inbound", cb),
   onGroupLog: cb => on<[any]>("group:log", cb),
   onRunAdvance: cb => on<[any]>("run:advance", cb),
+  onRunScheduled: cb => on<[any]>("run:scheduled", cb),
   groupAck: (reqId, ok, queued) => ipcRenderer.invoke("group:ack", reqId, ok, queued),
   groupDrop: (reqId, why) => ipcRenderer.invoke("group:drop", reqId, why),
   onApproval: cb => on<[any]>("approval:request", cb),

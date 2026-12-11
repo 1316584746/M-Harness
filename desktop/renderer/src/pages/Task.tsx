@@ -7,6 +7,7 @@ import { Icon } from "../components/Icon";
 import { Markdown } from "../components/Markdown";
 import { repairFlatMarkdown } from "../lib/flatMarkdown";
 import { ModelPicker } from "../components/ModelPicker";
+import { useSlashMenu } from "../components/SlashMenu";
 import { ProviderPicker } from "../components/ProviderPicker";
 import { FlowLive, FlowTranscript } from "../components/FlowRun";
 import { AdvanceDialog, type AdvanceOptions } from "../components/AdvanceDialog";
@@ -331,6 +332,9 @@ export function TaskPage({
   // ───── 输入 ─────
   const [input, setInput] = useState(() => (turns.length === 0 ? taskPrompt(task) : ""));
   const area = useRef<HTMLTextAreaElement>(null);
+  // 输入 / 弹出动作、技能、MCP 菜单（和对话页同一个）
+  const slashActions = useMemo(() => ((parseCfg(state.configText)?.actions ?? []) as Array<{ id: string; name: string; prompt: string; hidden?: boolean; skill?: string; output?: string }>).filter(a => !a.hidden), [state.configText]);
+  const slash = useSlashMenu({ input, setInput, area, actions: slashActions });
   useEffect(() => {
     const el = area.current;
     if (!el) return;
@@ -795,6 +799,7 @@ export function TaskPage({
               <div className="composer-grip" data-testid="task-input-grip" title="拖动调整输入框高度" onMouseDown={startInputResize} />
               <ImageStrip images={pics.images} error={pics.error} onRemove={pics.remove} />
               <PasteStrip pastes={pasted.pastes} error={pasted.error} onRemove={pasted.remove} onBack={id => { const t = pasted.take(id); if (t) { setInput(v => (v && !/\s$/.test(v) ? v + "\n" : v) + t); area.current?.focus(); } }} />
+              {slash.menu}
               <textarea
                 ref={area}
                 data-testid="task-input"
@@ -808,6 +813,7 @@ export function TaskPage({
                   if (!e.defaultPrevented) pics.onPaste(e);
                 }}
                 onKeyDown={e => {
+                  if (slash.onKeyDown(e)) return;
                   if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) {
                     e.preventDefault();
                     send();

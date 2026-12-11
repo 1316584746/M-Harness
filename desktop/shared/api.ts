@@ -368,6 +368,15 @@ export interface AdvanceRequestDTO {
   userWords: string;
 }
 
+/** Agent 设的定时到点了：把 text 作为新消息发回 sessionKey 对应的对话 */
+export interface ScheduledFireDTO {
+  sessionKey: string;
+  id: string;
+  title: string;
+  /** 发给 Agent 的完整内容（带「系统发的、不是用户说话」的说明） */
+  text: string;
+}
+
 /** 绑定了需求的群里，在主进程里答完的一问一答（群成员提问等）：界面记进任务的事件流 */
 export interface GroupLogDTO {
   taskId: string;
@@ -723,6 +732,7 @@ export interface HarnessApi {
   onGroupLog(cb: (m: GroupLogDTO) => void): () => void;
   /** Agent 登记了「本轮结束后自动进入下一步」（advance_next）；是否放行由界面按用户原话核对 */
   onRunAdvance(cb: (m: AdvanceRequestDTO) => void): () => void;
+  onRunScheduled(cb: (m: ScheduledFireDTO) => void): () => void;
   onApproval(cb: (req: ApprovalRequest) => void): () => void;
   /** 这条确认已经不用答了（运行被停止 / 已被拒绝）：界面把它撤掉 */
   onApprovalGone(cb: (id: string) => void): () => void;

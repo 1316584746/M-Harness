@@ -2,8 +2,9 @@ import { ContextManager, truncate } from "./context";
 import { Guardrails, denyAll, type Approver } from "./guardrails";
 import type { Asker, Emit, HostTool, ModelAdapter, Msg, Provider, RunResult, Tool } from "./types";
 import { newRunId } from "./trace";
+import { ToolOutputStore } from "../tools/tool-output";
 import type { PausableDeadline } from "./deadline";
-import { AGENT_EFFICIENCY } from "../prompt/agent-safety";
+import { AGENT_EFFICIENCY, AGENT_GUARDS } from "../prompt/agent-safety";
 
 export interface RunOptions {
   provider: Provider;
@@ -68,7 +69,10 @@ function withTimeout(signal: AbortSignal | undefined, ms: number | undefined, de
 export async function runAgent(
   opts: Omit<RunOptions, "provider" | "emit" | "signal"> & { model: ModelAdapter; emit: Emit; signal: AbortSignal },
 ): Promise<RunResult> {
-  const { model, tools, emit, signal, root } = opts;
+  const { model, emit, signal, root } = opts;
+  // 工具输出被截断时留下完整内容，并从这一步起把 read_tool_output 交给模型，让它能取回被截掉的部分
+  const store = new ToolOutputStore();
+  const tools: Tool[] = [...opts.tools];
   const guard = opts.guard ?? new Guardrails();
   const approve = opts.approve ?? denyAll;
   const context = opts.context ?? new ContextManager({ maxTokens: 24000 }, emit);
@@ -149,12 +153,17 @@ export async function runAgent(
             emit({ type: "tool_call", step, name: tool.name, args: parsed.data });
             const t1 = Date.now();
             output = await tool.run(parsed.data, { signal, root, ask: opts.ask }).catch(e => `工具异常：${e?.message ?? e}`);
-            output = truncate(output, context.maxToolOutput);
+            if (tool.name !== "read_tool_output") output = store.cap(call.id, output, context.maxToolOutput);
+            if (store.used && !byName.has("read_tool_output")) {
+              const t = store.tool();
+              tools.push(t);
+              byName.set(t.name, t);
+            }
             emit({ type: "tool_result", step, name: tool.name, output, ms: Date.now() - t1 });
           }
         }
       }
-      messages.push({ role: "tool", toolCallId: call.id, content: truncate(output, context.maxToolOutput) });
+      messages.push({ role: "tool", toolCallId: call.id, content: output.length > context.maxToolOutput + 400 ? truncate(output, context.maxToolOutput) : output });
     }
     if (looping) break;
   }
@@ -223,7 +232,7 @@ export async function runDelegate(
   });
   try {
     // 续接旧 Agent 时它已经有系统要求和此前的对话，只发这一轮的任务
-    const resumePrompt = [`【当前任务】\n${opts.input}`, opts.images?.length && `【附带图片（本机文件，可直接查看）】\n${opts.images.join("\n")}`, AGENT_EFFICIENCY].filter(Boolean).join("\n\n");
+    const resumePrompt = [`【当前任务】\n${opts.input}`, opts.images?.length && `【附带图片（本机文件，可直接查看）】\n${opts.images.join("\n")}`, AGENT_EFFICIENCY, AGENT_GUARDS].filter(Boolean).join("\n\n");
     const running = backend.run({
       prompt,
       ...(opts.sessionKey ? { sessionKey: opts.sessionKey, resumePrompt, ...(opts.freshSession ? { freshSession: true } : {}) } : {}),

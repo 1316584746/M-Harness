@@ -1,5 +1,4 @@
 import { memo, useEffect, useMemo, useRef, useState } from "react";
-import { templateOf } from "../lib/actionSteps";
 import type { AppState } from "../../../shared/api";
 import { api } from "../api";
 import { AskForm } from "../components/AskCard";
@@ -12,6 +11,7 @@ import { QueuedList } from "../components/QueuedList";
 import { ModelPicker } from "../components/ModelPicker";
 import { ProviderPicker } from "../components/ProviderPicker";
 import { McpPicker } from "../components/McpPicker";
+import { useSlashMenu } from "../components/SlashMenu";
 import { BranchPicker } from "../components/BranchPicker";
 import { WorkspacePicker } from "../components/WorkspacePicker";
 import { parseCfg } from "../lib/configEdit";
@@ -59,23 +59,7 @@ export function Chat({ state, store, onChanged, prefill }: { state: AppState; st
 
   // 输入 / 触发「动作」菜单：选中后把动作的提示词模板填进输入框
   const actions = useMemo(() => ((parseCfg(state.configText)?.actions ?? []) as Array<{ id: string; name: string; prompt: string; hidden?: boolean; skill?: string; output?: string }>).filter(a => !a.hidden), [state.configText]);
-  const [sel, setSel] = useState(0);
-  const [dismissed, setDismissed] = useState<string | null>(null);
-  const slash = /^\/(\S*)$/.exec(input);
-  const matches = slash && input !== dismissed ? actions.filter(a => a.name.toLowerCase().includes(slash[1].toLowerCase())) : [];
-  useEffect(() => setSel(0), [slash?.[1]]);
-  const applyAction = (a: { prompt: string; skill?: string; output?: string }) => {
-    const tpl = templateOf(a);
-    const at = tpl.indexOf("{{input}}");
-    const text = tpl.split("{{input}}").join("");
-    setInput(text);
-    setDismissed(null);
-    const caret = at >= 0 ? at : text.length;
-    setTimeout(() => {
-      area.current?.focus();
-      area.current?.setSelectionRange(caret, caret);
-    }, 0);
-  };
+  const slash = useSlashMenu({ input, setInput, area, actions });
 
   // 只有停在底部才跟着往下滚；用户往上翻历史时不再被拽回底部。切换对话 / 发新消息才强制回底部
   const approvalCount = useApprovals().list.length;
@@ -215,19 +199,7 @@ export function Chat({ state, store, onChanged, prefill }: { state: AppState; st
           {info?.problem && <div className="inline-warn">{info.problem}</div>}
           <QueuedList items={store.queued} onCancel={store.dequeue} onEdit={store.editQueued} />
           <div className="composer" data-testid="composer" onDragOver={e => e.preventDefault()} onDrop={onDrop}>
-            {matches.length > 0 && (
-              <div className="menu wide" style={{ left: 12 }} data-testid="action-menu">
-                <div className="menu-title">动作</div>
-                {matches.map((a, i) => (
-                  <button key={a.id} type="button" className={`menu-item ${i === sel ? "active" : ""}`} data-testid={`action-item-${a.id}`} onMouseEnter={() => setSel(i)} onMouseDown={e => (e.preventDefault(), applyAction(a))}>
-                    <span className="menu-main">
-                      <span className="menu-name">/{a.name}</span>
-                      <span className="menu-desc">{(a.skill ? `技能：${a.skill}` : a.prompt).replace(/\s+/g, " ")}</span>
-                    </span>
-                  </button>
-                ))}
-              </div>
-            )}
+            {slash.menu}
             <div className="composer-grip" title="拖动调整输入框高度" onMouseDown={startResize} />
             <div className="composer-top">
               <WorkspacePicker current={ws} repos={repos} onPick={store.setWorkspace} onBrowse={pickWs} disabled={running} />
@@ -252,19 +224,7 @@ export function Chat({ state, store, onChanged, prefill }: { state: AppState; st
                 if (!e.defaultPrevented) pics.onPaste(e);
               }}
               onKeyDown={e => {
-                if (matches.length && !e.nativeEvent.isComposing) {
-                  if (e.key === "ArrowDown" || e.key === "ArrowUp") {
-                    e.preventDefault();
-                    setSel(s => (s + (e.key === "ArrowDown" ? 1 : matches.length - 1)) % matches.length);
-                    return;
-                  }
-                  if (e.key === "Enter" || e.key === "Tab") {
-                    e.preventDefault();
-                    applyAction(matches[sel] ?? matches[0]);
-                    return;
-                  }
-                  if (e.key === "Escape") return setDismissed(input);
-                }
+                if (slash.onKeyDown(e)) return;
                 if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) {
                   e.preventDefault();
                   send();
