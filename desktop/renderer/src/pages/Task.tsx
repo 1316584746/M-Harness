@@ -103,7 +103,7 @@ export function preamble(t: Task, repos: Array<{ name: string; path: string; sta
     const g = t.groupId;
     const L = "lark-cli --profile m-harness";
     lines.push(
-      `飞书需求群（群 ID ${g}）：群主在群里 @ 机器人说的话会进这个对话，你这一轮的回复会自动发回群里，不用再手动发。只有用户明确要你「通知 / @某人 / 查群里聊了什么」时，才用下面的命令（都用 M-Harness 自己的机器人，别换 profile；直接用，不要先跑 --help）：\n- 往群里发消息：${L} im +messages-send --chat-id ${g} --as bot --text "内容"（@人写成 <at user_id="ou_xxx">名字</at>，open_id 先查群成员）\n- 群成员：${L} im +chat-members-list --chat-id ${g} --as bot\n- 群里最近的消息：${L} im +chat-messages-list --chat-id ${g} --as user --order desc --page-size 20 --no-reactions --format json`,
+      `飞书需求群（群 ID ${g}）：群主在群里 @ 机器人说的话会进这个对话，你这一轮的回复会自动发回群里，不用再手动发。只有用户明确要你「通知 / @某人 / 查群里聊了什么」时，才用下面的命令（都用 M-Harness 自己的机器人，别换 profile；直接用，不要先跑 --help）：\n- 往群里发消息：先把内容写进当前目录下的临时文件（如 .mh-msg.txt，用写文件工具，不要用 echo），再 ${L} im +messages-send --chat-id ${g} --as bot --text @.mh-msg.txt，发完删掉这个文件。@人在文件里写成 <at user_id="ou_xxx">名字</at>（open_id 先查群成员）。不要把带 @ 的内容直接写在命令行 --text "..." 里：命令行会吞掉标签里的双引号，群里就会显示成一串 <at user_id=ou_xxx> 的原文、也不会真的 @ 到人；发完看群里是不是真 @ 了，不对就改用文件方式重发\n- 群成员：${L} im +chat-members-list --chat-id ${g} --as bot\n- 群里最近的消息：${L} im +chat-messages-list --chat-id ${g} --as user --order desc --page-size 20 --no-reactions --format json`,
     );
   }
   lines.push("回复里提到需求、文档、网页时，请用 Markdown 链接写成 [标题](完整网址)，界面里才能直接点开；只有标题没有网址的，请在后面补上网址。");
