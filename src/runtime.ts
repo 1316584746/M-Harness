@@ -8,7 +8,7 @@ import { createJsonlTrace, fanout, newRunId } from "./core/trace";
 import type { Asker, Emit, HostTool, Msg, RunResult, Tool } from "./core/types";
 import { askUserTool } from "./tools/ask-user";
 import { toHostTools } from "./tools/host-tools";
-import { AGENT_EFFICIENCY, agentSafetyPrompt } from "./prompt/agent-safety";
+import { AGENT_EFFICIENCY, AGENT_GUARDS, agentSafetyPrompt } from "./prompt/agent-safety";
 import { scopePluginTools } from "./prompt/plugin-scope";
 import { askGuidePrompt } from "./prompt/ask-guide";
 import { incidentPrompt, looksLikeIncident } from "./prompt/incident";
@@ -251,8 +251,8 @@ export class Runtime {
 
     // 外部 Agent 用自己的终端和文件工具、不受路径沙箱约束：用提示词划好操作边界（有人可问时让它用 ask_user 问）
     const safety = provider.kind === "agent" ? agentSafetyPrompt(root, !!req.ask) : undefined;
-    // 模型同样需要效率约束：否则容易对着一堆工具反复试探
-    const modelEfficiency = provider.kind === "model" ? AGENT_EFFICIENCY : undefined;
+    // 模型同样需要效率与命令约束（以前只给效率提示，不落临时文件 / 不跑 --fix 这些没告诉它）
+    const modelEfficiency = provider.kind === "model" ? `${AGENT_EFFICIENCY}\n\n${AGENT_GUARDS}` : undefined;
     const guard = this.guardFor(mode, req.guest);
     const signal = req.signal ?? new AbortController().signal;
     // 整次运行的超时：AI 等操作人回答问题 / 批准写操作的时间不算（否则人离开一会儿回来就是「运行超时」）

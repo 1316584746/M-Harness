@@ -1375,6 +1375,13 @@ pre.mini {
   overflow: hidden;
   text-overflow: ellipsis;
 }
+.cleaned-note {
+  font-size: 12px;
+  color: var(--text-3);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
 .step {
   display: flex;
   gap: 12px;

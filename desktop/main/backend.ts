@@ -54,6 +54,7 @@ import { createChat, fetchWorkItemChat, inspectChat, parseChatRef, type WorkChat
 import { advanceNextTool } from "../../src/tools/advance-next";
 import { findReplyImages } from "../../src/channels/images-out";
 import { diffSnapshots, snapshotWorkTree, type WorkSnap } from "../../src/tools/run-changes";
+import { sweepScratch } from "../../src/tools/scratch";
 import { readRunPatch, readRunRoot, saveRunChanges } from "./run-changes-store";
 import { fetchDingtalkTodos, fetchFeishuTodos, sortTodos, createFeishuSubtask, updateFeishuSubtask, type SubtaskCreated, type SubtaskResult, type SubtaskUpdate, type TodoSource } from "../../src/tools/workbench";
 import { addChild, patchChild } from "../shared/todoPatch";
@@ -1687,6 +1688,10 @@ export class Backend {
       if (mir) this.mirror().answer(mir.title, { reason: r.reason, text: r.text, error: r.error });
       await finishGroup(r);
       const before = await beforeP;
+      // 本轮写出来的临时产物（抓文档 / diff 转存 / 解析脚本…）自动清掉，不再堆在 IDEA 的 Unversioned Files 里；
+      // 只删本轮（mtime >= 开跑时间）新出现的、明显像临时文件的未跟踪文件，不碰源码和用户旧文件
+      const cleaned = await sweepScratch(changeRoot, runStartedAt).catch(() => []);
+      if (cleaned.length) this.log(`[清理] 本轮临时文件 ${cleaned.length} 个：${cleaned.join("、")}`);
       // 改动摘要只是卡片上的附加信息（全仓 git add -A + 逐文件 diff）：不能让大仓库把它拖成「答完了还在转圈」
       const changes = before
         ? await Promise.race([
@@ -1704,6 +1709,7 @@ export class Backend {
         traceFile: r.traceFile,
         runId: r.runId,
         ...(changes?.length ? { changes } : {}),
+        ...(cleaned.length ? { cleaned } : {}),
       };
     } catch (e: any) {
       // 例如 provider 缺 Key：作为一次失败的运行返回，而不是让 IPC 抛异常

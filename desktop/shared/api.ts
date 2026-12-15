@@ -484,6 +484,8 @@ export interface FileChangeDTO {
 export interface RunOutcome {
   /** 这一轮改了哪些文件（工作区是 git 仓库、且有改动时才有） */
   changes?: FileChangeDTO[];
+  /** 这一轮新产生、已自动清掉的临时文件（抓文档 / diff 转存 / 解析脚本等） */
+  cleaned?: string[];
   reason: "final" | "max_steps" | "aborted" | "error";
   text: string;
   error?: string;

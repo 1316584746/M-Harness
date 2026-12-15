@@ -30,8 +30,8 @@ export const BUILTIN_STEPS: BuiltinStep[] = [
   { id: "plan", slug: "plan", name: "方案设计", description: "读需求扫仓库，按团队模板出技术方案：整体流程、自动识别涉及的服务、业务边界、库表、接口和核心方法流程图（高亮改动）、变更、灰度、风险、配置（不改代码）", prompt: builtinPrompt("plan"), file: "action-plan.md" },
   { id: "build", slug: "build", name: "进行开发", description: "按方案或指令改代码并自检", prompt: builtinPrompt("build"), file: "action-build.md" },
   { id: "review", slug: "review", name: "代码CR", description: "换个视角对账、找问题（不改代码）", prompt: builtinPrompt("review"), file: "action-review.md" },
-  { id: "dev", slug: "dev", name: "联调", description: "把开发分支合到 master 并推送，返回代码 MR", prompt: builtinPrompt("dev"), file: "action-dev.md" },
-  { id: "ship", slug: "ship", name: "提测", description: "推分支并准备提测 MR（目标是测试分支）", prompt: builtinPrompt("ship"), file: "action-ship.md" },
+  { id: "dev", slug: "dev", name: "联调", description: "有未提交改动先提交（提交前问你确认）→ 把开发分支合到 master 并推送，返回代码 MR", prompt: builtinPrompt("dev"), file: "action-dev.md" },
+  { id: "ship", slug: "ship", name: "提测", description: "有未提交改动先提交（提交前问你确认）→ 推分支并准备提测 MR（目标是测试分支）", prompt: builtinPrompt("ship"), file: "action-ship.md" },
   { id: "release", slug: "release", name: "上线检查", description: "列出本次改动涉及服务要新增的配置：xxl-job、MQ、数据库字段、Nacos / 机器配置文件等（不改代码）", prompt: builtinPrompt("release"), file: "action-release.md" },
 ];
 

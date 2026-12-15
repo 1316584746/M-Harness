@@ -106,7 +106,7 @@ export function preamble(t: Task, repos: Array<{ name: string; path: string; sta
     const g = t.groupId;
     const L = "lark-cli --profile m-harness";
     lines.push(
-      `飞书需求群（群 ID ${g}）：群主在群里 @ 机器人说的话会进这个对话，你这一轮的回复会自动发回群里，不用再手动发。只有用户明确要你「通知 / @某人 / 查群里聊了什么」时，才用下面的命令（都用 M-Harness 自己的机器人，别换 profile；直接用，不要先跑 --help）：\n- 往群里发消息：先把内容写进**系统临时目录**下的文件（Windows 如 $env:TEMP\\mh-msg.txt，不要写进仓库 / .mhtmp），再 ${L} im +messages-send --chat-id ${g} --as bot --text @$env:TEMP\\mh-msg.txt（或该文件的绝对路径），发完删掉。@人在文件里写成 <at user_id="ou_xxx">名字</at>（open_id 先查群成员）。不要把带 @ 的内容直接写在命令行 --text "..." 里：命令行会吞掉标签里的双引号，群里就会显示成一串 <at user_id=ou_xxx> 的原文、也不会真的 @ 到人；发完看群里是不是真 @ 了，不对就改用文件方式重发\n- 群成员：${L} im +chat-members-list --chat-id ${g} --as bot\n- 群里最近的消息：${L} im +chat-messages-list --chat-id ${g} --as user --order desc --page-size 20 --no-reactions --format json`,
+      `飞书需求群（群 ID ${g}）：群主在群里 @ 机器人说的话会进这个对话，你这一轮的回复会自动发回群里，不用再手动发。只有用户明确要你「通知 / @某人 / 查群里聊了什么」时，才用下面的命令（都用 M-Harness 自己的机器人，别换 profile；直接用，不要先跑 --help）：\n- 往群里发消息：先把内容写进**系统临时目录**下的文件（Windows 如 $env:TEMP\\mh-msg.txt，不要写进仓库 / .mhtmp），再 ${L} im +messages-send --chat-id ${g} --as bot --text @$env:TEMP\\mh-msg.txt（或该文件的绝对路径），发完删掉。@人在文件里写成 <at user_id="ou_xxx">名字</at>（open_id 用下面两条命令查）。不要把带 @ 的内容直接写在命令行 --text "..." 里：命令行会吞掉标签里的双引号，群里就会显示成一串 <at user_id=ou_xxx> 的原文、也不会真的 @ 到人；发完看群里是不是真 @ 了，不对就改用文件方式重发\n- 群里最近的消息 / 群里出现过的人（发过言的 + 被 @ 过的，带姓名和 open_id）：${L} im +chat-messages-list --chat-id ${g} --as user --order desc --page-size 50 --no-reactions --format json\n- 需求工作项的测试人员（姓名 + 邮箱）：meegle url decode --url <PRD 链接> 拿 simple_name / work_item_id，再 meegle workitem get --project-key <simple_name> --work-item-id <work_item_id> --format json 看 work_item_attribute.role_members 里 name 是 QA / 测试 / 测试人员的成员\n- 查部门 / 认测试（姓名 → open_id + department）：${L} contact +search-user --queries "张三,李四" --as user（department 含「质量保障 / 测试 / QA」的就是测试人员；重名会返回多条，要核对）\n- 只有邮箱、换不出 open_id 时发卡片：{"elements":[{"tag":"div","text":{"tag":"lark_md","content":"<at email=xxx@wukongsch.com></at> …"}}]} 写进临时文件 card.json，再 ${L} im +messages-send --chat-id ${g} --as bot --msg-type interactive --content @card.json\n- ❗机器人身份没有 im:chat.members:read 权限，别用 ${L} im +chat-members-list --as bot（一定报 99991672）`,
     );
   }
   lines.push("回复里提到需求、文档、网页时，请用 Markdown 链接写成 [标题](完整网址)，界面里才能直接点开；只有标题没有网址的，请在后面补上网址。");
@@ -932,6 +932,11 @@ export function TaskPage({
                           </div>
                         )}
                         {!!r.ai.changes?.length && <ChangesCard runId={r.ai.runId} changes={r.ai.changes} />}
+                        {!!r.ai.cleaned?.length && (
+                          <div className="cleaned-note" title={r.ai.cleaned.join("\n")}>
+                            已自动清理本轮产生的 {r.ai.cleaned.length} 个临时文件：{r.ai.cleaned.slice(0, 6).join("、")}{r.ai.cleaned.length > 6 ? " 等" : ""}
+                          </div>
+                        )}
                         {(st === "error" || st === "aborted") && <RunFailure text={r.ai.text ?? ""} aborted={st === "aborted"} onRetry={!running && r.n === lastRound?.n ? () => retry(r) : undefined} />}
                       </div>
                       {st === "running" && (

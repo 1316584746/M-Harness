@@ -395,6 +395,11 @@ export const AssistantMsg = memo(function AssistantMsg({ t, onRunSql, onRetry }:
             <Markdown text={repairFlatMarkdown(t.text)} onRunSql={onRunSql} />
           ))}
         {!!t.changes?.length && <ChangesCard runId={t.runId} changes={t.changes} />}
+        {!!t.cleaned?.length && (
+          <div className="cleaned-note" title={t.cleaned.join("\n")}>
+            已自动清理本轮产生的 {t.cleaned.length} 个临时文件：{t.cleaned.slice(0, 6).join("、")}{t.cleaned.length > 6 ? " 等" : ""}
+          </div>
+        )}
       </ConvoAi>
     </div>
   );
