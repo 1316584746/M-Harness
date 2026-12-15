@@ -129,7 +129,8 @@ export function buildFlow(events: HarnessEvent[], times: number[] | undefined, f
         break;
       }
       case "model_reply": {
-        const text = e.reply.message.content?.trim();
+        // content 优先；智谱等思考模型可能只有 reasoning（适配器通常已顶到 content，这里再兜一层）
+        const text = (e.reply.message.content || e.reply.message.reasoning)?.trim();
         if (text) say(text, t, "\n\n");
         break;
       }

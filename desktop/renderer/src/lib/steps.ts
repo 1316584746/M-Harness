@@ -82,7 +82,7 @@ export function buildRunView(events: HarnessEvent[], timestamps?: number[]): Run
         const s = stepOf(e.step);
         s.ms = e.ms;
         s.tokens = e.tokens;
-        s.text = e.reply.message.content || undefined;
+        s.text = e.reply.message.content || e.reply.message.reasoning || undefined;
         view.tokens += e.tokens;
         sumMs += e.ms;
         if (e.reply.toolCalls?.length) view.activity = `准备调用 ${e.reply.toolCalls.map(c => c.name).join("、")}…`;

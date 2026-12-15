@@ -17,6 +17,11 @@ export interface Msg {
   toolCallId?: string;
   /** user 消息附带的图片（本机文件绝对路径；发给模型时才读成 base64，所以对话记录 / trace 里不会塞大段图片数据） */
   images?: string[];
+  /**
+   * 思考链原文（智谱 reasoning_content / DeepSeek 等）。
+   * 多轮 / 工具调用时要原样回传；界面优先展示 content，content 为空时才会用它顶上。
+   */
+  reasoning?: string;
 }
 
 export interface Usage {

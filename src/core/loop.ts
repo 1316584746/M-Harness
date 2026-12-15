@@ -118,7 +118,7 @@ export async function runAgent(
     const assistant: Msg = { ...reply.message, role: "assistant", toolCalls: reply.toolCalls };
     messages.push(assistant);
 
-    if (!reply.toolCalls?.length) return finish("final", reply.message.content);
+    if (!reply.toolCalls?.length) return finish("final", reply.message.content || reply.message.reasoning || "");
 
     for (const call of reply.toolCalls) {
       // 同一个工具、同样的参数反复调：多半是卡在循环里（不限步数时尤其要防着，不然要空转到超时）
@@ -181,8 +181,8 @@ export async function runAgent(
       const used = reply.usage?.total ?? 0;
       tokens += used;
       emit({ type: "model_reply", step: steps + 1, reply, ms: Date.now() - t0, tokens: used });
-      if (!reply.toolCalls?.length && reply.message.content?.trim()) {
-        summary = reply.message.content;
+      if (!reply.toolCalls?.length && (reply.message.content || reply.message.reasoning)?.trim()) {
+        summary = reply.message.content || reply.message.reasoning || "";
         messages.push({ ...reply.message, role: "assistant" });
       }
     } catch {
