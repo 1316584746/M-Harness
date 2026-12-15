@@ -5,6 +5,7 @@ import { skipPluginsFor, toolBudgetFor } from "./budget";
 import { type PasteRef, pasteBlock } from "./pasteText";
 import { applyQueuedEdit } from "./queueEdit";
 import { groupCatchUp } from "./groupCatchUp";
+import { historyAfterRun } from "../../../../src/core/context";
 import { continuePrompt, lastRunFromTurns, parseContinue } from "../../../../src/prompt/continue";
 import { slim, slimEvents } from "./sessionSlim";
 
@@ -20,6 +21,8 @@ export interface QueuedMsg {
   step?: StepRef;
   /** 右侧自由追问绑到产物：更新左侧，但不按「推进动作」限工具 / 关插件 */
   revise?: boolean;
+  /** 已有产物上的改稿 / 重做：排队时也要带上，否则出队后会丢掉收紧预算 */
+  rework?: boolean;
 }
 
 /** 推进任务时选的步骤：id（analysis / plan / build … 或自定义动作的 id）和显示名 */
@@ -217,7 +220,24 @@ export function useChatStore(state: AppState, storageKey = KEY) {
   const setSessionWorkspace = useCallback((sid: string, w: string) => setSessions(ss => ss.map(s => (s.id === sid && s.workspace !== w ? { ...s, workspace: w } : s))), []);
 
   const send = useCallback(
-    async (text: string, onFinished?: () => void, runInput?: string, opts?: { fresh?: boolean; images?: string[]; pastes?: PasteRef[]; step?: StepRef; revise?: boolean; sid?: string; groupReq?: string }) => {
+    async (
+      text: string,
+      onFinished?: () => void,
+      runInput?: string,
+      opts?: {
+        fresh?: boolean;
+        images?: string[];
+        pastes?: PasteRef[];
+        step?: StepRef;
+        revise?: boolean;
+        /** 已有产物上的改稿：收紧工具预算，别再整仓重探 */
+        rework?: boolean;
+        /** 失败 / 中断后点「继续」：即使正文还是原问题，也补上「接着做」指令 */
+        resume?: boolean;
+        sid?: string;
+        groupReq?: string;
+      },
+    ) => {
       // sid：指定发到哪个对话（飞书群里的消息要进任务自己的对话，不管当前打开的是哪个）；groupReq：这一轮是群里问的，结果由主进程回复到群里
       const cur = ref.current.find(s => s.id === (opts?.sid ?? activeId));
       if (isRunning(cur)) return;
@@ -248,12 +268,20 @@ export function useChatStore(state: AppState, storageKey = KEY) {
       let r: Awaited<ReturnType<typeof api.run>>;
       try {
         // 群里别人 @ 机器人问过、答过的（上次运行之后新记的）：补给模型当背景，追问时接得上
-        // 只说「继续」：把上一轮做到哪了整理给模型，让它接着做，而不是对着两个字乱猜（推进任务的步骤按钮不算）
-        // 右侧追问（revise）虽带 step 用来同步产物，工具策略仍按自由对话：不限预算、不关插件
+        // 「继续」/ 点续跑：把上一轮做到哪了整理给模型，并带上已写入 history 的工具过程，接着做而不是重开
+        // 推进动作：关插件 + 全量/改稿预算；右侧追问同步产物（revise）：保留插件，但有预算的步骤仍限工具次数
         const asAction = !!opts?.step && !opts?.revise;
-        const cont = asAction || opts?.fresh ? undefined : parseContinue(text);
-        const input = groupCatchUp(cur?.turns ?? []) + (cont ? continuePrompt(lastRunFromTurns(cur?.turns ?? []), cont.extra) : "") + (runInput ?? text) + pasteBlock(opts?.pastes);
-        r = await api.run({ runKey: key, ...(opts?.groupReq ? { groupReq: opts.groupReq } : { mirror: { title: mirrorTitle, question: text } }), input, images: opts?.images?.length ? opts.images : undefined, provider: prov, history, workspace: ws, model: mdl, disabledTools: off.length ? off : undefined, sessionKey: sid, ...(opts?.fresh ? { fresh: true } : {}), ...(asAction && toolBudgetFor(opts?.step?.id) ? { toolBudget: toolBudgetFor(opts!.step!.id) } : {}), ...(asAction && skipPluginsFor(opts?.step?.id) ? { noPlugins: true } : { pluginTexts: [text, ...(cur?.turns ?? []).filter(t => t.role === "user").slice(-2).reverse().map(t => t.text)] }) });
+        const budgetMode = opts?.revise || opts?.rework ? "revise" : "full";
+        const budget = toolBudgetFor(opts?.step?.id, budgetMode);
+        const lastRun = lastRunFromTurns(cur?.turns ?? []);
+        const cont = opts?.fresh ? undefined : parseContinue(text);
+        const resumeBlock = cont
+          ? continuePrompt(lastRun, cont.extra)
+          : opts?.resume && lastRun
+            ? continuePrompt(lastRun, "")
+            : "";
+        const input = groupCatchUp(cur?.turns ?? []) + resumeBlock + (runInput ?? text) + pasteBlock(opts?.pastes);
+        r = await api.run({ runKey: key, ...(opts?.groupReq ? { groupReq: opts.groupReq } : { mirror: { title: mirrorTitle, question: text } }), input, images: opts?.images?.length ? opts.images : undefined, provider: prov, history, workspace: ws, model: mdl, disabledTools: off.length ? off : undefined, sessionKey: sid, ...(opts?.fresh ? { fresh: true } : {}), ...(budget ? { toolBudget: budget } : {}), ...(asAction && skipPluginsFor(opts?.step?.id) ? { noPlugins: true } : { pluginTexts: [text, ...(cur?.turns ?? []).filter(t => t.role === "user").slice(-2).reverse().map(t => t.text)] }) });
       } catch (e: any) {
         // 主进程那边崩了 / 通道断了：不能让这一轮永远停在「运行中」，按失败处理并给出原因
         r = { reason: "error", text: "", error: `和后台的连接出问题了：${e?.message ?? e}`, steps: 0, tokens: 0, messages: history, traceFile: "", runId: "" } as Awaited<ReturnType<typeof api.run>>;
@@ -267,7 +295,8 @@ export function useChatStore(state: AppState, storageKey = KEY) {
             : {
                 ...s,
                 updated: Date.now(),
-                history: r.reason === "final" || r.reason === "max_steps" ? r.messages : s.history,
+                // 中断 / 失败也留下工具过程，下一轮「继续」才能接着做（Cursor 靠会话续接，模型靠这段 history）
+                history: historyAfterRun(r.reason, r.messages, s.history),
                 turns: s.turns.map(t =>
                   t.id === key
                     ? {
@@ -324,9 +353,26 @@ export function useChatStore(state: AppState, storageKey = KEY) {
   const [queues, setQueues] = useState<Record<string, QueuedMsg[]>>({});
   const queued = activeId ? (queues[activeId] ?? []) : [];
   const enqueue = useCallback(
-    (text: string, onFinished?: () => void, runInput?: string, images?: string[], step?: StepRef, pastes?: PasteRef[], sid?: string, revise?: boolean) => {
+    (text: string, onFinished?: () => void, runInput?: string, images?: string[], step?: StepRef, pastes?: PasteRef[], sid?: string, revise?: boolean, rework?: boolean) => {
       const id = sid ?? activeId;
-      if (id) setQueues(q => ({ ...q, [id]: [...(q[id] ?? []), { text, onFinished, runInput, images, step, pastes, ...(revise ? { revise: true } : {}) }] }));
+      if (id) {
+        setQueues(q => ({
+          ...q,
+          [id]: [
+            ...(q[id] ?? []),
+            {
+              text,
+              onFinished,
+              runInput,
+              images,
+              step,
+              pastes,
+              ...(revise ? { revise: true } : {}),
+              ...(rework ? { rework: true } : {}),
+            },
+          ],
+        }));
+      }
     },
     [activeId],
   );
@@ -344,7 +390,20 @@ export function useChatStore(state: AppState, storageKey = KEY) {
     const [first, ...rest] = queues[activeId] ?? [];
     if (!first) return;
     setQueues(q => ({ ...q, [activeId]: rest }));
-    void send(first.text, first.onFinished, first.runInput, first.images?.length || first.pastes?.length || first.step || first.revise ? { ...(first.images?.length ? { images: first.images } : {}), ...(first.pastes?.length ? { pastes: first.pastes } : {}), ...(first.step ? { step: first.step } : {}), ...(first.revise ? { revise: true } : {}) } : undefined);
+    void send(
+      first.text,
+      first.onFinished,
+      first.runInput,
+      first.images?.length || first.pastes?.length || first.step || first.revise || first.rework
+        ? {
+            ...(first.images?.length ? { images: first.images } : {}),
+            ...(first.pastes?.length ? { pastes: first.pastes } : {}),
+            ...(first.step ? { step: first.step } : {}),
+            ...(first.revise ? { revise: true } : {}),
+            ...(first.rework ? { rework: true } : {}),
+          }
+        : undefined,
+    );
   }, [queues, active, activeId, send]);
 
   // Agent 设的定时到点（主进程里计时）：把它留的话发回设定时的那个对话；那一轮还在跑就排队，等结束后再发

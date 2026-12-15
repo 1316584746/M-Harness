@@ -25,8 +25,8 @@ export function useSlashMenu({
   menu: ReactNode;
   chip: ReactNode;
   onKeyDown: (e: KeyboardEvent<HTMLTextAreaElement>) => boolean;
-  /** 发送前：有芯片就把模板和指令拼成全文，并清掉芯片 */
-  resolve: (text: string) => string;
+  /** 发送前：有芯片就把模板和指令拼成全文，并清掉芯片；动作芯片额外带回 step，便于限预算 / 关插件 */
+  resolve: (text: string) => { text: string; action?: { id: string; name: string } };
   clear: () => void;
   hasPick: boolean;
 } {
@@ -68,10 +68,14 @@ export function useSlashMenu({
   const clear = () => setPick(null);
 
   const resolve = (text: string) => {
-    if (!pick) return text;
+    if (!pick) return { text };
+    const action =
+      pick.kind === "action" && pick.key.startsWith("a:")
+        ? { id: pick.key.slice(2), name: pick.name }
+        : undefined;
     const out = fillSlashPick(pick, text);
     setPick(null);
-    return out;
+    return { text: out, ...(action ? { action } : {}) };
   };
 
   const onKeyDown = (e: KeyboardEvent<HTMLTextAreaElement>): boolean => {

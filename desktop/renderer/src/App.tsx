@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties } from "react";
 import type { AppState, GroupInboundDTO, TodoItemDTO } from "../../shared/api";
 import { api } from "./api";
 import { parseCfg } from "./lib/configEdit";
@@ -306,9 +306,12 @@ function Shell({ state, refresh }: { state: AppState; refresh: () => void }) {
           ? "更新失败 · 查看"
           : `新版本 v${update.latest}`;
 
-  useEffect(() => {
+  // layout 阶段就写主题，避免首帧仍按浅色 :root 画一截（系统标题栏颜色仍走下面的 setTheme）
+  useLayoutEffect(() => {
     document.documentElement.dataset.theme = theme;
     localStorage.setItem("theme", theme);
+  }, [theme]);
+  useEffect(() => {
     void api.setTheme(theme);
   }, [theme]);
 

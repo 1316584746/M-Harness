@@ -162,4 +162,25 @@ describe("agent loop", () => {
     expect(out.length).toBeLessThan(1200);
     expect(out).toContain("已截断");
   });
+
+  it("toolBudget：到探索上限就收尾；写出结论时按 final（模型路径也生效，不只 Cursor）", async () => {
+    // 前 3 次工具 → 触顶；第 4 条给收尾总结用（后面的工具调用不应再执行）
+    const loop = [
+      ...Array.from({ length: 3 }, (_, i) => call("list_dir", { path: `d${i}` }, `c${i}`)),
+      say("基于已查内容写出方案"),
+      ...Array.from({ length: 5 }, (_, i) => call("list_dir", { path: `x${i}` }, `x${i}`)),
+    ];
+    const { result, events } = await go(loop, { maxSteps: 0, toolBudget: 3 });
+    expect(result).toMatchObject({ reason: "final", text: "基于已查内容写出方案" });
+    expect(events.filter(e => e.type === "tool_call")).toHaveLength(3);
+    expect(events.some(e => e.type === "agent_progress" && (e as any).line?.includes("探索上限"))).toBe(true);
+  });
+
+  it("toolBudget：没写出结论时 reason=max_steps，错误说明到了探索上限", async () => {
+    const loop = Array.from({ length: 10 }, (_, i) => call("list_dir", { path: `d${i}` }, `c${i}`));
+    const { result } = await go(loop, { maxSteps: 0, toolBudget: 2 });
+    expect(result.reason).toBe("max_steps");
+    expect(result.error).toContain("探索上限");
+    expect(result.steps).toBe(2);
+  });
 });

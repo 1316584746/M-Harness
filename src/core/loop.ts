@@ -38,7 +38,10 @@ export interface RunOptions {
   sessionKey?: string;
   /** 开全新上下文（不续接旧 Agent） */
   freshSession?: boolean;
-  /** 外部 Agent 的探索预算（工具调用次数上限，见 DelegateInput.toolBudget） */
+  /**
+   * 探索预算（工具调用次数上限）。
+   * 外部 Agent（Cursor）与本地模型 loop 都会用：到数就收尾写结论，避免只读步骤空转到超时。
+   */
   toolBudget?: number;
 }
 
@@ -79,10 +82,13 @@ export async function runAgent(
   const approve = opts.approve ?? denyAll;
   const context = opts.context ?? new ContextManager({ maxTokens: 24000 }, emit);
   const maxSteps = opts.maxSteps ?? 20;
-  /** 0（或负数）= 不限步数：靠超时、中断和下面的「重复调用」检测收尾 */
+  /** 0（或负数）= 不限步数：靠超时、中断、探索预算和下面的「重复调用」检测收尾 */
   const unlimited = maxSteps <= 0;
+  const budget = opts.toolBudget && opts.toolBudget > 0 ? opts.toolBudget : 0;
   const callCounts = new Map<string, number>();
   let looping: { name: string; n: number } | undefined;
+  let budgetHit = false;
+  let usedTools = 0;
   const byName = new Map(tools.map(t => [t.name, t]));
 
   let messages: Msg[] = [
@@ -132,6 +138,16 @@ export async function runAgent(
     if (terminal) return finish("final", displayText(reply.message));
 
     for (const call of toolCalls!) {
+      if (budget && usedTools >= budget) {
+        budgetHit = true;
+        messages.push({
+          role: "tool",
+          toolCallId: call.id,
+          content: "探索预算已用完，本工具未执行。请直接基于已有信息写结论 / 产物。",
+        });
+        continue;
+      }
+      usedTools++;
       // 同一个工具、同样的参数反复调：多半是卡在循环里（不限步数时尤其要防着，不然要空转到超时）
       let key = call.name;
       try {
@@ -175,14 +191,23 @@ export async function runAgent(
         }
       }
       messages.push({ role: "tool", toolCallId: call.id, content: output.length > context.maxToolOutput + 400 ? truncate(output, context.maxToolOutput) : output });
+      if (budget && usedTools >= budget) budgetHit = true;
+    }
+    if (budgetHit) {
+      emit({ type: "agent_progress", line: `已调用 ${usedTools} 次工具，到本步的探索上限，让它直接写结论…`, kind: "status" });
+      break;
     }
     if (looping) break;
   }
-  // 步数用完了：再让模型（不算一步、不许再调工具）把「做完了什么、发现了什么、还差什么」说清楚，
-  // 用户看到的是进展和下一步，而不是光秃秃的一句「超过最大步数」；回复「继续」就能接着做
+  // 步数 / 预算用完，或卡在重复调用：再让模型（不算一步、不许再调工具）把结论说清楚
   let summary = "";
   if (!signal.aborted) {
-    const hint: Msg = { role: "user", content: looping ? WRAP_UP.replace("步数已用完", "你在重复同样的调用") : WRAP_UP };
+    const hintText = looping
+      ? WRAP_UP.replace("步数已用完", "你在重复同样的调用")
+      : budgetHit
+        ? BUDGET_WRAP_UP
+        : WRAP_UP;
+    const hint: Msg = { role: "user", content: hintText };
     messages.push(hint);
     try {
       messages = context.fit(messages);
@@ -191,7 +216,8 @@ export async function runAgent(
       const prog = coalesceProgress(emit);
       let reply;
       try {
-        reply = await model.chat(messages, tools, signal, (line, kind) => {
+        // 收尾不许再调工具，避免「总结」又变成下一轮探索
+        reply = await model.chat(messages, [], signal, (line, kind) => {
           if (!signal.aborted) prog.push(line, kind);
         });
       } finally {
@@ -213,12 +239,24 @@ export async function runAgent(
     }
     if (!summary) messages = messages.filter(m => m !== hint); // 没总结成：别把这条提示留在历史里（历史要以工具结果结尾才合法）
   }
-  return finish("max_steps", summary, looping ? `同一个调用（${looping.name}，参数相同）已重复 ${looping.n} 次，像是卡在循环里，已停止` : `超过最大步数 ${maxSteps}`);
+  // 探索预算到了且写出了结论：按正常完成交给 UI（产物能进左侧），别显示成「出错」
+  if (budgetHit && summary) return finish("final", summary);
+  return finish(
+    "max_steps",
+    summary,
+    looping
+      ? `同一个调用（${looping.name}，参数相同）已重复 ${looping.n} 次，像是卡在循环里，已停止`
+      : budgetHit
+        ? `已调用 ${usedTools} 次工具，到探索上限`
+        : `超过最大步数 ${maxSteps}`,
+  );
 }
 
 /** 同一个工具 + 同样参数累计调这么多次，就当卡在循环里 */
 const REPEAT_LIMIT = 15;
 const WRAP_UP = "【步数已用完】这次不能再调用任何工具了。请直接用文字回复：1) 已经完成了什么、查到了什么（给出具体结论 / 文件 / 数据）；2) 还有什么没做完、卡在哪；3) 建议下一步怎么做。用户回复「继续」你就接着做。";
+const BUDGET_WRAP_UP =
+  "【探索预算已用完】这次不能再调用任何工具了。请基于已经查到的信息直接写出完整结论 / 产物；缺的信息写进「待确认」，不要再说还要再查。";
 
 /** 委托给自带 loop 的外部 Agent。工具由外部 Agent 自己管，harness 提供观测、超时与中断 */
 export async function runDelegate(

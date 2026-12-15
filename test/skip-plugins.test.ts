@@ -16,4 +16,10 @@ describe("内置步骤不挂插件工具", () => {
     expect(toolBudgetFor("plan")).toBe(50);
     expect(toolBudgetFor("dev")).toBeUndefined();
   });
+
+  it("改稿模式预算压到约四成，避免整仓重探", () => {
+    expect(toolBudgetFor("plan", "revise")).toBe(20);
+    expect(toolBudgetFor("analysis", "revise")).toBe(15); // 35*0.4=14 → 下限 15
+    expect(toolBudgetFor("dev", "revise")).toBeUndefined();
+  });
 });

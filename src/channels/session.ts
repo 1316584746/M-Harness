@@ -4,6 +4,7 @@ import type { IncomingMessage } from "./types";
 import type { CardAction } from "./cards";
 import { ApprovalGate, approvalPrompt, groupSystem, replyBody, replyModeOf, type GroupResolver, type TaskGroupBinding } from "./group-task";
 import { unboundGroupRules } from "../prompt/group";
+import { historyAfterRun } from "../core/context";
 import { continuePrompt, parseContinue, toolLinesFromMessages, type LastRun } from "../prompt/continue";
 import { AskGate } from "./ask-gate";
 import { ProgressText } from "./stream";
@@ -392,7 +393,11 @@ export class SessionManager {
         signal: s.controller.signal,
       });
       this.log(`[${msg.channel}] ${msg.userId} → ${provider} ${r.reason} steps=${r.steps} tok=${r.tokens} trace=${r.traceFile}`);
-      if (r.reason === "final" || r.reason === "max_steps") s.history = r.messages.slice(-MAX_HISTORY);
+      // 中断 / 失败也留下工具过程，否则群里回「继续」时模型只能看到工具名摘要、等于重开
+      {
+        const next = historyAfterRun(r.reason, r.messages, s.history);
+        if (next !== s.history) s.history = next.slice(-MAX_HISTORY);
+      }
       remember(r.reason === "final" ? "done" : r.reason, { ...(r.error ? { error: r.error } : {}), ...(r.text ? { text: r.text } : {}), tools: toolLinesFromMessages(r.messages) });
       const body = replyBody(r);
       // 没做完：卡片底部给「重试 / 继续」按钮（步数用完 = 继续，失败 / 中断 = 重试）；访客不给

@@ -29,6 +29,7 @@ import { parseGroupTag } from "../../../../src/channels/group-task";
 import { isRunning, type ChatStore, type StepRef, type Turn } from "../lib/chatStore";
 import { blockedSteps, branchNote, composeStep, visibleSteps } from "../lib/actionSteps";
 import { isProductRevision, productDisplayRound, productRevisionExtra } from "../lib/taskArtifacts";
+import { parseContinue } from "../../../../src/prompt/continue";
 import { verifyAdvance } from "../lib/advance";
 import { ChangesCard } from "../components/ChangesCard";
 import { parseCfg } from "../lib/configEdit";
@@ -383,11 +384,13 @@ export function TaskPage({
   }, [input]);
   const pics = useImageAttach();
   const pasted = usePasteText();
-  const send = (override?: string, o?: { fresh?: boolean; step?: StepRef; extra?: string; revise?: boolean }) => {
+  const send = (override?: string, o?: { fresh?: boolean; step?: StepRef; extra?: string; revise?: boolean; rework?: boolean }) => {
     const imgs = override === undefined ? pics.images : [];
     const pst = override === undefined ? pasted.pastes : [];
     const raw = override ?? input;
-    const text = (override === undefined ? slash.resolve(raw) : raw).trim() || (pst.length ? "请看粘贴的文本。" : imgs.length ? "请看附图。" : "");
+    const resolved = override === undefined ? slash.resolve(raw) : { text: raw };
+    const slashAction = resolved.action;
+    const text = resolved.text.trim() || (pst.length ? "请看粘贴的文本。" : imgs.length ? "请看附图。" : "");
     if (!text) return;
     if (override === undefined) {
       setInput("");
@@ -398,15 +401,45 @@ export function TaskPage({
       advRef.current = null; // 用户中途发了新消息：之前登记的自动推进作废
       setAdvNote("");
     }
-    // 推进 / 续跑已带 step；右侧只有「改产物」类追问才绑当前产物（revise）同步左侧，闲聊 / 纯提问不影响产物
-    const revise = o?.revise ?? (override === undefined && !!activeProductStep && !o?.step && isProductRevision(text, activeProductStep.name));
-    const step = o?.step ?? (revise ? activeProductStep : undefined);
+    // 用户只说「继续」：接上最近一次失败 / 中断的那一步（带 step + 收紧预算），别当成新闲聊从头开
+    const contOnly = override === undefined && !o?.step && !slashAction ? parseContinue(text) : undefined;
+    const contStep =
+      contOnly &&
+      [...rounds]
+        .reverse()
+        .find(r => r.ai && (r.ai.status === "aborted" || r.ai.status === "error") && r.user.step)?.user.step;
+    // 推进 / 斜杠动作 / 续跑已带 step；右侧只有「改产物」类追问才绑当前产物（revise）同步左侧，闲聊 / 纯提问不影响产物
+    const revise = o?.revise ?? (override === undefined && !!activeProductStep && !o?.step && !slashAction && !contStep && isProductRevision(text, activeProductStep.name));
+    const step = o?.step ?? slashAction ?? contStep ?? (revise ? activeProductStep : undefined);
+    const prevDone =
+      step
+        ? [...rounds].reverse().find(r => r.user.step?.name === step.name && r.ai?.status === "done" && r.ai.text)
+        : undefined;
     let extra = o?.extra;
     if (!extra && revise && step) {
-      const prev = [...rounds].reverse().find(r => r.user.step?.name === step.name && r.ai?.status === "done" && r.ai.text);
-      extra = productRevisionExtra(step.name, prev?.ai?.text);
+      extra = productRevisionExtra(step.name, prevDone?.ai?.text);
     }
-    const opts = { ...(o ?? {}), ...(step ? { step } : {}), ...(revise ? { revise: true } : {}), ...(extra ? { extra } : {}) };
+    // 斜杠 / 续跑再跑同一步：带上已有产物 + 速度约束（推进对话框走 o.extra，这里补齐）
+    if (!extra && !revise && step && prevDone?.ai?.text) {
+      extra = [
+        `【这一步已有的产物】「${step.name}」之前已经产出过一份（见下）。这次是在它的基础上修改：保留仍然正确、已经确认的内容，只改需要变的地方；`,
+        "最后仍然输出一份完整的最新产物（它会覆盖原来那份，不会另存一份）。",
+        "【速度】已有结论不要重新查；禁止大范围搜代码 / 反复读同一批文件。最多再补查少数几个确缺的点，然后立刻写完整产物。",
+        "---",
+        prevDone.ai.text.length > 20000 ? prevDone.ai.text.slice(0, 20000) + "\n…（已截断）" : prevDone.ai.text,
+        "---",
+      ].join("\n");
+    }
+    // 这一步已有产物（推进重做 / 斜杠再跑 / 续跑）：收紧探索预算，别整仓重探
+    const hadPrev = !!step && !revise && !!prevDone;
+    const opts = {
+      ...(o ?? {}),
+      ...(step ? { step } : {}),
+      ...(revise ? { revise: true } : {}),
+      ...(extra ? { extra } : {}),
+      ...(o?.rework || (revise && !!extra) || hadPrev || !!contOnly ? { rework: true } : {}),
+      ...(o?.resume || !!contOnly ? { resume: true } : {}),
+    };
     const { extra: runExtra, ...sendOpts } = opts;
     const need = turns.length === 0 || task.ctxSent !== sigOf(task) || !!sendOpts.fresh;
     const base = need ? `${preamble(task, repos, state.larkBound)}\n\n${text}` : undefined;
@@ -414,7 +447,7 @@ export function TaskPage({
     const runInput = runExtra ? `${base ?? text}\n\n${runExtra}` : base;
     // AI 还在运行：先排队，这一轮结束后自动发
     // 一律带上这个任务自己的对话 id：不依赖「当前打开的是哪个对话」，切换任务时不会发到别人的对话里
-    if (running) chat.enqueue(text, onChanged, runInput, imgs, sendOpts.step, pst, task.sessionId, !!sendOpts.revise);
+    if (running) chat.enqueue(text, onChanged, runInput, imgs, sendOpts.step, pst, task.sessionId, !!sendOpts.revise, !!sendOpts.rework);
     else void chat.send(text, onChanged, runInput, { ...sendOpts, sid: task.sessionId, ...(imgs.length ? { images: imgs } : {}), ...(pst.length ? { pastes: pst } : {}) });
     tasks.update(task.id, { ctxSent: sigOf(task) });
   };
@@ -427,7 +460,8 @@ export function TaskPage({
     const extra = prevDone?.ai?.text
       ? [
           `【这一步已有的产物】「${stepDef!.name}」之前已经产出过一份（见下）。这次是在它的基础上修改：保留仍然正确、已经确认的内容，只改需要变的地方；`,
-          "最后仍然输出一份完整的最新产物（它会覆盖原来那份，不会另存一份）。已有内容里能直接用的结论不要重新查。",
+          "最后仍然输出一份完整的最新产物（它会覆盖原来那份，不会另存一份）。",
+          "【速度】已有结论不要重新查；禁止大范围搜代码 / 反复读同一批文件。最多再补查少数几个确缺的点，然后立刻写完整产物。",
           "---",
           prevDone.ai.text.length > 20000 ? prevDone.ai.text.slice(0, 20000) + "\n…（已截断）" : prevDone.ai.text,
           "---",
@@ -439,7 +473,7 @@ export function TaskPage({
       ? `【产物要求】这一步的最后一条回复会原样显示在左边「产物」里给用户审阅。即使你同时把内容写进了飞书文档 / 知识库 / 别的地方，最后一条回复仍然必须是完整的「${stepDef.name}」正文（和写进去的内容一致），不要只回复「已写入…」加链接和几条要点；链接最多在开头用一行带过。`
       : undefined;
     const extraAll = [up, extra, deliver].filter(Boolean).join("\n\n") || undefined;
-    const opts = { fresh: o.fresh, ...(extraAll ? { extra: extraAll } : {}), ...(o.stepId && stepDef ? { step: { id: o.stepId, name: stepDef.name } } : {}) };
+    const opts = { fresh: o.fresh, ...(extraAll ? { extra: extraAll } : {}), ...(o.stepId && stepDef ? { step: { id: o.stepId, name: stepDef.name } } : {}), ...(prevDone ? { rework: true } : {}) };
     if (o.stepId !== "build" || !task.repos.length) return send(text, opts);
     const rs = await api.repoStartBranch(task.repos, task.title, dirs).catch((e): StartBranchDTO[] => [{ name: task.repos[0], ok: false, error: e instanceof Error ? e.message : String(e) }]);
     loadRef.current();
@@ -499,7 +533,15 @@ export function TaskPage({
         )
       : undefined;
     const body = [preamble(task, repos, state.larkBound), r.user.text, up, revExtra, note].filter(Boolean).join("\n\n");
-    void chat.send(r.user.text, onChanged, body, { sid: task.sessionId, ...(r.user.images?.length ? { images: r.user.images } : {}), ...(r.user.pastes?.length ? { pastes: r.user.pastes } : {}), ...(r.user.step ? { step: r.user.step } : {}), ...(r.user.revise ? { revise: true } : {}) });
+    void chat.send(r.user.text, onChanged, body, {
+      sid: task.sessionId,
+      resume: true,
+      rework: true, // 续跑收紧预算，别整仓重探
+      ...(r.user.images?.length ? { images: r.user.images } : {}),
+      ...(r.user.pastes?.length ? { pastes: r.user.pastes } : {}),
+      ...(r.user.step ? { step: r.user.step } : {}),
+      ...(r.user.revise ? { revise: true } : {}),
+    });
     tasks.update(task.id, { ctxSent: sigOf(task) });
   };
   const attach = async (kind: "file" | "folder") => {

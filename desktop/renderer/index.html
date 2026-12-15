@@ -7,6 +7,8 @@
       content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; frame-src harness-plugin:; connect-src 'self' ws://localhost:* http://localhost:*"
     />
     <title>M-Harness</title>
+    <!-- 同步引导主题，避免 type=module 延迟加载前先按浅色 :root 画一帧 -->
+    <script src="./theme-boot.js"></script>
   </head>
   <body>
     <div id="root"></div>

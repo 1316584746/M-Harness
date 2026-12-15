@@ -19,6 +19,7 @@ import { ImageStrip, MsgImages } from "../components/ImageStrip";
 import { isImageFile, useImageAttach } from "../lib/useImageAttach";
 import { MsgPastes, PasteStrip } from "../components/PasteChips";
 import { type PasteRef, usePasteText } from "../lib/pasteText";
+import { RunFailure } from "../components/RunLive";
 import { RunSteps } from "../components/Steps";
 import { isRunning, type ChatStore, type Turn } from "../lib/chatStore";
 import { buildRunView, fmtMs } from "../lib/steps";
@@ -105,15 +106,24 @@ export function Chat({ state, store, onChanged, prefill }: { state: AppState; st
     const imgs = override === undefined ? pics.images : [];
     const pst = override === undefined ? pasted.pastes : [];
     const raw = override ?? input;
-    const text = (override === undefined ? slash.resolve(raw) : raw).trim() || (pst.length ? "请看粘贴的文本。" : imgs.length ? "请看附图。" : "");
+    const resolved = override === undefined ? slash.resolve(raw) : { text: raw };
+    const text = resolved.text.trim() || (pst.length ? "请看粘贴的文本。" : imgs.length ? "请看附图。" : "");
     if (!text) return;
     setInput("");
     slash.clear();
     pics.clear();
     pasted.clear();
+    const step = resolved.action;
     // AI 还在运行：先排队，这一轮结束后自动发
-    if (running) return store.enqueue(text, onChanged, undefined, imgs, undefined, pst);
-    void store.send(text, onChanged, undefined, imgs.length || pst.length ? { ...(imgs.length ? { images: imgs } : {}), ...(pst.length ? { pastes: pst } : {}) } : undefined);
+    if (running) return store.enqueue(text, onChanged, undefined, imgs, step, pst);
+    void store.send(
+      text,
+      onChanged,
+      undefined,
+      imgs.length || pst.length || step
+        ? { ...(imgs.length ? { images: imgs } : {}), ...(pst.length ? { pastes: pst } : {}), ...(step ? { step } : {}) }
+        : undefined,
+    );
   };
 
   const insertPaths = (paths: string[]) => {
@@ -195,7 +205,20 @@ export function Chat({ state, store, onChanged, prefill }: { state: AppState; st
               </div>
             </div>
           ) : (
-            <ChatTurns turns={turns} ask={ask} onAnswer={onAnswerAsk} runKey={last?.status === "running" ? last.id : undefined} />
+            <ChatTurns
+              turns={turns}
+              ask={ask}
+              onAnswer={onAnswerAsk}
+              runKey={last?.status === "running" ? last.id : undefined}
+              onRetry={
+                !running && last?.role === "assistant" && (last.status === "aborted" || last.status === "error")
+                  ? () => {
+                      // 发「继续」：走 continuePrompt + 已保存的中断 history，从断点接着做
+                      void store.send("继续", onChanged, undefined, { resume: true, rework: true });
+                    }
+                  : undefined
+              }
+            />
           )}
           <div ref={bottom} />
         </div>
@@ -276,15 +299,24 @@ const ChatTurns = memo(function ChatTurns({
   ask,
   onAnswer,
   runKey,
+  onRetry,
 }: {
   turns: Turn[];
   ask?: AskRequest;
   onAnswer: (a: Array<{ id: string; picked: string[]; text?: string }> | null) => void;
   runKey?: string;
+  onRetry?: () => void;
 }) {
+  const lastId = turns.at(-1)?.id;
   return (
     <>
-      {turns.map(t => (t.role === "user" ? <UserMsg key={t.id} id={t.id} text={t.text} images={t.images} pastes={t.pastes} /> : <AssistantMsg key={t.id} t={t} />))}
+      {turns.map(t =>
+        t.role === "user" ? (
+          <UserMsg key={t.id} id={t.id} text={t.text} images={t.images} pastes={t.pastes} />
+        ) : (
+          <AssistantMsg key={t.id} t={t} onRetry={t.id === lastId ? onRetry : undefined} />
+        ),
+      )}
       {ask && <AskForm key={ask.id} req={ask} onSubmit={onAnswer} />}
       <ApprovalInline runKey={runKey} />
     </>
@@ -304,7 +336,7 @@ export const UserMsg = memo(function UserMsg({ id, text, images, pastes }: { id?
 });
 
 /** 助手消息：工具调用像 Cursor 一样内联在回复里，完整步骤按需展开 */
-export const AssistantMsg = memo(function AssistantMsg({ t, onRunSql }: { t: Turn; onRunSql?: (sql: string) => void }) {
+export const AssistantMsg = memo(function AssistantMsg({ t, onRunSql, onRetry }: { t: Turn; onRunSql?: (sql: string) => void; onRetry?: () => void }) {
   const [detail, setDetail] = useState(false);
   const view = useMemo(() => buildRunView(t.events, t.times?.length === t.events.length && t.startedAt ? [t.startedAt, ...t.times] : undefined), [t.events, t.times, t.startedAt]);
   const running = t.status === "running";
@@ -335,7 +367,12 @@ export const AssistantMsg = memo(function AssistantMsg({ t, onRunSql }: { t: Tur
           {view.activity ?? "准备中…"}
         </div>
       )}
-      {t.text && (failed ? <div className="errtext">{t.text}</div> : <Markdown text={repairFlatMarkdown(t.text)} onRunSql={onRunSql} />)}
+      {t.text &&
+        (failed ? (
+          <RunFailure text={t.text} aborted={t.status === "aborted"} onRetry={onRetry} />
+        ) : (
+          <Markdown text={repairFlatMarkdown(t.text)} onRunSql={onRunSql} />
+        ))}
       {!!t.changes?.length && <ChangesCard runId={t.runId} changes={t.changes} />}
 
       {t.events.length > 0 && (

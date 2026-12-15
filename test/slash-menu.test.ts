@@ -53,6 +53,8 @@ describe("输入 / 的候选菜单", () => {
     const r = applySlash("先说一句\n/周报", 5, action);
     expect(r.text).toBe("先说一句\n");
     expect(r.pick.name).toBe("写周报");
+    expect(r.pick.kind).toBe("action");
+    expect(r.pick.key.startsWith("a:")).toBe(true);
     expect(r.pick.insert).toContain("{{input}}");
     expect(fillSlashPick(r.pick, "本周完成了登录")).toBe("请根据以下内容写周报：本周完成了登录（用中文）");
 

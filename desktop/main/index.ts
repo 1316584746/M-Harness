@@ -92,6 +92,8 @@ function createWindow() {
     minWidth: 960,
     minHeight: 600,
     backgroundColor: "#181818",
+    // 先藏着，等首屏主题和页面 ready 再亮，避免启动时左下角闪一截浅色残影
+    show: false,
     title: "M-Harness",
     // 开发时用项目里的图标；打包后由 electron-builder 把 build/icon.ico 写进 exe
     ...(fs.existsSync(ICON) ? { icon: ICON } : {}),
@@ -106,7 +108,16 @@ function createWindow() {
     },
   });
 
-  if (ws.maximized) win.maximize();
+  let revealed = false;
+  const reveal = () => {
+    if (revealed || !win || win.isDestroyed()) return;
+    revealed = true;
+    if (ws.maximized) win.maximize();
+    win.show();
+  };
+  win.once("ready-to-show", reveal);
+  // 极端情况下 ready-to-show 没来：别一直黑着
+  setTimeout(reveal, 4000);
   const w = win;
   let saveTimer: NodeJS.Timeout | undefined;
   const persist = () => {

@@ -41,6 +41,54 @@ export function slimMessagesForHistory(msgs: Msg[], maxReasoning = 1500): Msg[] 
   });
 }
 
+/**
+ * 去掉末尾「assistant 已发起 toolCalls、但 tool 结果还不齐」的半截。
+ * 中断时偶发，若原样进历史，下一轮 API 会拒收整段对话。
+ */
+export function sanitizeIncompleteToolPairs(msgs: Msg[]): Msg[] {
+  const out = msgs.slice();
+  for (;;) {
+    if (!out.length) return out;
+    const last = out[out.length - 1];
+    if (last.role === "assistant" && (last.toolCalls?.length ?? 0) > 0) {
+      out.pop();
+      continue;
+    }
+    if (last.role !== "tool") return out;
+    let i = out.length - 1;
+    while (i >= 0 && out[i].role === "tool") i--;
+    const asst = i >= 0 ? out[i] : undefined;
+    const got = out.length - 1 - i;
+    const need = asst?.role === "assistant" ? (asst.toolCalls?.length ?? 0) : 0;
+    if (asst?.role === "assistant" && need > 0 && got < need) {
+      out.length = i;
+      continue;
+    }
+    return out;
+  }
+}
+
+/**
+ * 这一轮要不要把 messages 写入会话历史。
+ * 中断 / 失败也要留下已跑过的工具过程，否则用户点「继续」等于重新开始。
+ */
+export function shouldPersistRunHistory(reason: string, messages: Msg[]): boolean {
+  if (reason === "final" || reason === "max_steps") return true;
+  if (reason !== "aborted" && reason !== "error") return false;
+  return messages.some(
+    m =>
+      m.role === "tool" ||
+      (m.role === "assistant" && (!!m.toolCalls?.length || !!m.content?.trim() || !!m.reasoning?.trim())),
+  );
+}
+
+/** 运行结束后的会话历史：有进度就留下（并去掉半截 tool 组），否则保持原历史 */
+export function historyAfterRun(reason: string, messages: Msg[] | undefined, prev: Msg[]): Msg[] {
+  const msgs = messages ?? [];
+  if (!shouldPersistRunHistory(reason, msgs)) return prev;
+  return sanitizeIncompleteToolPairs(slimMessagesForHistory(msgs));
+}
+
 export function truncate(s: string, max: number): string {
   if (s.length <= max) return s;
   const head = Math.floor(max * 0.7);
