@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { newToolCalls, wrapUpPrompt } from "../src/models/cursor-sdk";
-import { toolBudgetFor } from "../desktop/renderer/src/lib/budget";
+import { hasNoExploreBudget, toolBudgetFor } from "../desktop/renderer/src/lib/budget";
 
 describe("newToolCalls：探索预算按「次」数，不按消息条数", () => {
   it("同一次调用的 running / completed 只算 1 次", () => {
@@ -33,5 +33,18 @@ describe("预算只给只读步骤", () => {
     const s = wrapUpPrompt(50);
     expect(s).toContain("50");
     expect(s).toContain("不能再调用任何工具");
+  });
+
+  it("要真动手的步骤（开发 / 联调 / 提测）就算重跑也不给预算：预算一到就只能写产物，会卡在「等确认提交」上", () => {
+    for (const id of ["build", "dev", "ship"]) expect(hasNoExploreBudget(id)).toBe(true);
+    for (const id of ["analysis", "plan", "review", "release", "my-custom", undefined]) expect(hasNoExploreBudget(id)).toBe(false);
+  });
+
+  it("ask_user / advance_next 不占预算（问人和交接不是探索）", () => {
+    const calls = new Set<string>();
+    expect(newToolCalls({ type: "assistant", message: { content: [{ type: "tool_use", id: "q1", name: "ask_user" }, { type: "tool_use", id: "n1", name: "advance_next" }] } }, calls)).toBe(0);
+    expect(calls.size).toBe(0);
+    expect(newToolCalls({ type: "tool_call", call_id: "q2", name: "ask_user", status: "running" }, calls)).toBe(0);
+    expect(newToolCalls({ type: "tool_call", call_id: "r1", name: "read", status: "running" }, calls)).toBe(1);
   });
 });

@@ -185,6 +185,23 @@ export interface StartBranchDTO {
   error?: string;
 }
 
+/** 一个仓工作区里还没提交的改动（联调 / 提测开始前的「确认提交」弹框用） */
+export interface PendingRepoDTO {
+  name: string;
+  dir: string;
+  branch?: string;
+  files: Array<{ path: string; status: string }>;
+  error?: string;
+}
+
+/** 弹框里点确认后由应用直接 commit 的结果 */
+export interface CommitPendingResultDTO {
+  dir: string;
+  ok: boolean;
+  hash?: string;
+  error?: string;
+}
+
 export interface BranchInfoDTO {
   isRepo: boolean;
   current?: string;
@@ -566,6 +583,10 @@ export interface HarnessApi {
   repoSync(name: string): Promise<RepoSyncDTO>;
   /** 「进行开发」开始前：给每个仓库基于基线分支新建 feature-需求名称-日期 分支并切过去 */
   repoStartBranch(names: string[], title: string, dirs?: Record<string, string>): Promise<StartBranchDTO[]>;
+  /** 联调 / 提测开始前：看各仓工作区有没有未提交的改动（应用内「确认提交」弹框用） */
+  repoPendingChanges(dirs: Record<string, string>): Promise<PendingRepoDTO[]>;
+  /** 弹框里点确认后由应用直接提交（只 add 列出的文件，不动其他文件） */
+  repoCommitPending(items: Array<{ dir: string; message: string; files?: string[] }>): Promise<CommitPendingResultDTO[]>;
   /** 给任务在仓库里建（或复用）独立工作区 + 自己的开发分支，不动仓库原来的目录 */
   /** adopt：老任务迁移——任务自己的开发分支和没提交的改动搬进独立工作区，而不是另起新分支 */
   taskWorktree(taskId: string, name: string, title: string, adopt?: boolean): Promise<WorktreeDTO>;

@@ -249,6 +249,16 @@ function registerIpc() {
   ipcMain.handle("automation:running", () => backend.automation.list().filter(a => backend.automation.isRunning(a.id)).map(a => a.id));
   ipcMain.handle("repo:sync", (_e, name: string) => backend.repoSync(String(name)));
   ipcMain.handle("repo:start-branch", (_e, names: string[], title: string, dirs: unknown) => backend.repoStartBranch(Array.isArray(names) ? names.map(String) : [], String(title ?? ""), dirMap(dirs)));
+  ipcMain.handle("repo:pending-changes", (_e, dirs: unknown) => backend.repoPendingChanges(dirMap(dirs) ?? {}));
+  ipcMain.handle("repo:commit-pending", (_e, items: unknown) =>
+    backend.repoCommitPending(
+      Array.isArray(items)
+        ? items
+            .filter(i => i && typeof i === "object")
+            .map(i => ({ dir: String((i as any).dir ?? ""), message: String((i as any).message ?? ""), ...(Array.isArray((i as any).files) ? { files: (i as any).files.map(String) } : {}) }))
+        : [],
+    ),
+  );
   ipcMain.handle("repo:diffstat", (_e, names: unknown, dirs: unknown) => backend.repoDiffStat(Array.isArray(names) ? names.map(String) : [], dirMap(dirs)));
   ipcMain.handle("task:folder", async (_e, id: string, open: boolean) => {
     const dir = backend.taskFolder(String(id));

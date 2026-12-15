@@ -435,15 +435,19 @@ export function describeMessage(m: any, seen?: Set<string>): Array<[string, "thi
  * 统计流里新出现的工具调用（按 id 去重，同一次调用的 running / completed 只算一次），记进 calls。
  * 返回这条消息新增了几次。
  */
+/** 不计入探索预算的工具：问人、登记下一步（它们不是探索，不能把预算吃掉） */
+const BUDGET_FREE_TOOL_NAMES = new Set(["ask_user", "advance_next"]);
+
 export function newToolCalls(m: any, calls: Set<string>): number {
   let n = 0;
-  const add = (id: unknown) => {
+  const add = (id: unknown, name?: unknown) => {
     if (typeof id !== "string" || !id || calls.has(id)) return;
+    if (typeof name === "string" && BUDGET_FREE_TOOL_NAMES.has(name)) return;
     calls.add(id);
     n++;
   };
-  if (m?.type === "tool_call") add(m.call_id);
-  else if (m?.type === "assistant") for (const b of m.message?.content ?? []) if (b?.type === "tool_use") add(b.id);
+  if (m?.type === "tool_call") add(m.call_id, m.name ?? m.tool_name);
+  else if (m?.type === "assistant") for (const b of m.message?.content ?? []) if (b?.type === "tool_use") add(b.id, b.name);
   return n;
 }
 

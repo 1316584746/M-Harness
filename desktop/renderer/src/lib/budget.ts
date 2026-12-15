@@ -56,3 +56,11 @@ export const toolBudgetFor = (stepId?: string, mode: BudgetMode = "full"): numbe
   if (mode === "revise") return Math.max(15, Math.round(n * 0.4));
   return n;
 };
+
+/**
+ * 要真的动手的步骤（改代码 / commit / push / 建 MR / 合并）：无论是不是在已有产物上重做，都不设探索预算。
+ * 否则「同一轮再跑一次」会被当成改稿给 18 次预算，到数就「不能再调任何工具 / 只能写产物」——
+ * 结果就是卡在「请你确认要提交的文件」上，commit / push / MR 全做不了（2026-12-15 实际碰到）。
+ */
+export const ACTION_STEP_IDS = new Set(["build", "dev", "ship"]);
+export const hasNoExploreBudget = (stepId?: string): boolean => !!stepId && ACTION_STEP_IDS.has(stepId);

@@ -210,4 +210,28 @@ describe("agent loop", () => {
     expect(result.error).toContain("探索上限");
     expect(result.steps).toBe(2);
   });
+
+  it("toolBudget：ask_user 不占预算（问人不是探索）", async () => {
+    const asked: string[] = [];
+    const askTool: Tool = {
+      name: "ask_user",
+      description: "问",
+      risk: "read",
+      schema: { safeParse: (v: unknown) => ({ success: true, data: v }) } as any,
+      run: async ({ q }: any) => {
+        asked.push(q);
+        return "answered";
+      },
+    };
+    const loop = [
+      call("ask_user", { q: "提交吗" }, "q1"),
+      call("list_dir", { path: "." }, "c0"),
+      call("list_dir", { path: "." }, "c1"),
+      say("好了"),
+    ];
+    const { result, events } = await go(loop, { maxSteps: 0, toolBudget: 2, tools: [...builtinTools, askTool] });
+    expect(asked).toEqual(["提交吗"]);
+    expect(events.filter(e => e.type === "tool_call")).toHaveLength(3); // ask_user + 2 次 list_dir（预算 2 没被 ask 吃掉）
+    expect(result.reason).toBe("final");
+  });
 });

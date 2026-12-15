@@ -608,6 +608,57 @@ export interface StartBranchResult {
   error?: string;
 }
 
+/** 工作区里一个未提交的文件（联调 / 提测开始前的「确认提交」弹框展示用） */
+export interface PendingFile {
+  path: string;
+  /** git status 的两个字母状态，如 M / A / D / ?? */
+  status: string;
+}
+
+export interface PendingChanges {
+  isRepo: boolean;
+  branch?: string;
+  files: PendingFile[];
+  error?: string;
+}
+
+/** 工作区里还没提交的改动（含未跟踪文件） */
+export async function pendingChanges(dir: string): Promise<PendingChanges> {
+  if (!fs.existsSync(dir)) return { isRepo: false, files: [], error: "目录不存在" };
+  const br = await runGit(["branch", "--show-current"], dir, undefined, 15);
+  if (br.code !== 0) return { isRepo: false, files: [], error: (br.err || br.out).trim() || "不是 Git 仓库" };
+  const st = await runGit(["status", "--porcelain=v1", "-uall"], dir, undefined, 30);
+  if (st.code !== 0) return { isRepo: true, branch: br.out.trim() || undefined, files: [], error: (st.err || st.out).trim() || `git 退出码 ${st.code}` };
+  const files: PendingFile[] = [];
+  for (const line of st.out.split(/\r?\n/)) {
+    if (!line.trim()) continue;
+    const status = line.slice(0, 2).trim() || "?";
+    let p = line.slice(3).trim();
+    const arrow = p.indexOf(" -> "); // 重命名：old -> new，只取新路径
+    if (arrow >= 0) p = p.slice(arrow + 4);
+    if (p.startsWith('"') && p.endsWith('"')) p = p.slice(1, -1);
+    if (p) files.push({ path: p, status });
+  }
+  return { isRepo: true, branch: br.out.trim() || undefined, files };
+}
+
+/**
+ * 把工作区里指定的改动提交掉（只 add 传进来的路径，不动其他文件）：
+ * 联调 / 提测开始前，应用内弹框让用户确认后由这里直接 commit。
+ */
+export async function commitPendingFiles(dir: string, message: string, files?: string[]): Promise<{ ok: boolean; hash?: string; error?: string }> {
+  const msg = message.trim();
+  if (!msg) return { ok: false, error: "提交说明不能为空" };
+  const paths = (files ?? []).map(s => s.trim()).filter(Boolean);
+  if (!paths.length) return { ok: false, error: "没有要提交的文件" };
+  const add = await runGit(["add", "-A", "--", ...paths], dir, undefined, 60);
+  if (add.code !== 0) return { ok: false, error: (add.err || add.out).trim() || `git add 退出码 ${add.code}` };
+  const commit = await runGit(["commit", "-m", msg], dir, undefined, 60);
+  if (commit.code !== 0) return { ok: false, error: (commit.err || commit.out).trim() || `git commit 退出码 ${commit.code}` };
+  const head = await runGit(["rev-parse", "--short", "HEAD"], dir, undefined, 15);
+  return { ok: true, hash: head.out.trim() || undefined };
+}
+
 /**
  * 「进行开发」开始前：基于基线分支（取远端最新的 origin/<基线>）新建开发分支并切过去。
  * - 已经在这个需求的开发分支上（feature-需求名称-*）就不再新建；同名分支已存在就直接切过去；

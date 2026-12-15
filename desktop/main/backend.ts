@@ -58,7 +58,7 @@ import { sweepScratch } from "../../src/tools/scratch";
 import { readRunPatch, readRunRoot, saveRunChanges } from "./run-changes-store";
 import { fetchDingtalkTodos, fetchFeishuTodos, sortTodos, createFeishuSubtask, updateFeishuSubtask, type SubtaskCreated, type SubtaskResult, type SubtaskUpdate, type TodoSource } from "../../src/tools/workbench";
 import { addChild, patchChild } from "../shared/todoPatch";
-import { branchInfo, cloneRepo, detectBaseBranch, diffStat, inspectRepo, listBranches, repoStatus, startFeatureBranch, switchBranch, syncBaseBranch, type StartBranchResult } from "../../src/tools/git";
+import { branchInfo, cloneRepo, commitPendingFiles, detectBaseBranch, diffStat, inspectRepo, listBranches, pendingChanges, repoStatus, startFeatureBranch, switchBranch, syncBaseBranch, type StartBranchResult } from "../../src/tools/git";
 import { ensureWorktree, removeWorktree } from "../../src/tools/worktree";
 import { authEnvFor, hostEnabled, probeHost } from "../../src/tools/git-hosts";
 import type {
@@ -491,6 +491,28 @@ export class Backend {
         continue;
       }
       out.push({ name, ...(await startFeatureBranch(this.resolve(r.path), r.branches?.base, title, { env: r.url ? authEnvFor(r.url, this.config.gitHosts) : undefined })) });
+    }
+    return out;
+  }
+
+  /** 联调 / 提测开始前：看每个仓的工作区有没有未提交的改动（应用内「确认提交」弹框用） */
+  async repoPendingChanges(dirs: Record<string, string>): Promise<Array<{ name: string; dir: string; branch?: string; files: Array<{ path: string; status: string }>; error?: string }>> {
+    const out: Array<{ name: string; dir: string; branch?: string; files: Array<{ path: string; status: string }>; error?: string }> = [];
+    for (const [name, raw] of Object.entries(dirs ?? {})) {
+      const dir = path.resolve(String(raw));
+      const p = await pendingChanges(dir);
+      out.push({ name, dir, ...(p.branch ? { branch: p.branch } : {}), files: p.files, ...(p.error ? { error: p.error } : {}) });
+    }
+    return out;
+  }
+
+  /** 弹框里点确认后，由应用直接提交（只 add 列出来的文件）；返回每个仓的结果 */
+  async repoCommitPending(items: Array<{ dir: string; message: string; files?: string[] }>): Promise<Array<{ dir: string; ok: boolean; hash?: string; error?: string }>> {
+    const out: Array<{ dir: string; ok: boolean; hash?: string; error?: string }> = [];
+    for (const it of Array.isArray(items) ? items : []) {
+      const dir = path.resolve(String(it?.dir ?? ""));
+      const r = await commitPendingFiles(dir, String(it?.message ?? ""), Array.isArray(it?.files) ? it.files.map(String) : undefined);
+      out.push({ dir, ...r });
     }
     return out;
   }

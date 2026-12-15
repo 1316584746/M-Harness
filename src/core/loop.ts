@@ -142,12 +142,14 @@ export async function runAgent(
       | { id: string; kind: "run"; tool: Tool; args: any };
     const planned: Planned[] = [];
     for (const call of toolCalls!) {
-      if (budget && usedTools >= budget) {
+      // 问人 / 登记下一步不计入探索预算、也不受预算封顶：它们不是「探索」，预算用完也得能停下来问、能交接
+      const free = BUDGET_FREE_TOOLS.has(call.name);
+      if (budget && usedTools >= budget && !free) {
         budgetHit = true;
         planned.push({ id: call.id, kind: "immediate", output: "探索预算已用完，本工具未执行。请直接基于已有信息写结论 / 产物。" });
         continue;
       }
-      usedTools++;
+      if (!free) usedTools++;
       // 同一个工具、同样的参数反复调：多半是卡在循环里（不限步数时尤其要防着，不然要空转到超时）
       let key = call.name;
       try {
@@ -280,6 +282,8 @@ export async function runAgent(
   );
 }
 
+/** 不计入探索预算、且预算用完仍可调用的工具：问人（ask_user）与登记自动推进（advance_next） */
+const BUDGET_FREE_TOOLS = new Set(["ask_user", "advance_next"]);
 /** 同一个工具 + 同样参数累计调这么多次，就当卡在循环里 */
 const REPEAT_LIMIT = 15;
 const WRAP_UP = "【步数已用完】这次不能再调用任何工具了。请直接用文字回复（简明扼要，别贴大段代码 / 原文）：1) 已经完成了什么、查到了什么（给出具体结论 / 文件 / 数据）；2) 还有什么没做完、卡在哪；3) 建议下一步怎么做。用户回复「继续」你就接着做。";

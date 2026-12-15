@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { AppState, AskRequest, FileChangeDTO, HarnessEvent, Msg } from "../../../shared/api";
 import { api } from "../api";
-import { CHAT_BUDGET, isStatusCheck, REVISE_CHAT_BUDGET, skipPluginsFor, STATUS_CHECK_BUDGET, toolBudgetFor } from "./budget";
+import { CHAT_BUDGET, hasNoExploreBudget, isStatusCheck, REVISE_CHAT_BUDGET, skipPluginsFor, STATUS_CHECK_BUDGET, toolBudgetFor } from "./budget";
 import { type PasteRef, pasteBlock } from "./pasteText";
 import { applyQueuedEdit } from "./queueEdit";
 import { groupCatchUp } from "./groupCatchUp";
@@ -285,7 +285,7 @@ export function useChatStore(state: AppState, storageKey = KEY) {
               : opts?.rework
                 ? REVISE_CHAT_BUDGET
                 : CHAT_BUDGET
-            : opts?.rework
+            : opts?.rework && !hasNoExploreBudget(opts?.step?.id)
               ? REVISE_CHAT_BUDGET
               : undefined);
         const paceHint = statusCheck

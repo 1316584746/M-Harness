@@ -12,6 +12,7 @@ import { ProviderPicker } from "../components/ProviderPicker";
 import { FlowLive, FlowTranscript } from "../components/FlowRun";
 import { ConvoAi, ConvoUser } from "../components/Convo";
 import { AdvanceDialog, type AdvanceOptions } from "../components/AdvanceDialog";
+import { CommitConfirmDialog, type CommitDraft } from "../components/CommitConfirmDialog";
 import { ContextDialog } from "../components/ContextDialog";
 
 import { GroupDialog } from "../components/GroupDialog";
@@ -476,6 +477,36 @@ export function TaskPage({
     } else void chat.send(text, onChanged, runInput, { ...sendOpts, sid: task.sessionId, ...(imgs.length ? { images: imgs } : {}), ...(pst.length ? { pastes: pst } : {}) });
     tasks.update(task.id, { ctxSent: sigOf(task) });
   };
+  // 联调 / 提测开始前：「先把未提交的改动提交掉」——工作区有改动时弹框确认，应用自己 commit，不靠 AI 弹卡片
+  const [commitAsk, setCommitAsk] = useState<{
+    stepName: string;
+    text: string;
+    opts: { fresh?: boolean; step?: StepRef; extra?: string; revise?: boolean; rework?: boolean; resume?: boolean };
+    repos: CommitDraft[];
+    busy?: boolean;
+    error?: string;
+  } | null>(null);
+  const commitAndContinue = async (items: Array<{ dir: string; message: string; files: string[] }>) => {
+    const cur = commitAsk;
+    if (!cur) return;
+    setCommitAsk({ ...cur, busy: true, error: undefined });
+    const rs: Array<{ dir: string; ok: boolean; hash?: string; error?: string }> = await api.repoCommitPending(items).catch(e => items.map(i => ({ dir: i.dir, ok: false, error: e instanceof Error ? e.message : String(e) })));
+    const nameOf = (dir: string) => cur.repos.find(r => r.dir === dir)?.name ?? dir;
+    const bad = rs.filter(r => !r.ok);
+    if (bad.length) {
+      setCommitAsk({ ...cur, busy: false, error: `提交失败：${bad.map(b => `${nameOf(b.dir)}：${b.error ?? "未知错误"}`).join("；")}` });
+      return;
+    }
+    loadRef.current();
+    const note = [
+      `【应用内已提交】${cur.stepName}开始前，应用已把工作区里未提交的改动提交掉（文件清单和提交说明已让用户确认过）：`,
+      ...rs.map((r, i) => `- ${nameOf(r.dir)}：${r.hash ?? "(无 hash)"}，${items[i]?.files.length ?? 0} 个文件`),
+      "这一步不用再问提交、不要再 commit，直接从推分支 / 建 MR / 合流开始。",
+    ].join("\n");
+    const next = cur;
+    setCommitAsk(null);
+    send(`${next.text}\n\n${note}`, next.opts);
+  };
   /** 推进到下一步。「进行开发」先基于基线分支把开发分支（feature-需求名称-日期）建好、切过去，再让 AI 开工 */
   const advance = async (text: string, o: AdvanceOptions) => {
     // 记下这一轮是哪一步：左边的产物按步骤分开放，点了方案设计，业务分析的产物也还在
@@ -499,6 +530,33 @@ export function TaskPage({
       : undefined;
     const extraAll = [up, extra, deliver].filter(Boolean).join("\n\n") || undefined;
     const opts = { fresh: o.fresh, ...(extraAll ? { extra: extraAll } : {}), ...(o.stepId && stepDef ? { step: { id: o.stepId, name: stepDef.name } } : {}), ...(prevDone ? { rework: true } : {}) };
+    // 联调 / 提测：工作区还有未提交改动 → 先在应用里弹框确认提交（列出文件 + 提交说明，可改），
+    // 确认后应用自己 commit，再启动这一步（推分支 / 合流 / 建 MR）。取消则什么都不做。
+    if ((o.stepId === "dev" || o.stepId === "ship") && task.repos.length) {
+      // 有独立工作区用工作区目录，没有就用仓库配置目录（与 listRepos 一致）
+      const pendingDirs: Record<string, string> = {};
+      for (const n of task.repos) {
+        const d = dirs[n] ?? repos.find(r => r.name === n)?.path;
+        if (d) pendingDirs[n] = d;
+      }
+      const pending = await api.repoPendingChanges(pendingDirs).catch(() => []);
+      const dirty = pending.filter(p => p.files.length > 0);
+      if (dirty.length) {
+        setCommitAsk({
+          stepName: stepDef?.name ?? (o.stepId === "dev" ? "联调" : "提测"),
+          text,
+          opts,
+          repos: dirty.map(p => ({
+            name: p.name,
+            dir: p.dir,
+            ...(p.branch ? { branch: p.branch } : {}),
+            files: p.files,
+            message: `feat: ${task.title}`,
+          })),
+        });
+        return;
+      }
+    }
     if (o.stepId !== "build" || !task.repos.length) return send(text, opts);
     const rs = await api.repoStartBranch(task.repos, task.title, dirs).catch((e): StartBranchDTO[] => [{ name: task.repos[0], ok: false, error: e instanceof Error ? e.message : String(e) }]);
     loadRef.current();
@@ -767,6 +825,16 @@ export function TaskPage({
       </div>
 
       {advOpen && <AdvanceDialog builtins={steps.builtins} actions={steps.custom} blocked={blocked} hasHistory={turns.length > 0} agent={<><ProviderPicker providers={state.providers} value={provider} onChange={chat.setProvider} disabled={running} /><ModelPicker provider={provider} info={info} value={chat.model} onChange={chat.setModel} disabled={running} /></>} vars={stepVars} onClose={() => setAdvOpen(false)} onAdvance={(t, o) => { chainRef.current = 0; setAdvNote(""); void advance(t, o); }} />}
+      {commitAsk && (
+        <CommitConfirmDialog
+          stepName={commitAsk.stepName}
+          repos={commitAsk.repos}
+          busy={commitAsk.busy}
+          {...(commitAsk.error ? { error: commitAsk.error } : {})}
+          onCancel={() => !commitAsk.busy && setCommitAsk(null)}
+          onConfirm={items => void commitAndContinue(items)}
+        />
+      )}
       {infoOpen && <InfoDialog task={task} repos={repos} sourceText={SOURCE_TEXT[task.source]} schedule={range(task)} onClose={() => setInfoOpen(false)} onSave={patch => tasks.update(task.id, patch)} onRepos={setTaskRepos} />}
       {ctxOpen && <ContextDialog task={task} turns={turns} onClose={() => setCtxOpen(false)} onChange={patch => tasks.update(task.id, patch)} />}
       {grpOpen && (
