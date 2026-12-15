@@ -8125,7 +8125,25 @@ h3 {
 .ask-q { display: flex; flex-direction: column; gap: 8px; padding: 12px 0; border-top: 1px solid color-mix(in srgb, #c9955a 22%, var(--border)); }
 .ask-qtext { display: flex; gap: 12px; line-height: 1.6; color: var(--text); }
 .ask-qn { flex: none; width: 22px; padding-top: 2px; color: var(--text-3); font: 11px/1.6 var(--mono); }
+.ask-list {
+  margin: 0;
+  padding: 0 0 0 34px;
+  list-style: none;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  color: var(--text-2);
+  font-size: 13px;
+  line-height: 1.55;
+}
+.ask-list b { color: var(--text); font: 12px/1.55 var(--mono); margin-right: 6px; }
 .ask-opts { display: flex; flex-direction: column; gap: 6px; padding-left: 34px; }
+.ask-opts-letters {
+  flex-direction: row;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
 .ask-opt {
   display: flex;
   align-items: center;
@@ -8140,13 +8158,20 @@ h3 {
   line-height: 1.5;
   font-size: 13px;
 }
+.ask-opt-letter {
+  justify-content: center;
+  min-width: 36px;
+  padding: 8px 0;
+  font: 600 13px/1 var(--mono);
+  letter-spacing: 0.02em;
+}
 .ask-opt:hover:not(:disabled) { border-color: var(--border-strong); background: var(--surface-2); }
 .ask-opt.on { border-color: var(--text-2); box-shadow: 0 0 0 1px var(--text-2) inset; }
 .ask-letter { flex: none; width: 16px; text-align: center; color: var(--text-3); font: 11px var(--mono); }
 .ask-opt.on .ask-letter { color: var(--text); font-weight: 700; }
 .ask-custom {
-  align-self: flex-start;
-  padding: 2px 0;
+  align-self: center;
+  padding: 2px 4px;
   border: 0;
   background: none;
   color: var(--text-3);

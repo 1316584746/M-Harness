@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { artifactBlock, isProductRevision, productDisplayRound, productRevisionExtra } from "../desktop/renderer/src/lib/taskArtifacts";
+import { artifactBlock, isProductRevision, latestProductsFromTurns, productDisplayRound, productRevisionExtra, resolveProductRevision } from "../desktop/renderer/src/lib/taskArtifacts";
 import { groupSystem, type TaskGroupBinding } from "../src/channels/group-task";
 import { GROUP_ANSWER_GUIDE, unboundGroupRules } from "../src/prompt/group";
 
@@ -76,6 +76,21 @@ describe("哪些话算「改产物」（才同步左侧）", () => {
     expect(isProductRevision("请补充说明一下这个接口为什么这样设计", "方案设计")).toBe(false);
     expect(isProductRevision("只是问问，不用改产物：有几个仓库？", "方案设计")).toBe(false);
     expect(isProductRevision("你好")).toBe(false);
+  });
+
+  it("群里让按对方结论改方案 → 绑到「方案设计」产物", () => {
+    const products = latestProductsFromTurns([
+      { role: "user", text: "分析", step: { id: "analysis", name: "业务分析" } },
+      { role: "assistant", text: "# 分析\n…", status: "done" },
+      { role: "user", text: "方案", step: { id: "plan", name: "方案设计" } },
+      { role: "assistant", text: "# 方案\n对接点待定", status: "done" },
+    ]);
+    expect(products.map(p => p.name)).toEqual(["业务分析", "方案设计"]);
+    const msg = "你看看安若流年的输出结论，如果有需要我们优化改动的地方，我们的方案设计做相应改动使整体是可以对接上";
+    const hit = resolveProductRevision(msg, products);
+    expect(hit).toMatchObject({ id: "plan", name: "方案设计", text: "# 方案\n对接点待定" });
+    expect(resolveProductRevision("按技术方案改一下接口清单", products)?.name).toBe("方案设计");
+    expect(resolveProductRevision("这个需求影响哪些服务？", products)).toBeUndefined();
   });
 });
 

@@ -158,14 +158,14 @@ export const ConfigSchema = z.object({
       maxSteps: z.number().default(0),
       /**
        * 自带模型循环一整轮的上限（秒）。含多轮 API + 工具（编译、测、拉依赖）时间；
-       * 思考链模型单次请求就可能要一两分钟，旧默认 300 秒很容易误杀。
+       * 大方案 / 长开发一轮经常超过 30 分钟，默认 60 分钟。
        */
-      timeoutSec: z.number().default(1800),
-      /** 外部 Agent（Cursor SDK 等）一次运行的上限：方案设计这类任务动辄上百步，300 秒不够 */
-      agentTimeoutSec: z.number().default(1800),
+      timeoutSec: z.number().default(3600),
+      /** 外部 Agent（Cursor SDK 等）一次运行的上限：与模型循环对齐，默认 60 分钟 */
+      agentTimeoutSec: z.number().default(3600),
       contextTokens: z.number().default(24000),
     })
-    .default({ maxSteps: 0, timeoutSec: 1800, agentTimeoutSec: 1800, contextTokens: 24000 }),
+    .default({ maxSteps: 0, timeoutSec: 3600, agentTimeoutSec: 3600, contextTokens: 24000 }),
   guard: z
     .object({
       allowTools: z.array(z.string()).optional(),

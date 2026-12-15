@@ -28,7 +28,7 @@ import { useStickBottom } from "../lib/useStickBottom";
 import { parseGroupTag } from "../../../../src/channels/group-task";
 import { isRunning, type ChatStore, type StepRef, type Turn } from "../lib/chatStore";
 import { blockedSteps, branchNote, composeStep, visibleSteps } from "../lib/actionSteps";
-import { isProductRevision, productDisplayRound, productRevisionExtra } from "../lib/taskArtifacts";
+import { isProductRevision, latestProductsFromTurns, productDisplayRound, productRevisionExtra, resolveProductRevision } from "../lib/taskArtifacts";
 import { parseContinue } from "../../../../src/prompt/continue";
 import { verifyAdvance } from "../lib/advance";
 import { ChangesCard } from "../components/ChangesCard";
@@ -384,7 +384,7 @@ export function TaskPage({
   }, [input]);
   const pics = useImageAttach();
   const pasted = usePasteText();
-  const send = (override?: string, o?: { fresh?: boolean; step?: StepRef; extra?: string; revise?: boolean; rework?: boolean }) => {
+  const send = (override?: string, o?: { fresh?: boolean; step?: StepRef; extra?: string; revise?: boolean; rework?: boolean; resume?: boolean }) => {
     const imgs = override === undefined ? pics.images : [];
     const pst = override === undefined ? pasted.pastes : [];
     const raw = override ?? input;
@@ -408,9 +408,24 @@ export function TaskPage({
       [...rounds]
         .reverse()
         .find(r => r.ai && (r.ai.status === "aborted" || r.ai.status === "error") && r.user.step)?.user.step;
-    // 推进 / 斜杠动作 / 续跑已带 step；右侧只有「改产物」类追问才绑当前产物（revise）同步左侧，闲聊 / 纯提问不影响产物
-    const revise = o?.revise ?? (override === undefined && !!activeProductStep && !o?.step && !slashAction && !contStep && isProductRevision(text, activeProductStep.name));
-    const step = o?.step ?? slashAction ?? contStep ?? (revise ? activeProductStep : undefined);
+    // 推进 / 斜杠动作 / 续跑已带 step；右侧 / 点名步骤的改稿绑产物（revise）同步左侧，闲聊 / 纯提问不影响产物
+    const products = latestProductsFromTurns(
+      rounds.flatMap(r => [
+        { role: "user" as const, text: r.user.text, ...(r.user.step ? { step: r.user.step } : {}) },
+        { role: "assistant" as const, text: r.ai?.text ?? "", ...(r.ai?.status ? { status: r.ai.status } : {}) },
+      ]),
+    );
+    const namedRev = override === undefined && !o?.step && !slashAction && !contStep ? resolveProductRevision(text, products) : undefined;
+    const revise =
+      o?.revise ??
+      (!!namedRev ||
+        (override === undefined && !!activeProductStep && !o?.step && !slashAction && !contStep && isProductRevision(text, activeProductStep.name)));
+    const step =
+      o?.step ??
+      slashAction ??
+      contStep ??
+      (namedRev ? { id: namedRev.id, name: namedRev.name } : undefined) ??
+      (revise ? activeProductStep : undefined);
     const prevDone =
       step
         ? [...rounds].reverse().find(r => r.user.step?.name === step.name && r.ai?.status === "done" && r.ai.text)

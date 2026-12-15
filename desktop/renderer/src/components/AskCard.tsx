@@ -46,26 +46,45 @@ export function AskForm({ req, onSubmit }: { req: AskRequest; onSubmit: (answers
                 {q.multiple && <span className="muted"> （可多选）</span>}
               </span>
             </div>
+            {/* 选项正文用 A/B/C 列表；按钮只点字母，避免长文案按钮难点 */}
             {hasOpts && (
-              <div className="ask-opts">
-                {q.options!.map((o, k) => {
+              <ol className="ask-list" data-testid="ask-list">
+                {q.options!.map((o, k) => (
+                  <li key={o}>
+                    <b>{String.fromCharCode(65 + k)}.</b> {o}
+                  </li>
+                ))}
+              </ol>
+            )}
+            <div className="ask-opts ask-opts-letters">
+              {hasOpts &&
+                q.options!.map((o, k) => {
                   const on = picked[q.id]?.includes(o);
+                  const letter = String.fromCharCode(65 + k);
                   return (
-                    <button key={o} type="button" className={`ask-opt${on ? " on" : ""}`} data-testid="ask-opt" aria-pressed={!!on} disabled={busy} onClick={() => toggle(q.id, o, !!q.multiple)}>
-                      <span className="ask-letter">{String.fromCharCode(65 + k)}</span>
-                      <span>{o}</span>
+                    <button
+                      key={o}
+                      type="button"
+                      className={`ask-opt ask-opt-letter${on ? " on" : ""}`}
+                      data-testid="ask-opt"
+                      title={o}
+                      aria-label={`选项 ${letter}：${o}`}
+                      aria-pressed={!!on}
+                      disabled={busy}
+                      onClick={() => toggle(q.id, o, !!q.multiple)}
+                    >
+                      {letter}
                     </button>
                   );
                 })}
-              </div>
-            )}
-            <div className="ask-opts">
               {hasOpts && q.allowText !== false && (
                 <button type="button" className={`ask-custom${showText ? " on" : ""}`} data-testid="ask-custom" disabled={busy} onClick={() => setCustom(c => ({ ...c, [q.id]: !showText }))}>
-                  自定义回答
+                  自定义
                 </button>
               )}
-              {showText && (
+            </div>
+            {showText && (
+              <div className="ask-opts">
                 <input
                   className="input ask-text"
                   data-testid="ask-text"
@@ -76,8 +95,8 @@ export function AskForm({ req, onSubmit }: { req: AskRequest; onSubmit: (answers
                   onChange={e => setText(t => ({ ...t, [q.id]: e.target.value }))}
                   onKeyDown={e => e.key === "Enter" && !e.nativeEvent.isComposing && ready && submit(false)}
                 />
-              )}
-            </div>
+              </div>
+            )}
           </div>
         );
       })}

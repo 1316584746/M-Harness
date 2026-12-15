@@ -19,7 +19,9 @@ const free: AskQuestion = { id: "q3", question: "分支叫什么？", allowText:
 const sig = () => new AbortController().signal;
 
 describe("在飞书里回答 AI 的提问：解析回复", () => {
-  it("编号 / 选项原文 / 自己写的话 / 跳过", () => {
+  it("字母 / 编号 / 选项原文 / 自己写的话 / 跳过", () => {
+    expect(parseAskReply(single, "B")).toEqual({ answer: { id: "q1", question: single.question, picked: ["支付服务"] } });
+    expect(parseAskReply(single, "选A")).toEqual({ answer: { id: "q1", question: single.question, picked: ["订单服务"] } });
     expect(parseAskReply(single, "2")).toEqual({ answer: { id: "q1", question: single.question, picked: ["支付服务"] } });
     expect(parseAskReply(single, "订单服务")).toEqual({ answer: { id: "q1", question: single.question, picked: ["订单服务"] } });
     expect(parseAskReply(single, "先别动支付，改订单").hasOwnProperty("answer")).toBe(true);
@@ -28,22 +30,27 @@ describe("在飞书里回答 AI 的提问：解析回复", () => {
     expect(parseAskReply(single, " Skip。")).toEqual({ skip: true });
   });
 
-  it("单选只取第一个编号；多选可以 1,3 / 1 3 / 1、3；超范围提示重回", () => {
+  it("单选只取第一个；多选可 A,C / 1,3；超范围提示重回", () => {
+    expect(parseAskReply(single, "A,C")).toMatchObject({ answer: { picked: ["订单服务"] } });
+    expect(parseAskReply(multi, "A,C")).toMatchObject({ answer: { picked: ["A", "C"] } });
+    expect(parseAskReply(multi, "B C")).toMatchObject({ answer: { picked: ["B", "C"] } });
     expect(parseAskReply(single, "1,3")).toMatchObject({ answer: { picked: ["订单服务"] } });
     expect(parseAskReply(multi, "1,3")).toMatchObject({ answer: { picked: ["A", "C"] } });
     expect(parseAskReply(multi, "2 3")).toMatchObject({ answer: { picked: ["B", "C"] } });
     expect(parseAskReply(multi, "1、2、2")).toMatchObject({ answer: { picked: ["A", "B"] } });
     expect(parseAskReply(single, "9")).toMatchObject({ invalid: expect.stringContaining("没有第 9 项") });
-    expect(parseAskReply(multi, "随便")).toMatchObject({ invalid: expect.stringContaining("选项的编号") }); // 不允许自己写
+    expect(parseAskReply(single, "Z")).toMatchObject({ invalid: expect.stringContaining("没有「Z」项") });
+    expect(parseAskReply(multi, "随便")).toMatchObject({ invalid: expect.stringContaining("选项字母") }); // 不允许自己写
     expect(parseAskReply(free, "7")).toMatchObject({ answer: { text: "7" } }); // 没有选项时数字就是回答
     expect(parseAskReply(free, "   ")).toMatchObject({ invalid: expect.any(String) });
   });
 
-  it("文字提问：带编号、说明怎么回、多选提示", () => {
+  it("文字提问：带 A/B/C、说明怎么回、多选提示", () => {
     const t = askText(multi, 1, 3);
     expect(t).toContain("（2/3）");
-    expect(t).toContain("1. A");
-    expect(t).toContain("可多选");
+    expect(t).toContain("A. A");
+    expect(t).toContain("多选如 A,C");
+    expect(t).toContain("回复字母");
     expect(askText(free, 0, 1)).toContain("直接回复你的想法");
   });
 });
@@ -140,24 +147,28 @@ describe("AskGate：提问 → 等回答", () => {
     const p2 = g.ask("c1", "ou_me", [multi], { send: async t => void sent.push(t), card }, sig());
     await new Promise(r => setTimeout(r, 0));
     expect(opened).toBe(1); // 多选没走卡片
-    expect(sent[0]).toContain("1. A");
-    g.tryAnswer("c1", "ou_me", "1,2");
+    expect(sent[0]).toContain("A. A");
+    g.tryAnswer("c1", "ou_me", "A,B");
     expect((await p2)?.[0].picked).toEqual(["A", "B"]);
 
     const sent3: string[] = [];
     const p3 = g.ask("c1", "ou_me", [single], { send: async t => void sent3.push(t), card: { open: async () => undefined } }, sig());
     await new Promise(r => setTimeout(r, 0));
-    expect(sent3[0]).toContain("1. 订单服务");
-    g.tryAnswer("c1", "ou_me", "1");
+    expect(sent3[0]).toContain("A. 订单服务");
+    g.tryAnswer("c1", "ou_me", "A");
     expect((await p3)?.[0].picked).toEqual(["订单服务"]);
   });
 });
 
 describe("提问卡片内容", () => {
-  it("每个选项一个按钮 + 跳过，按钮值带 token 和序号", () => {
+  it("正文列 A/B/C 说明，按钮只放短字母 + 跳过，值带 token 和序号", () => {
     const c = JSON.parse(askCard(single, 0, 1, "tok1"));
+    const md = c.elements.find((e: any) => e.tag === "markdown").content as string;
+    expect(md).toContain("**A.** 订单服务");
+    expect(md).toContain("**B.** 支付服务");
+    expect(md).toContain("**C.** 都改");
     const btns = c.elements.find((e: any) => e.tag === "action").actions;
-    expect(btns.map((b: any) => b.text.content)).toEqual(["订单服务", "支付服务", "都改", "跳过"]);
+    expect(btns.map((b: any) => b.text.content)).toEqual(["A", "B", "C", "跳过"]);
     expect(btns[1].value).toEqual({ k: "mh-ask", t: "tok1", v: 1 });
     expect(btns[3].value).toEqual({ k: "mh-ask", t: "tok1", v: "skip" });
     expect(c.header.title.content).toBe("需要你决定");

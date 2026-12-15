@@ -142,19 +142,36 @@ export interface AskCardValue {
   v: number | "skip";
 }
 
-/** AI 要主人拍板的单选题：每个选项一个按钮 + 跳过；也可以直接回复编号 / 文字 */
+/** 选项字母：0→A、1→B…（卡片按钮只显示字母，详细说明写在正文列表里） */
+export const optLetter = (i: number) => String.fromCharCode(65 + (i % 26));
+
+/** AI 要主人拍板的单选题：正文列 A/B/C 说明，按钮只放短字母 + 跳过（长按钮在飞书里难点） */
 export function askCard(q: { question: string; options?: string[]; allowText?: boolean }, index: number, total: number, token: string): string {
   const opts = (q.options ?? []).slice(0, 8);
   const btn = (label: string, v: number | "skip", type: "primary" | "default"): unknown => ({
     tag: "button",
-    text: { tag: "plain_text", content: oneLine(label, 40) || "（空）" },
+    text: { tag: "plain_text", content: oneLine(label, 8) || "?" },
     type,
     value: { k: "mh-ask", t: token, v } satisfies AskCardValue,
   });
+  const qText = clip(q.question.replace(/[<>]/g, " "), 1200);
+  const list = opts.map((o, i) => `**${optLetter(i)}.** ${oneLine(o, 200)}`).join("\n");
+  const body = list ? `${qText}\n\n${list}` : qText;
   return card(`需要你决定${total > 1 ? `（${index + 1}/${total}）` : ""}`, "orange", [
-    { tag: "markdown", content: clip(q.question.replace(/[<>]/g, " "), 1500) },
-    { tag: "action", actions: [...opts.map((o, i) => btn(o, i, i === 0 ? "primary" : "default")), btn("跳过", "skip", "default")] },
-    { tag: "note", elements: [{ tag: "plain_text", content: `${q.allowText !== false ? "也可以直接回复你的想法；" : ""}「跳过」= 让我自己判断；10 分钟没回复按跳过` }] },
+    { tag: "markdown", content: body },
+    {
+      tag: "action",
+      actions: [...opts.map((_, i) => btn(optLetter(i), i, i === 0 ? "primary" : "default")), btn("跳过", "skip", "default")],
+    },
+    {
+      tag: "note",
+      elements: [
+        {
+          tag: "plain_text",
+          content: `点上面的字母选一项${q.allowText !== false ? "，或直接回复字母 / 你的想法" : "，或直接回复字母"}；「跳过」= 让我自己判断；10 分钟没回复按跳过`,
+        },
+      ],
+    },
   ]);
 }
 

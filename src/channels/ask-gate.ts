@@ -5,6 +5,7 @@
  */
 
 import type { AskAnswer, AskQuestion } from "../core/types";
+import { optLetter } from "./cards";
 
 /** 提问的卡片形式：open 发出带按钮的卡片，返回「把卡片改成结论」的函数；发不出来返回 undefined（退回文字提问） */
 export interface AskCardIO {
@@ -14,18 +15,33 @@ export interface AskCardIO {
 export type AskReply = { skip: true } | { answer: AskAnswer } | { invalid: string };
 
 const SKIP = /^(跳过|skip|不回答|先跳过)[!！。.\s]*$/i;
+const LETTERS = /^[A-Za-z]([\s,，、;；]+[A-Za-z])*$/;
+const NUMBERS = /^\d{1,2}([\s,，、;；]+\d{1,2})*$/;
 
-/** 把主人回复的一句话解析成答案：选项编号（1 / 1,3 / 1 3 / 1、3）、选项原文、或自己写的话 */
+/** 把主人回复的一句话解析成答案：字母（A / A,C）、编号（1 / 1,3）、选项原文、或自己写的话 */
 export function parseAskReply(q: AskQuestion, raw: string): AskReply {
   const t = raw.trim();
   if (!t) return { invalid: "没看到内容，再回复一次吧。" };
   if (SKIP.test(t)) return { skip: true };
   const opts = q.options ?? [];
   if (opts.length) {
-    if (/^\d{1,2}([\s,，、;；]+\d{1,2})*$/.test(t)) {
+    // A / B,C / 选A（卡片按钮也是字母）
+    const letterOnly = t.replace(/^(?:选|选项)\s*/i, "").trim();
+    if (LETTERS.test(letterOnly)) {
+      const idx = [...new Set(letterOnly.split(/[\s,，、;；]+/).map(s => s.toUpperCase().charCodeAt(0) - 65))];
+      const bad = idx.find(i => i < 0 || i >= opts.length);
+      if (bad !== undefined) {
+        const last = optLetter(opts.length - 1);
+        return { invalid: `没有「${String.fromCharCode(65 + bad)}」项，选项是 A~${last}。再回复一次吧。` };
+      }
+      const picked = (q.multiple ? idx : idx.slice(0, 1)).map(i => opts[i]);
+      return { answer: { id: q.id, question: q.question, picked } };
+    }
+    // 兼容旧的数字回复 1 / 1,3
+    if (NUMBERS.test(t)) {
       const idx = [...new Set(t.split(/[\s,，、;；]+/).map(Number))];
       const bad = idx.find(i => i < 1 || i > opts.length);
-      if (bad !== undefined) return { invalid: `没有第 ${bad} 项，选项是 1~${opts.length}。再回复一次吧。` };
+      if (bad !== undefined) return { invalid: `没有第 ${bad} 项，选项是 1~${opts.length}（或 A~${optLetter(opts.length - 1)}）。再回复一次吧。` };
       const picked = (q.multiple ? idx : idx.slice(0, 1)).map(i => opts[i - 1]);
       return { answer: { id: q.id, question: q.question, picked } };
     }
@@ -33,16 +49,17 @@ export function parseAskReply(q: AskQuestion, raw: string): AskReply {
     if (hit) return { answer: { id: q.id, question: q.question, picked: [hit] } };
   }
   if (q.allowText !== false) return { answer: { id: q.id, question: q.question, picked: [], text: t } };
-  return { invalid: `请回复选项的编号（1~${opts.length}）${q.multiple ? "，多选用逗号隔开" : ""}。` };
+  const last = opts.length ? optLetter(opts.length - 1) : "?";
+  return { invalid: `请回复选项字母（A~${last}）${q.multiple ? "，多选用逗号隔开" : ""}。` };
 }
 
-/** 文字形式的提问（卡片发不出来 / 多选 / 没有选项时用） */
+/** 文字形式的提问（卡片发不出来 / 多选 / 没有选项时用）：选项用 A/B/C，和卡片一致 */
 export function askText(q: AskQuestion, index: number, total: number): string {
   const opts = q.options ?? [];
   const head = `❓ **需要你决定${total > 1 ? `（${index + 1}/${total}）` : ""}**\n${q.question}`;
-  const list = opts.length ? `\n\n${opts.map((o, i) => `${i + 1}. ${o}`).join("\n")}` : "";
+  const list = opts.length ? `\n\n${opts.map((o, i) => `${optLetter(i)}. ${o}`).join("\n")}` : "";
   const how = opts.length
-    ? `\n\n回复编号${q.multiple ? "（可多选，如 1,3）" : ""}${q.allowText !== false ? "，或直接写你的想法" : ""}；回复「跳过」让我自己判断。`
+    ? `\n\n回复字母（如 A）${q.multiple ? "，多选如 A,C" : ""}${q.allowText !== false ? "，或直接写你的想法" : ""}；回复「跳过」让我自己判断。`
     : "\n\n直接回复你的想法；回复「跳过」让我自己判断。";
   return head + list + how + "\n（10 分钟没回复按跳过）";
 }

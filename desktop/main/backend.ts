@@ -118,7 +118,7 @@ export const DEFAULT_CONFIG_TEXT = `{
   "defaultProvider": "deepseek",
   "workspace": ".",
   "traceDir": ".traces",
-  "limits": { "maxSteps": 0, "timeoutSec": 1800, "contextTokens": 24000 },
+  "limits": { "maxSteps": 0, "timeoutSec": 3600, "contextTokens": 24000 },
   "guard": {
     "policy": { "read": "allow", "write": "allow", "exec": "allow", "network": "allow" }
   },
@@ -192,6 +192,7 @@ export class Backend {
     this.dropMockFromFile();
     this.migrateStepLimit();
     this.migrateRunTimeout();
+    this.migrateRunTimeout3600();
     this.migrateOpenCodeBaseUrl();
     this.reload();
   }
@@ -227,6 +228,33 @@ export class Backend {
       if (j?.limits && typeof j.limits === "object" && j.limits.timeoutSec === 300) {
         j.limits.timeoutSec = 1800;
         fs.writeFileSync(this.configFile, JSON.stringify(j, null, 2) + "\n", "utf8");
+      }
+      fs.writeFileSync(marker, "1", "utf8");
+    } catch {
+      // 配置文件本身有问题时交给 reload() 去报；下次启动再试
+    }
+  }
+
+  /**
+   * 大方案 / 长开发一轮经常吃满 30 分钟（1800s）被掐断。
+   * 仍是上一档默认 1800 的，一次改成 3600；用户自己写过别的值不碰。
+   */
+  private migrateRunTimeout3600(): void {
+    const marker = path.join(this.home, ".limits-run-timeout-3600");
+    if (fs.existsSync(marker)) return;
+    try {
+      const j = JSON.parse(fs.readFileSync(this.configFile, "utf8").replace(/^\uFEFF/, ""));
+      if (j?.limits && typeof j.limits === "object") {
+        let changed = false;
+        if (j.limits.timeoutSec === 1800) {
+          j.limits.timeoutSec = 3600;
+          changed = true;
+        }
+        if (j.limits.agentTimeoutSec === 1800) {
+          j.limits.agentTimeoutSec = 3600;
+          changed = true;
+        }
+        if (changed) fs.writeFileSync(this.configFile, JSON.stringify(j, null, 2) + "\n", "utf8");
       }
       fs.writeFileSync(marker, "1", "utf8");
     } catch {
