@@ -6,8 +6,8 @@ import type { Msg } from "../core/types";
  *
  * 原则：
  * - content = 正式正文（给用户看的）
- * - reasoning = 思考草稿（折叠进「思考」，不当正文糊一脸）
- * - 正文为空时，只尝试从思考末尾抽一小段「像结论」的话；抽不到就留空，绝不整篇思考当回复
+ * - reasoning = 思考草稿（折叠进「思考」）
+ * - 正文为空时，尽量从思考末尾抽出可读结论；再没有也不要让界面一片空白
  */
 
 /** string / null / 多模态 parts[] → 纯文本（跳过 thinking/reasoning 类 part） */
@@ -49,14 +49,35 @@ function reasoningFromParts(v: unknown): string {
 }
 
 /**
+ * 把 content 里的 `<think>…</think>` / `<thinking>…` 拆出来（不少国产模型把思考塞进 content）。
+ */
+export function peelThinkTags(text: string): { visible: string; thinking: string } {
+  if (!text) return { visible: "", thinking: "" };
+  const chunks: string[] = [];
+  const re = /<\s*(?:think|thinking|reason(?:ing)?)\s*>([\s\S]*?)<\s*\/\s*(?:think|thinking|reason(?:ing)?)\s*>/gi;
+  let visible = text.replace(re, (_m, inner: string) => {
+    if (String(inner).trim()) chunks.push(String(inner).trim());
+    return "\n";
+  });
+  const unclosed = /<\s*(?:think|thinking)\s*>([\s\S]*)$/i.exec(visible);
+  if (unclosed && !/<\s*\/\s*(?:think|thinking)\s*>/i.test(unclosed[0])) {
+    if (unclosed[1].trim()) chunks.push(unclosed[1].trim());
+    visible = visible.slice(0, unclosed.index);
+  }
+  return { visible: visible.replace(/\n{3,}/g, "\n\n").trim(), thinking: chunks.join("\n\n") };
+}
+
+/**
  * OpenAI Chat Completions 兼容 message → Msg。
  * 覆盖：DeepSeek / 智谱 / 通义 / Kimi / OpenRouter / 各类中转的 reasoning_content、reasoning 等字段。
  */
 export function assistantFromOpenAIMessage(msg: any): Msg {
-  const raw = textOf(msg?.content);
+  const peeled = peelThinkTags(textOf(msg?.content));
   const reasoning =
-    textOf(msg?.reasoning_content ?? msg?.reasoning ?? msg?.reasoning_text) || reasoningFromParts(msg?.content);
-  return withParts(raw, reasoning);
+    textOf(msg?.reasoning_content ?? msg?.reasoning ?? msg?.reasoning_text) ||
+    reasoningFromParts(msg?.content) ||
+    peeled.thinking;
+  return withParts(peeled.visible, reasoning);
 }
 
 /**
@@ -69,13 +90,19 @@ export function assistantFromAnthropicBlocks(blocks: any[]): Msg {
     .filter(b => b?.type === "text")
     .map(b => String(b.text ?? ""))
     .join("");
+  const peeled = peelThinkTags(raw);
   const thinkingBlocks = list.filter(b => b?.type === "thinking" || b?.type === "redacted_thinking");
-  const reasoning = thinkingBlocks
-    .filter(b => b?.type === "thinking")
-    .map(b => String(b.thinking ?? ""))
+  const reasoning = [
+    thinkingBlocks
+      .filter(b => b?.type === "thinking")
+      .map(b => String(b.thinking ?? ""))
+      .filter(Boolean)
+      .join("\n"),
+    peeled.thinking,
+  ]
     .filter(Boolean)
     .join("\n");
-  const m = withParts(raw, reasoning);
+  const m = withParts(peeled.visible, reasoning);
   if (thinkingBlocks.length) m.contentBlocks = thinkingBlocks;
   return m;
 }
@@ -90,14 +117,18 @@ function withParts(raw: string, reasoning: string): Msg {
 
 /**
  * 给界面 / finish 用的「该展示的正文」：
- * 有正式 content 用 content；没有则从思考末尾抽结论；再没有就空串（由上层提示「没有正文」）。
+ * 有正式 content 用 content；没有则从思考末尾抽结论；再没有就给出可读摘录，避免「已回复」却空白。
  */
 export function displayText(m: Pick<Msg, "content" | "reasoning">): string {
-  const raw = (m.content ?? "").trim();
+  const peeled = peelThinkTags(m.content ?? "");
+  const raw = peeled.visible.trim();
+  const reasoning = [m.reasoning, peeled.thinking].filter(Boolean).join("\n").trim();
   if (raw) return raw;
-  const extracted = extractAnswerFromReasoning(m.reasoning ?? "");
+  const extracted = extractAnswerFromReasoning(reasoning);
   if (extracted) return extracted;
-  if ((m.reasoning ?? "").trim()) return "（本轮只有思考过程、没有正式结论。请展开上方「工作过程」里的「思考」查看。）";
+  const tail = usableReasoningTail(reasoning);
+  if (tail) return tail;
+  if (reasoning) return "（本轮只有思考过程、没有正式结论。请展开上方「工作过程」里的「思考」查看。）";
   return "";
 }
 
@@ -121,9 +152,26 @@ export function extractAnswerFromReasoning(r: string): string {
     .filter(Boolean);
   if (parts.length >= 2) {
     const last = parts[parts.length - 1]!;
-    if (!looksLikePlanning(last) && last.length >= 20 && last.length <= 2000) return last;
+    if (!looksLikePlanning(last) && last.length >= 20 && last.length <= 4000) return last;
+    // 放宽：末段较长时即使有一点「接下来」口吻，也当作结论（很多模型不写「结论：」）
+    if (last.length >= 80 && last.length <= 4000) return last;
   }
   return "";
+}
+
+/** 思考链很长但抽不出标记时：给用户看末尾一段，总比空白强 */
+function usableReasoningTail(r: string): string {
+  const s = r.trim();
+  if (s.length < 120) return "";
+  const parts = s
+    .split(/\n{2,}/)
+    .map(p => p.trim())
+    .filter(Boolean);
+  if (parts.length >= 1) {
+    const last = parts[parts.length - 1]!;
+    if (last.length >= 40) return clamp(last, 3000);
+  }
+  return clamp(s.slice(-2000).trim(), 3000);
 }
 
 function looksLikePlanning(t: string): boolean {
@@ -137,4 +185,25 @@ function clamp(t: string, n: number): string {
 /** 回传时：正式正文为空、只有思考 → content 应发 null，reasoning_content 原样带上 */
 export function contentIsReasoningFallback(m: Msg): boolean {
   return !!(m.reasoning && !(m.content ?? "").trim());
+}
+
+/**
+ * 入库 / 推事件前把「只有思考」物化成可见正文：
+ * - 拆 content 里的 think 标签
+ * - promote=true（终局、不再调工具）且 content 仍空：把思考里抽出的结论写进 content
+ * - 中途要调工具时 promote=false，只拆标签，避免把「我该调用 xx」草稿提升成结论
+ */
+export function materializeAssistantMessage(m: Msg, opts?: { promote?: boolean }): Msg {
+  const peeled = peelThinkTags(m.content ?? "");
+  const reasoning = [m.reasoning, peeled.thinking].filter(Boolean).join("\n").trim();
+  let content = peeled.visible.trim();
+  if (!content && reasoning && opts?.promote !== false) {
+    const shown = displayText({ content: "", reasoning });
+    if (shown && !shown.startsWith("（本轮只有思考")) content = shown;
+  }
+  return {
+    ...m,
+    content,
+    ...(reasoning ? { reasoning } : {}),
+  };
 }

@@ -38,6 +38,17 @@ const rules: Array<{ test: RegExp; make: (raw: string) => Omit<RunErrorInfo, "ra
     }),
   },
   {
+    test: /free usage limit|opencode\.ai\/go|subscribe to opencode go/i,
+    make: () => ({
+      title: "OpenCode 免费额度用完了",
+      hints: [
+        "Base URL 请用 https://opencode.ai/zen/v1（Flowship 同款 Zen），不要用 /inference/openai",
+        "选带 -free 的模型；要持续用网关就开通 OpenCode Go（地址 https://opencode.ai/zen/go/v1）",
+        "或换 DeepSeek / 智谱等直连",
+      ],
+    }),
+  },
+  {
     test: /\b429\b|rate.?limit|too many requests|quota|usage limit|insufficient|余额|额度|限流/i,
     make: () => ({
       title: "触发了限流，或额度已用完",

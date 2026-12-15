@@ -114,6 +114,12 @@ export const DEFAULT_CONFIG_TEXT = `{
       "apiKey": "\${DEEPSEEK_API_KEY}",
       "model": "deepseek-chat"
     },
+    "opencode": {
+      "type": "openai-compat",
+      "baseURL": "https://opencode.ai/zen/v1",
+      "apiKey": "\${OPENCODE_API_KEY}",
+      "model": "deepseek-v4-flash-free"
+    },
     "openai": {
       "type": "openai-compat",
       "baseURL": "https://api.openai.com/v1",
@@ -171,6 +177,7 @@ export class Backend {
     this.dropMockFromFile();
     this.migrateStepLimit();
     this.migrateRunTimeout();
+    this.migrateOpenCodeBaseUrl();
     this.reload();
   }
 
@@ -206,6 +213,32 @@ export class Backend {
         j.limits.timeoutSec = 1800;
         fs.writeFileSync(this.configFile, JSON.stringify(j, null, 2) + "\n", "utf8");
       }
+      fs.writeFileSync(marker, "1", "utf8");
+    } catch {
+      // 配置文件本身有问题时交给 reload() 去报；下次启动再试
+    }
+  }
+
+  /**
+   * OpenCode：把 Inference 网关地址改成 Zen（与 Flowship 一致），避免免费额度 429。
+   * 已是 /zen 或 /zen/go 的不碰；每个提供方只改一次。
+   */
+  private migrateOpenCodeBaseUrl(): void {
+    const marker = path.join(this.home, ".opencode-zen-base");
+    if (fs.existsSync(marker)) return;
+    try {
+      const j = JSON.parse(fs.readFileSync(this.configFile, "utf8").replace(/^\uFEFF/, ""));
+      let changed = false;
+      const providers = j?.providers;
+      if (providers && typeof providers === "object") {
+        for (const p of Object.values(providers) as Array<{ type?: string; baseURL?: string }>) {
+          if (p?.type !== "openai-compat" || typeof p.baseURL !== "string") continue;
+          if (!/opencode\.ai/i.test(p.baseURL) || !/\/inference\b/i.test(p.baseURL)) continue;
+          p.baseURL = "https://opencode.ai/zen/v1";
+          changed = true;
+        }
+      }
+      if (changed) fs.writeFileSync(this.configFile, JSON.stringify(j, null, 2) + "\n", "utf8");
       fs.writeFileSync(marker, "1", "utf8");
     } catch {
       // 配置文件本身有问题时交给 reload() 去报；下次启动再试

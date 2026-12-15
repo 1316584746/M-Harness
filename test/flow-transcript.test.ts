@@ -45,6 +45,27 @@ describe("buildFlow", () => {
     expect(segs.map(s => s.say).filter(Boolean).join("")).toBe("结论");
   });
 
+  it("只有思考没有 content：从思考抽出结论写进主回复；done 再兜底", () => {
+    const reasoning =
+      "对照下游方案。\n\n需要改目标与边界两节，并把飞书文档同步到最新版本号。";
+    const segs = buildFlow(
+      [
+        p("对照下游", "thinking"),
+        {
+          type: "model_reply",
+          step: 1,
+          ms: 1,
+          tokens: 1,
+          reply: { message: { role: "assistant", content: "", reasoning } },
+        },
+      ] as any[],
+      [1, 2],
+    );
+    expect(segs.some(s => s.say?.includes("飞书"))).toBe(true);
+    const empty = buildFlow([{ type: "done", reason: "final", text: "兜底正文" }] as any[], [1]);
+    expect(empty[0]?.say).toBe("兜底正文");
+  });
+
   it("Cursor 的回复是增量片段：首尾直接相接，不插换行；状态行不算步骤", () => {
     const ev = [p("正在创建 Cursor Agent…", "status"), p("我没有", "text"), p("找到 PRD", "text"), p("\n\n- 列表项", "text"), p("Cursor 运行结束", "status")];
     const segs = buildFlow(ev, [1, 2, 3, 4, 5]);

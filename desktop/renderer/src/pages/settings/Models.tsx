@@ -251,7 +251,17 @@ function ModelPicker({
 }
 
 /** 内置提供方（默认配置里自带的）；其余都算自定义 */
-export const BUILTIN = new Set(["deepseek", "openai", "claude", "codex", "cursor"]);
+export const BUILTIN = new Set(["deepseek", "openai", "claude", "codex", "cursor", "opencode"]);
+
+/** 常见 OpenAI 兼容 Base URL，一点就填（对齐各家文档 / Flowship） */
+const BASE_URL_PRESETS: Array<{ label: string; url: string }> = [
+  { label: "DeepSeek", url: "https://api.deepseek.com" },
+  { label: "OpenCode Zen", url: "https://opencode.ai/zen/v1" },
+  { label: "OpenCode Go", url: "https://opencode.ai/zen/go/v1" },
+  { label: "智谱", url: "https://open.bigmodel.cn/api/paas/v4" },
+  { label: "通义", url: "https://dashscope.aliyuncs.com/compatible-mode/v1" },
+  { label: "OpenAI", url: "https://api.openai.com/v1" },
+];
 
 export function ProviderCard({
   name,
@@ -406,8 +416,37 @@ export function ProviderCard({
       )}
 
       {(type === "openai-compat" || type === "anthropic") && (
-        <Field label="Base URL" required={type === "openai-compat"} hint={type === "anthropic" ? "留空使用官方地址" : "例如 https://api.deepseek.com"}>
-          <input className={req.cls("baseURL", "input mono")} data-req="baseURL" value={d.baseURL} placeholder={type === "anthropic" ? "https://api.anthropic.com" : "https://…"} onChange={e => set("baseURL", e.target.value)} />
+        <Field
+          label="Base URL"
+          required={type === "openai-compat"}
+          hint={
+            type === "anthropic"
+              ? "留空使用官方地址"
+              : "OpenCode 用 Zen（/zen/v1），不要用 /inference/openai；可点下方快捷填入"
+          }
+        >
+          <input
+            className={req.cls("baseURL", "input mono")}
+            data-req="baseURL"
+            value={d.baseURL}
+            placeholder={type === "anthropic" ? "https://api.anthropic.com" : "https://opencode.ai/zen/v1"}
+            onChange={e => set("baseURL", e.target.value)}
+          />
+          {type === "openai-compat" && (
+            <div className="base-url-presets" style={{ display: "flex", flexWrap: "wrap", gap: 6, marginTop: 6 }}>
+              {BASE_URL_PRESETS.map(p => (
+                <button
+                  key={p.url}
+                  type="button"
+                  className="btn sm"
+                  title={p.url}
+                  onClick={() => set("baseURL", p.url)}
+                >
+                  {p.label}
+                </button>
+              ))}
+            </div>
+          )}
         </Field>
       )}
 
@@ -575,8 +614,27 @@ export function AddProvider({
         </Field>
       </div>
       {(type === "openai-compat" || type === "anthropic") && (
-        <Field label="Base URL" required={type === "openai-compat"} hint={type === "anthropic" ? "留空使用官方地址；填 …/anthropic 结尾的兼容地址也行" : undefined}>
-          <input className={req.cls("baseURL", "input mono")} data-req="baseURL" value={baseURL} placeholder={type === "anthropic" ? "https://api.anthropic.com" : "https://…/v1"} onChange={e => onBase(e.target.value)} />
+        <Field
+          label="Base URL"
+          required={type === "openai-compat"}
+          hint={type === "anthropic" ? "留空使用官方地址；填 …/anthropic 结尾的兼容地址也行" : "OpenCode 用 Zen（/zen/v1），不要用 /inference/openai"}
+        >
+          <input
+            className={req.cls("baseURL", "input mono")}
+            data-req="baseURL"
+            value={baseURL}
+            placeholder={type === "anthropic" ? "https://api.anthropic.com" : "https://opencode.ai/zen/v1"}
+            onChange={e => onBase(e.target.value)}
+          />
+          {type === "openai-compat" && (
+            <div style={{ display: "flex", flexWrap: "wrap", gap: 6, marginTop: 6 }}>
+              {BASE_URL_PRESETS.map(p => (
+                <button key={p.url} type="button" className="btn sm" title={p.url} onClick={() => onBase(p.url)}>
+                  {p.label}
+                </button>
+              ))}
+            </div>
+          )}
           {note && <div className="field-hint">{note}，类型已自动切换</div>}
         </Field>
       )}

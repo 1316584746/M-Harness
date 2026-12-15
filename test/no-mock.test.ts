@@ -65,7 +65,7 @@ describe("产品里不再有 mock 假模型", () => {
       const b = new Backend(home, { send() {} });
       const s = b.getState();
       expect(s.configError).toBeUndefined();
-      expect(s.providers.map(p => p.name)).toEqual(["deepseek", "openai", "claude", "codex", "cursor"]);
+      expect(s.providers.map(p => p.name)).toEqual(["deepseek", "opencode", "openai", "claude", "codex", "cursor"]);
       expect(s.defaultProvider).toBe("deepseek");
     } finally {
       fs.rmSync(home, { recursive: true, force: true });

@@ -1,4 +1,5 @@
 import type { HarnessEvent } from "../../../shared/api";
+import { displayText } from "../../../../src/models/reply-text";
 
 export type ToolStatus = "running" | "ok" | "blocked" | "denied";
 
@@ -82,7 +83,9 @@ export function buildRunView(events: HarnessEvent[], timestamps?: number[]): Run
         const s = stepOf(e.step);
         s.ms = e.ms;
         s.tokens = e.tokens;
-        s.text = e.reply.message.content?.trim() || undefined;
+        // 与任务页一致：content 空时用思考链抽出的可见正文，避免聊天页也空白
+        const shown = displayText(e.reply.message).trim();
+        s.text = shown && !shown.startsWith("（本轮只有思考") ? shown : e.reply.message.content?.trim() || undefined;
         view.tokens += e.tokens;
         sumMs += e.ms;
         if (e.reply.toolCalls?.length) view.activity = `准备调用 ${e.reply.toolCalls.map(c => c.name).join("、")}…`;

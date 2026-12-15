@@ -5,7 +5,7 @@ import { newRunId } from "./trace";
 import { ToolOutputStore } from "../tools/tool-output";
 import type { PausableDeadline } from "./deadline";
 import { AGENT_EFFICIENCY, AGENT_GUARDS } from "../prompt/agent-safety";
-import { displayText } from "../models/reply-text";
+import { displayText, materializeAssistantMessage } from "../models/reply-text";
 
 export interface RunOptions {
   provider: Provider;
@@ -116,14 +116,18 @@ export async function runAgent(
     }
     const used = reply.usage?.total ?? 0;
     tokens += used;
+    // 终局才把思考结论提升进 content；中途要调工具只拆 think 标签
+    const toolCalls = reply.toolCalls;
+    const terminal = !toolCalls?.length;
+    reply = { ...reply, message: materializeAssistantMessage(reply.message, { promote: terminal }) };
     emit({ type: "model_reply", step, reply, ms: Date.now() - t0, tokens: used });
 
-    const assistant: Msg = { ...reply.message, role: "assistant", toolCalls: reply.toolCalls };
+    const assistant: Msg = { ...reply.message, role: "assistant", toolCalls };
     messages.push(assistant);
 
-    if (!reply.toolCalls?.length) return finish("final", displayText(reply.message));
+    if (terminal) return finish("final", displayText(reply.message));
 
-    for (const call of reply.toolCalls) {
+    for (const call of toolCalls!) {
       // 同一个工具、同样的参数反复调：多半是卡在循环里（不限步数时尤其要防着，不然要空转到超时）
       let key = call.name;
       try {
@@ -185,10 +189,14 @@ export async function runAgent(
       });
       const used = reply.usage?.total ?? 0;
       tokens += used;
-      emit({ type: "model_reply", step: steps + 1, reply, ms: Date.now() - t0, tokens: used });
-      if (!reply.toolCalls?.length) {
-        summary = displayText(reply.message);
-        if (summary || reply.message.reasoning?.trim()) messages.push({ ...reply.message, role: "assistant" });
+      const finalized = {
+        ...reply,
+        message: materializeAssistantMessage(reply.message, { promote: !reply.toolCalls?.length }),
+      };
+      emit({ type: "model_reply", step: steps + 1, reply: finalized, ms: Date.now() - t0, tokens: used });
+      if (!finalized.toolCalls?.length) {
+        summary = displayText(finalized.message);
+        if (summary || finalized.message.reasoning?.trim()) messages.push({ ...finalized.message, role: "assistant" });
       }
     } catch {
       /* 总结不出来就算了，照旧按步数用完处理 */

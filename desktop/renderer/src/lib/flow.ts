@@ -1,4 +1,5 @@
 import type { HarnessEvent } from "../../../shared/api";
+import { displayText } from "../../../../src/models/reply-text";
 import { argSummary } from "./steps";
 
 /** 事件流里「工作过程」中的一行：思考 / 工具调用 / 状态 / 错误 */
@@ -152,8 +153,9 @@ export function buildFlow(events: HarnessEvent[], times: number[] | undefined, f
           if (think) think.text = reasoning.slice(0, 6000);
           else cur(t).items.push({ kind: "think", at: t, text: reasoning.slice(0, 6000) });
         }
-        if (content) {
-          // 找最近一段带正文的说明（流式 text 可能已写进 say）
+        // 正文空但思考里能抽出结论时，也要写进主回复（否则只见「工作过程」、对话区空白）
+        const shown = (content || displayText(e.reply.message)).trim();
+        if (shown && !shown.startsWith("（本轮只有思考过程")) {
           let target: FlowSeg | undefined;
           for (let k = segs.length - 1; k >= 0; k--) {
             if (segs[k].say != null && segs[k].say !== "") {
@@ -162,12 +164,18 @@ export function buildFlow(events: HarnessEvent[], times: number[] | undefined, f
             }
           }
           const existing = target?.say;
-          if (existing != null && (existing === content || content.startsWith(existing) || existing.startsWith(content))) {
-            target!.say = content;
+          if (existing != null && (existing === shown || shown.startsWith(existing) || existing.startsWith(shown))) {
+            target!.say = shown;
           } else {
-            say(content, t, "\n\n");
+            say(shown, t, "\n\n");
           }
         }
+        break;
+      }
+      case "done": {
+        // finish() 里的 displayText：事件流若还没正文，用它兜底进主回复
+        const text = e.text?.trim();
+        if (e.reason === "final" && text && !segs.some(s => s.say?.trim())) say(text, t, "\n\n");
         break;
       }
       case "tool_call":

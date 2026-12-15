@@ -48,14 +48,18 @@ describe("OpenAI 流式分流（content / reasoning / tools）", () => {
 });
 
 describe("thinkingFormat 探测", () => {
-  it("智谱 / DeepSeek / OpenRouter", () => {
+  it("智谱 / DeepSeek / OpenRouter / OpenCode", () => {
     expect(detectOpenAICompat("https://open.bigmodel.cn/api/paas/v4").thinkingFormat).toBe("zai");
     expect(detectOpenAICompat("https://api.deepseek.com").requiresReasoningContentOnAssistantMessages).toBe(true);
     expect(detectOpenAICompat("https://openrouter.ai/api/v1").thinkingFormat).toBe("openrouter");
     expect(detectOpenAICompat("https://api.openai.com/v1").thinkingFormat).toBe("openai");
+    const oc = detectOpenAICompat("https://opencode.ai/zen/v1", "deepseek-v4-flash-free");
+    expect(oc.thinkingFormat).toBe("deepseek");
+    expect(oc.requiresReasoningContentOnAssistantMessages).toBe(true);
+    expect(oc.skipAutoThinkingRequest).toBe(true);
   });
 
-  it("思考模型才补请求字段；extraBody 已有的不覆盖", () => {
+  it("思考模型才补请求字段；extraBody 已有的不覆盖；OpenCode 不擅自开 thinking", () => {
     const body: Record<string, unknown> = { thinking: { type: "disabled" } };
     applyThinkingRequest(body, detectOpenAICompat("https://open.bigmodel.cn/api/paas/v4"), "glm-4.6");
     expect(body.thinking).toEqual({ type: "disabled" });
@@ -67,6 +71,10 @@ describe("thinkingFormat 探测", () => {
     const body3: Record<string, unknown> = {};
     applyThinkingRequest(body3, detectOpenAICompat("https://api.deepseek.com"), "deepseek-chat");
     expect(body3.thinking).toBeUndefined();
+
+    const body4: Record<string, unknown> = {};
+    applyThinkingRequest(body4, detectOpenAICompat("https://opencode.ai/zen/v1", "deepseek-v4-flash"), "deepseek-v4-flash");
+    expect(body4.thinking).toBeUndefined();
   });
 });
 

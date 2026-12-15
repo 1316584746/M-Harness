@@ -37,6 +37,21 @@ describe("地址规整：按地址判断真正的协议", () => {
     expect(normalizeEndpoint("anthropic", "https://relay.example.com")).toMatchObject({ type: "anthropic", baseURL: "https://relay.example.com" });
     expect(normalizeEndpoint("anthropic", "https://api.anthropic.com").notes).toEqual([]);
   });
+
+  it("OpenCode Inference 网关改成 Zen（与 Flowship 一致）；已是 Zen/Go 不动", () => {
+    const n = normalizeEndpoint("openai-compat", "https://opencode.ai/inference/openai/v1");
+    expect(n.baseURL).toBe("https://opencode.ai/zen/v1");
+    expect(n.notes.some(x => /Zen|Inference/i.test(x))).toBe(true);
+    expect(normalizeEndpoint("openai-compat", "https://opencode.ai/zen/v1").baseURL).toBe("https://opencode.ai/zen/v1");
+    expect(normalizeEndpoint("openai-compat", "https://opencode.ai/zen/go/v1").baseURL).toBe("https://opencode.ai/zen/go/v1");
+  });
+});
+
+describe("429 文案", () => {
+  it("OpenCode 免费额度提示 Zen / Go 地址", async () => {
+    const { explainModelError } = await import("../src/models/endpoint");
+    expect(explainModelError(429, "Free usage limit reached. subscribe to OpenCode Go", "u")).toMatch(/zen\/v1/);
+  });
 });
 
 describe("HTTP 200 但正文是错误（智谱等）", () => {

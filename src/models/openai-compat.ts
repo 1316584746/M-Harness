@@ -1,7 +1,7 @@
 import type { ModelAdapter, ModelReply, Msg, ProgressKind, ToolCall, ToolSpec } from "../core/types";
 import { postJson, postJsonStream, safeParseArgs, streamNotSupported, toJsonSchema } from "./http";
 import { loadImages } from "./images";
-import { assistantFromOpenAIMessage, contentIsReasoningFallback } from "./reply-text";
+import { assistantFromOpenAIMessage, contentIsReasoningFallback, peelThinkTags } from "./reply-text";
 import { OpenAIStreamAccumulator } from "./openai-stream";
 import { applyThinkingRequest, detectOpenAICompat, type OpenAICompatProfile } from "./thinking-format";
 
@@ -28,7 +28,7 @@ export { assistantFromOpenAIMessage, textOf } from "./reply-text";
  */
 export function openaiCompat(o: OpenAICompatOptions): ModelAdapter {
   const url = o.baseURL.replace(/\/+$/, "") + "/chat/completions";
-  const profile = detectOpenAICompat(o.baseURL);
+  const profile = detectOpenAICompat(o.baseURL, o.model);
   return {
     id: o.id,
     async chat(messages, tools, signal, onProgress): Promise<ModelReply> {
@@ -94,11 +94,13 @@ async function chatStream(
     });
   }
   // 有帧但正文/思考/工具都空：合法空回复（拒答等），不要再打一次非流式（会双倍计费）
+  const peeled = peelThinkTags(acc.content);
+  const reasoning = [acc.reasoning, peeled.thinking].filter(Boolean).join("\n");
   return {
     message: {
       role: "assistant",
-      content: acc.content,
-      ...(acc.reasoning ? { reasoning: acc.reasoning } : {}),
+      content: peeled.visible,
+      ...(reasoning ? { reasoning } : {}),
     },
     toolCalls,
     usage: acc.usage,

@@ -47,6 +47,8 @@ export function normalizeEndpoint(type: string | undefined, baseURL: string | un
   let base = cleanBase(baseURL ?? "");
   if (baseURL && base !== baseURL.trim().replace(/\/+$/, "")) notes.push("已去掉地址里多余的接口路径");
 
+  base = rewriteKnownGateways(base, notes);
+
   const real = base ? (detectProtocol(base) ?? want) : want;
   if (real !== want) {
     notes.push(real === "anthropic" ? "这是 Anthropic 兼容地址，已按 Anthropic 协议处理" : "这是 OpenAI 兼容地址，已按 OpenAI 协议处理");
@@ -56,13 +58,44 @@ export function normalizeEndpoint(type: string | undefined, baseURL: string | un
   return { type: real, baseURL: base, notes };
 }
 
+/**
+ * 个别厂商「能列出模型的地址」和「该怎么聊」不是一回事。
+ * OpenCode：Flowship / pi-ai 走 Zen（`/zen/v1`）或 Go（`/zen/go/v1`）；
+ * `/inference/openai` 是另一条网关，免费额度很容易 429。
+ */
+export function rewriteKnownGateways(base: string, notes: string[]): string {
+  if (!base) return base;
+  let u: URL;
+  try {
+    u = new URL(base);
+  } catch {
+    return base;
+  }
+  if (!/(^|\.)opencode\.ai$/i.test(u.hostname)) return base;
+  const path = u.pathname.replace(/\/+$/, "").toLowerCase();
+  if (path.includes("/inference")) {
+    notes.push("OpenCode Inference 网关免费额度紧、易 429；已改成 Zen（https://opencode.ai/zen/v1，与 Flowship 一致）。已订 Go 可改成 https://opencode.ai/zen/go/v1");
+    return "https://opencode.ai/zen/v1";
+  }
+  if (!path || path === "/") {
+    notes.push("已补全为 OpenCode Zen：https://opencode.ai/zen/v1");
+    return "https://opencode.ai/zen/v1";
+  }
+  return base;
+}
+
 /** 模型调用失败时给出可操作的说明（HTTP 状态 / 服务商正文里的错误码） */
 export function explainModelError(status: number, detail: string, url: string): string {
   const tail = detail ? `（${detail.slice(0, 160)}）` : "";
   if (status === 404) return `请求地址不存在（404）：${url}。请检查 Base URL；OpenAI 兼容和 Anthropic 兼容是两种地址，类型要对得上${tail}`;
   if (status === 401 || status === 403) return `API Key 无效或没有权限（${status}）${tail}`;
   if (status === 402) return `账户余额不足或套餐已用完（402）${tail}`;
-  if (status === 429) return `请求太频繁或额度用完（429）${tail}`;
+  if (status === 429) {
+    if (/free usage limit|opencode\.ai\/go|subscribe to opencode go/i.test(detail)) {
+      return `OpenCode 免费额度用完（429）。请把 Base URL 换成 https://opencode.ai/zen/v1 并选 *-free 模型，或开通 Go（https://opencode.ai/zen/go/v1）${tail}`;
+    }
+    return `请求太频繁或额度用完（429）${tail}`;
+  }
   if (status === 400) return `请求被服务商拒绝（400）：多半是模型名不对或参数不支持${tail}`;
   return `服务商返回错误（${status}）${tail}`;
 }

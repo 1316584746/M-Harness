@@ -821,7 +821,7 @@ export function TaskPage({
                   {r.ai && (
                     <div className="flow-proc" data-testid="flow-proc">
                       <FlowTranscript events={r.ai.events} times={r.ai.times?.length === r.ai.events.length ? r.ai.times : undefined} startedAt={r.ai.startedAt} running={st === "running"} brief={!!r.user.step} />
-                      {/* 自由对话：事件流若没抽出正文（模型只回了思考），用这一轮落盘的 text 兜底，避免「已回复」却一片空白 */}
+                      {/* 自由对话：事件流若仍没有主文，用落盘 text 兜底（含从思考抽出的结论） */}
                       {!r.user.step && st === "done" && r.ai.text?.trim() && !flowHasSay(r.ai.events) && (
                         <div className="ft-say" data-testid="flow-say-fallback">
                           <Markdown text={repairFlatMarkdown(r.ai.text)} />

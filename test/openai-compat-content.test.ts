@@ -4,6 +4,7 @@ import {
   assistantFromOpenAIMessage,
   displayText,
   extractAnswerFromReasoning,
+  materializeAssistantMessage,
   textOf,
 } from "../src/models/reply-text";
 
@@ -26,10 +27,27 @@ describe("各协议正文抽取（不按厂商特判）", () => {
     expect(displayText(m)).toBe("应改三个邮件变量");
   });
 
-  it("OpenAI 兼容：reasoning 字段；纯规划草稿抽不出结论 → 提示去看工作过程", () => {
+  it("OpenAI 兼容：reasoning 字段；很短的规划草稿 → 提示去看工作过程", () => {
     const m = assistantFromOpenAIMessage({ content: null, reasoning: "So I need to fetch the wiki again." });
     expect(m.content).toBe("");
     expect(displayText(m)).toContain("只有思考过程");
+  });
+
+  it("OpenAI 兼容：content 里的 think 标签拆到 reasoning，外面当正文", () => {
+    const m = assistantFromOpenAIMessage({
+      content: "<think>先分析需求</think>\n\n已按下游方案改完三处，并同步飞书。",
+    });
+    expect(m.reasoning).toContain("先分析需求");
+    expect(m.content).toContain("已按下游方案改完");
+    expect(displayText(m)).toContain("已按下游方案改完");
+  });
+
+  it("OpenAI 兼容：只有长思考、无结论标记 → 用末段当可见回复，避免空白", () => {
+    const reasoning =
+      "先看下游文档结构。\n\n对照我们的章节，发现有三处要改：目标、边界、里程碑。\n\n建议按下游口径改「方案目标」一节，并同步飞书文档链接与版本号。";
+    const m = assistantFromOpenAIMessage({ content: "", reasoning_content: reasoning });
+    expect(m.content).toBe("");
+    expect(displayText(m)).toMatch(/方案目标|飞书/);
   });
 
   it("OpenAI 兼容：content 与 reasoning_content 都有 → 界面只用 content", () => {
@@ -77,5 +95,14 @@ describe("各协议正文抽取（不按厂商特判）", () => {
     expect(m.content).toBe("");
     expect(extractAnswerFromReasoning(m.reasoning!)).toBe("装 0.2.37");
     expect(displayText(m)).toBe("装 0.2.37");
+  });
+
+  it("materialize：终局把思考结论写入 content；中途不提升", () => {
+    const raw = assistantFromOpenAIMessage({
+      content: "",
+      reasoning_content: "分析中。\n\n结论：改三处并同步飞书。",
+    });
+    expect(materializeAssistantMessage(raw, { promote: true }).content).toContain("改三处");
+    expect(materializeAssistantMessage(raw, { promote: false }).content).toBe("");
   });
 });
