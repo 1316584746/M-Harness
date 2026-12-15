@@ -1,19 +1,38 @@
 import { useEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode, type RefObject } from "react";
 import { api } from "../api";
 import type { McpServerDTO, SkillDTO } from "../../../shared/api";
-import { buildSlashItems, filterSlash, applySlash, KIND_TEXT, slashQuery, type SlashItem, type SlashSources } from "../lib/slash";
+import { buildSlashItems, filterSlash, applySlash, fillSlashPick, KIND_TEXT, slashQuery, type SlashItem, type SlashPick, type SlashSources } from "../lib/slash";
 import { Icon, type IconName } from "./Icon";
 
 const ICON: Record<SlashItem["kind"], IconName> = { action: "list", skill: "spark", mcp: "plug", tool: "plug" };
 
 /**
  * 输入框里输入「/」弹出的菜单（参考 Flowship）：动作、技能、MCP 服务和工具放在一起，按关键词筛，
- * ↑↓ 选择、Enter / Tab 确认、Esc 关闭；选中后把对应的话填进输入框，光标停在要你补充指令的位置。
- * 用法：const slash = useSlashMenu(...)；textarea 的 onKeyDown 先给 slash.onKeyDown，返回 true 就是菜单吃掉了这个键；slash.menu 放在 .composer 里。
+ * ↑↓ 选择、Enter / Tab 确认、Esc 关闭；选中后输入框上方挂一颗「/名称」芯片，正文只写你的指令，发送时再拼成完整提示词。
+ * 用法：const slash = useSlashMenu(...)；textarea 的 onKeyDown 先给 slash.onKeyDown；slash.chip / slash.menu 放在 .composer 里；发送前 slash.resolve(input)。
  */
-export function useSlashMenu({ input, setInput, area, actions }: { input: string; setInput: (v: string) => void; area: RefObject<HTMLTextAreaElement | null>; actions: SlashSources["actions"] }): { menu: ReactNode; onKeyDown: (e: KeyboardEvent<HTMLTextAreaElement>) => boolean } {
+export function useSlashMenu({
+  input,
+  setInput,
+  area,
+  actions,
+}: {
+  input: string;
+  setInput: (v: string) => void;
+  area: RefObject<HTMLTextAreaElement | null>;
+  actions: SlashSources["actions"];
+}): {
+  menu: ReactNode;
+  chip: ReactNode;
+  onKeyDown: (e: KeyboardEvent<HTMLTextAreaElement>) => boolean;
+  /** 发送前：有芯片就把模板和指令拼成全文，并清掉芯片 */
+  resolve: (text: string) => string;
+  clear: () => void;
+  hasPick: boolean;
+} {
   const slash = slashQuery(input);
   const [dismissed, setDismissed] = useState<string | null>(null);
+  const [pick, setPick] = useState<SlashPick | null>(null);
   const open = !!slash && input !== dismissed;
   const [skills, setSkills] = useState<SkillDTO[]>([]);
   const [mcp, setMcp] = useState<McpServerDTO[]>([]);
@@ -35,14 +54,24 @@ export function useSlashMenu({ input, setInput, area, actions }: { input: string
     list.current?.querySelector<HTMLElement>(`[data-idx="${sel}"]`)?.scrollIntoView({ block: "nearest" });
   }, [sel, items.length]);
 
-  const pick = (it: SlashItem) => {
+  const choose = (it: SlashItem) => {
     const r = applySlash(input, slash!.start, it);
+    setPick(r.pick);
     setInput(r.text);
     setDismissed(null);
     setTimeout(() => {
       area.current?.focus();
       area.current?.setSelectionRange(r.caret, r.caret);
     }, 0);
+  };
+
+  const clear = () => setPick(null);
+
+  const resolve = (text: string) => {
+    if (!pick) return text;
+    const out = fillSlashPick(pick, text);
+    setPick(null);
+    return out;
   };
 
   const onKeyDown = (e: KeyboardEvent<HTMLTextAreaElement>): boolean => {
@@ -59,11 +88,26 @@ export function useSlashMenu({ input, setInput, area, actions }: { input: string
     }
     if ((e.key === "Enter" && !e.shiftKey) || e.key === "Tab") {
       e.preventDefault();
-      pick(items[sel] ?? items[0]);
+      choose(items[sel] ?? items[0]);
       return true;
     }
     return false;
   };
+
+  const chip = pick ? (
+    <div className="slash-chip-row" data-testid="slash-chip">
+      <span className="slash-chip" title={`${KIND_TEXT[pick.kind]}：发送时按对应提示词执行`}>
+        <Icon name={ICON[pick.kind]} size={13} />
+        <b>
+          {pick.kind === "mcp" || pick.kind === "tool" ? "" : "/"}
+          {pick.name}
+        </b>
+        <button type="button" className="slash-chip-x" title="取消" data-testid="slash-chip-clear" onClick={() => setPick(null)}>
+          <Icon name="x" size={11} strokeWidth={2.4} />
+        </button>
+      </span>
+    </div>
+  ) : null;
 
   const menu = open ? (
     <div className="menu slash-menu" data-testid="slash-menu">
@@ -74,7 +118,7 @@ export function useSlashMenu({ input, setInput, area, actions }: { input: string
           </div>
         )}
         {items.map((it, i) => (
-          <button key={it.key} type="button" data-idx={i} data-testid={`slash-item-${it.key}`} className={`menu-item ${i === sel ? "active" : ""}`} style={it.note ? { opacity: 0.75 } : undefined} onMouseEnter={() => setSel(i)} onMouseDown={e => (e.preventDefault(), pick(it))}>
+          <button key={it.key} type="button" data-idx={i} data-testid={`slash-item-${it.key}`} className={`menu-item ${i === sel ? "active" : ""}`} style={it.note ? { opacity: 0.75 } : undefined} onMouseEnter={() => setSel(i)} onMouseDown={e => (e.preventDefault(), choose(it))}>
             <Icon name={ICON[it.kind]} size={15} />
             <span className="menu-main">
               <span className="menu-name">
@@ -91,5 +135,5 @@ export function useSlashMenu({ input, setInput, area, actions }: { input: string
     </div>
   ) : null;
 
-  return { menu, onKeyDown };
+  return { menu, chip, onKeyDown, resolve, clear, hasPick: !!pick };
 }

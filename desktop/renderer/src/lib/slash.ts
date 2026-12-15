@@ -8,10 +8,18 @@ export interface SlashItem {
   kind: SlashKind;
   name: string;
   desc: string;
-  /** 选中后替换掉「/xxx」的文字；动作模板里的 {{input}} 会被去掉、光标放在它的位置 */
+  /** 发给 AI 的提示词模板；{{input}} 在发送时用输入框里的指令填上。选中时不把整段塞进输入框，只挂一颗「/名称」芯片 */
   insert: string;
   /** 服务没连上等：能选，但会灰显并说明原因 */
   note?: string;
+}
+
+/** 输入框上方挂着的斜杠选项（动作 / 技能 / MCP） */
+export interface SlashPick {
+  key: string;
+  kind: SlashKind;
+  name: string;
+  insert: string;
 }
 
 export const KIND_TEXT: Record<SlashKind, string> = { action: "动作", skill: "技能", mcp: "MCP", tool: "MCP 工具" };
@@ -86,10 +94,23 @@ export function filterSlash(items: SlashItem[], query: string, max = 80): SlashI
     .map(x => x.i);
 }
 
-/** 选中一项：把输入末尾的「/xxx」换成它的文字，返回新输入和光标位置 */
-export function applySlash(input: string, start: number, item: Pick<SlashItem, "insert">): { text: string; caret: number } {
+/**
+ * 选中一项：去掉末尾的「/xxx」，挂上芯片；输入框只留斜杠前面已有的字（通常是空的），真正指令让用户接着写。
+ * 发送时用 fillSlashPick 把芯片模板和指令拼成发给 AI 的全文。
+ */
+export function applySlash(input: string, start: number, item: Pick<SlashItem, "key" | "kind" | "name" | "insert">): { text: string; caret: number; pick: SlashPick } {
   const head = input.slice(0, start);
-  const at = item.insert.indexOf("{{input}}");
-  const body = item.insert.split("{{input}}").join("");
-  return { text: head + body, caret: head.length + (at >= 0 ? at : body.length) };
+  return {
+    text: head,
+    caret: head.length,
+    pick: { key: item.key, kind: item.kind, name: item.name, insert: item.insert },
+  };
+}
+
+/** 发送：芯片模板 + 输入框指令 → 发给 AI 的全文 */
+export function fillSlashPick(pick: Pick<SlashPick, "insert">, input: string): string {
+  const text = input.trim();
+  const p = pick.insert;
+  if (p.includes("{{input}}")) return p.split("{{input}}").join(text).trim();
+  return text ? `${p.trim()}\n\n${text}` : p.trim();
 }

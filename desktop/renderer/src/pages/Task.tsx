@@ -385,10 +385,12 @@ export function TaskPage({
     const { extra, ...opts } = o ?? {};
     const imgs = override === undefined ? pics.images : [];
     const pst = override === undefined ? pasted.pastes : [];
-    const text = (override ?? input).trim() || (pst.length ? "请看粘贴的文本。" : imgs.length ? "请看附图。" : "");
+    const raw = override ?? input;
+    const text = (override === undefined ? slash.resolve(raw) : raw).trim() || (pst.length ? "请看粘贴的文本。" : imgs.length ? "请看附图。" : "");
     if (!text) return;
     if (override === undefined) {
       setInput("");
+      slash.clear();
       pics.clear();
       pasted.clear();
       chainRef.current = 0;
@@ -868,6 +870,7 @@ export function TaskPage({
               <div className="composer-grip" data-testid="task-input-grip" title="拖动调整输入框高度" onMouseDown={startInputResize} />
               <ImageStrip images={pics.images} error={pics.error} onRemove={pics.remove} />
               <PasteStrip pastes={pasted.pastes} error={pasted.error} onRemove={pasted.remove} onBack={id => { const t = pasted.take(id); if (t) { setInput(v => (v && !/\s$/.test(v) ? v + "\n" : v) + t); area.current?.focus(); } }} />
+              {slash.chip}
               {slash.menu}
               <textarea
                 ref={area}
@@ -875,7 +878,7 @@ export function TaskPage({
                 rows={2}
                 style={{ height: taH, maxHeight: "45vh" }}
                 value={input}
-                placeholder={running ? "运行中…回车排队，这一轮结束后自动发送；也可点右下角停止" : "想改、想问、拖入文件引用路径，也可以直接粘贴图片（Enter 发送，Shift+Enter 换行）"}
+                placeholder={running ? "运行中…回车排队，这一轮结束后自动发送；也可点右下角停止" : slash.hasPick ? "补充这次的具体指令，然后发送（Enter）" : "想改、想问、输入 / 选动作或技能，也可拖入文件或粘贴图片（Enter 发送，Shift+Enter 换行）"}
                 onChange={e => setInput(e.target.value)}
                 onPaste={e => {
                   pasted.onPaste(e);
@@ -910,7 +913,7 @@ export function TaskPage({
                       <Icon name="stop" size={19} />
                     </button>
                   ) : (
-                    <button className="send" data-testid="task-send" title="发送" onClick={() => send()} disabled={(!input.trim() && !pics.images.length && !pasted.pastes.length) || !!info?.problem}>
+                    <button className="send" data-testid="task-send" title="发送" onClick={() => send()} disabled={(!slash.hasPick && !input.trim() && !pics.images.length && !pasted.pastes.length) || !!info?.problem}>
                       <Icon name="send" size={20} strokeWidth={2.2} />
                     </button>
                   )}

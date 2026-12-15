@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { applySlash, buildSlashItems, filterSlash, slashQuery } from "../desktop/renderer/src/lib/slash";
+import { applySlash, buildSlashItems, fillSlashPick, filterSlash, slashQuery } from "../desktop/renderer/src/lib/slash";
 
 const src = {
   actions: [
@@ -48,21 +48,30 @@ describe("输入 / 的候选菜单", () => {
     expect(filterSlash(buildSlashItems(src, "wkcreate"), "wkcreate").some(i => i.key === "m:wk-create-data-mcp")).toBe(true);
   });
 
-  it("选中后把末尾的 /xxx 换成模板，光标停在 {{input}} 的位置", () => {
+  it("选中后去掉 /xxx，挂芯片；发送时再把模板和指令拼起来", () => {
     const [action] = filterSlash(buildSlashItems(src, ""), "周报");
     const r = applySlash("先说一句\n/周报", 5, action);
-    expect(r.text).toBe("先说一句\n请根据以下内容写周报：（用中文）");
-    expect(r.caret).toBe("先说一句\n请根据以下内容写周报：".length);
+    expect(r.text).toBe("先说一句\n");
+    expect(r.pick.name).toBe("写周报");
+    expect(r.pick.insert).toContain("{{input}}");
+    expect(fillSlashPick(r.pick, "本周完成了登录")).toBe("请根据以下内容写周报：本周完成了登录（用中文）");
+
     const skill = filterSlash(buildSlashItems(src, ""), "autotest")[0];
     const s = applySlash("/autotest", 0, skill);
-    expect(s.text).toContain("请使用技能「autotest」");
-    expect(s.caret).toBe(s.text.length);
+    expect(s.text).toBe("");
+    expect(s.pick.name).toBe("autotest");
+    expect(fillSlashPick(s.pick, "给 UserAPI 写测试")).toContain("请使用技能「autotest」");
+    expect(fillSlashPick(s.pick, "给 UserAPI 写测试")).toContain("给 UserAPI 写测试");
   });
 
-  it("选 MCP 服务：话里点名它，并告诉 Agent 工具名前缀", () => {
+  it("选 MCP 服务：芯片里记住模板，发送时点名服务和工具前缀", () => {
     const m = filterSlash(buildSlashItems(src, "wk"), "wk")[0];
     const r = applySlash("/wk", 0, m);
-    expect(r.text).toContain("MCP 服务「wk-create-data-mcp」");
-    expect(r.text).toContain("mcp__wk-create-data-mcp__");
+    expect(r.text).toBe("");
+    expect(r.pick.name).toBe("wk-create-data-mcp");
+    const sent = fillSlashPick(r.pick, "造一条线索");
+    expect(sent).toContain("MCP 服务「wk-create-data-mcp」");
+    expect(sent).toContain("mcp__wk-create-data-mcp__");
+    expect(sent).toContain("造一条线索");
   });
 });

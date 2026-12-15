@@ -57,7 +57,7 @@ export function Chat({ state, store, onChanged, prefill }: { state: AppState; st
   const ask = last?.status === "running" ? store.asks.find(a => a.runKey === last.id) : undefined;
   const repos = useMemo(() => (parseCfg(state.configText)?.repos ?? {}) as Record<string, { path: string; platform?: string }>, [state.configText]);
 
-  // 输入 / 触发「动作」菜单：选中后把动作的提示词模板填进输入框
+  // 输入 / 触发菜单：选中后挂「/名称」芯片，发送时再拼完整提示词
   const actions = useMemo(() => ((parseCfg(state.configText)?.actions ?? []) as Array<{ id: string; name: string; prompt: string; hidden?: boolean; skill?: string; output?: string }>).filter(a => !a.hidden), [state.configText]);
   const slash = useSlashMenu({ input, setInput, area, actions });
 
@@ -83,7 +83,8 @@ export function Chat({ state, store, onChanged, prefill }: { state: AppState; st
     drafts.current.set(prevId.current, inputRef.current);
     prevId.current = id;
     setInput(drafts.current.get(id) ?? "");
-  }, [active?.id]);
+    slash.clear();
+  }, [active?.id]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // 工作台等外部入口预填提示词：填进输入框并把光标放到末尾，由用户确认后再发送
   useEffect(() => {
@@ -103,9 +104,11 @@ export function Chat({ state, store, onChanged, prefill }: { state: AppState; st
   const send = (override?: string) => {
     const imgs = override === undefined ? pics.images : [];
     const pst = override === undefined ? pasted.pastes : [];
-    const text = (override ?? input).trim() || (pst.length ? "请看粘贴的文本。" : imgs.length ? "请看附图。" : "");
+    const raw = override ?? input;
+    const text = (override === undefined ? slash.resolve(raw) : raw).trim() || (pst.length ? "请看粘贴的文本。" : imgs.length ? "请看附图。" : "");
     if (!text) return;
     setInput("");
+    slash.clear();
     pics.clear();
     pasted.clear();
     // AI 还在运行：先排队，这一轮结束后自动发
@@ -219,12 +222,13 @@ export function Chat({ state, store, onChanged, prefill }: { state: AppState; st
             </div>
             <ImageStrip images={pics.images} error={pics.error} onRemove={pics.remove} />
             <PasteStrip pastes={pasted.pastes} error={pasted.error} onRemove={pasted.remove} onBack={id => { const t = pasted.take(id); if (t) { setInput(v => (v && !/\s$/.test(v) ? v + "\n" : v) + t); area.current?.focus(); } }} />
+            {slash.chip}
             <textarea
               ref={area}
               data-testid="composer-input"
               value={input}
               style={{ minHeight: minH }}
-              placeholder={running ? "运行中…回车排队，这一轮结束后自动发送；也可点右下角停止" : "给 Agent 一个任务、拖入文件引用路径，也可以直接粘贴图片（Enter 发送，Shift+Enter 换行）"}
+              placeholder={running ? "运行中…回车排队，这一轮结束后自动发送；也可点右下角停止" : slash.hasPick ? "补充这次的具体指令，然后发送（Enter）" : "给 Agent 一个任务、输入 / 选动作或技能，也可拖入文件或粘贴图片（Enter 发送，Shift+Enter 换行）"}
               onChange={e => setInput(e.target.value)}
               onPaste={e => {
                 pasted.onPaste(e);
@@ -254,7 +258,7 @@ export function Chat({ state, store, onChanged, prefill }: { state: AppState; st
                   <Icon name="stop" size={16} />
                 </button>
               ) : (
-                <button className="send" data-testid="send" onClick={() => send()} disabled={(!input.trim() && !pics.images.length && !pasted.pastes.length) || !!info?.problem} title="发送">
+                <button className="send" data-testid="send" onClick={() => send()} disabled={(!slash.hasPick && !input.trim() && !pics.images.length && !pasted.pastes.length) || !!info?.problem} title="发送">
                   <Icon name="send" size={17} strokeWidth={2.2} />
                 </button>
               )}
