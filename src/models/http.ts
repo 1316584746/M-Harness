@@ -43,6 +43,90 @@ export async function postJson(
   throw lastErr;
 }
 
+/**
+ * OpenAI 兼容 Chat Completions SSE：`data: {...}` / `data: [DONE]`。
+ * 调用方负责在 body 里设 `stream: true`。
+ */
+export async function* postJsonStream(
+  url: string,
+  headers: Record<string, string>,
+  body: unknown,
+  signal: AbortSignal,
+): AsyncGenerator<any> {
+  const res = await fetch(url, {
+    method: "POST",
+    headers: { "content-type": "application/json", accept: "text/event-stream", ...headers },
+    body: JSON.stringify(body),
+    signal,
+  });
+  if (!res.ok) {
+    const text = await res.text();
+    const err = new Error(explainModelError(res.status, brief(text), url));
+    throw Object.assign(err, {
+      fatal: res.status !== 429 && res.status < 500,
+      status: res.status,
+      bodyText: text,
+    });
+  }
+  if (!res.body) throw Object.assign(new Error("流式响应没有 body"), { fatal: true });
+
+  const reader = res.body.getReader();
+  const decoder = new TextDecoder();
+  let buf = "";
+  let finished = false;
+  const take = function* (chunk: string): Generator<any> {
+    buf += chunk;
+    let nl: number;
+    while ((nl = buf.indexOf("\n")) >= 0) {
+      let line = buf.slice(0, nl);
+      buf = buf.slice(nl + 1);
+      if (line.endsWith("\r")) line = line.slice(0, -1);
+      const ev = parseSseDataLine(line);
+      if (ev === "done") {
+        finished = true;
+        return;
+      }
+      if (ev !== undefined) yield ev;
+    }
+  };
+  try {
+    while (!finished) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      yield* take(decoder.decode(value, { stream: true }));
+    }
+    // 连接结束时末行可能没有换行，把残留也吃掉
+    if (!finished) yield* take(decoder.decode() + (buf.endsWith("\n") ? "" : "\n"));
+  } finally {
+    try {
+      await reader.cancel();
+    } catch {
+      /* 已结束 */
+    }
+  }
+}
+
+function parseSseDataLine(line: string): any | "done" | undefined {
+  const t = line.trim();
+  if (!t || t.startsWith(":")) return undefined;
+  if (!t.startsWith("data:")) return undefined;
+  const data = t.slice(5).trim();
+  if (data === "[DONE]") return "done";
+  try {
+    return JSON.parse(data);
+  } catch {
+    return undefined;
+  }
+}
+
+/** 服务商明确不支持 stream 时，可回退到非流式 */
+export function streamNotSupported(e: unknown): boolean {
+  const msg = String((e as any)?.message ?? e).toLowerCase();
+  const body = String((e as any)?.bodyText ?? "").toLowerCase();
+  const s = msg + " " + body;
+  return /stream(ing)?[\s\w.-]*(is\s+)?(not|un)-?\s*supported|does not support[\s\w.-]*stream|stream[\s\w.-]*disabled|stream returned empty|不支持.*流/.test(s);
+}
+
 /** 从错误正文里取一句话：JSON 里的 message / msg，否则截断原文 */
 function brief(text: string): string {
   try {

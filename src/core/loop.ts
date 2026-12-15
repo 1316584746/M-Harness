@@ -107,7 +107,9 @@ export async function runAgent(
     const t0 = Date.now();
     let reply;
     try {
-      reply = await model.chat(messages, tools, signal);
+      reply = await model.chat(messages, tools, signal, (line, kind) => {
+        if (!signal.aborted) emit({ type: "agent_progress", line, ...(kind ? { kind } : {}) });
+      });
     } catch (e: any) {
       if (signal.aborted) return finish("aborted", "", abortReason(signal));
       return finish("error", "", `模型调用失败：${e?.message ?? e}`);
@@ -178,7 +180,9 @@ export async function runAgent(
       messages = context.fit(messages);
       emit({ type: "model_call", step: steps + 1, messages });
       const t0 = Date.now();
-      const reply = await model.chat(messages, tools, signal);
+      const reply = await model.chat(messages, tools, signal, (line, kind) => {
+        if (!signal.aborted) emit({ type: "agent_progress", line, ...(kind ? { kind } : {}) });
+      });
       const used = reply.usage?.total ?? 0;
       tokens += used;
       emit({ type: "model_reply", step: steps + 1, reply, ms: Date.now() - t0, tokens: used });

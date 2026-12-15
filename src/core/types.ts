@@ -92,7 +92,15 @@ export interface Tool extends ToolSpec {
 /** 由 harness 自己驱动 loop 的"裸模型"适配器：OpenAI 兼容 / Anthropic */
 export interface ModelAdapter {
   id: string;
-  chat(messages: Msg[], tools: ToolSpec[], signal: AbortSignal): Promise<ModelReply>;
+  /**
+   * @param onProgress 流式增量（thinking / text）；非流式适配器可忽略
+   */
+  chat(
+    messages: Msg[],
+    tools: ToolSpec[],
+    signal: AbortSignal,
+    onProgress?: (line: string, kind?: ProgressKind) => void,
+  ): Promise<ModelReply>;
 }
 
 /** 宿主（桌面端）给外部 Agent 挂的自定义工具：和 ask_user 一样在本进程里执行、不用审批 */

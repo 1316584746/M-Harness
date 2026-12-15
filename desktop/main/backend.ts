@@ -103,7 +103,7 @@ export const DEFAULT_CONFIG_TEXT = `{
   "defaultProvider": "deepseek",
   "workspace": ".",
   "traceDir": ".traces",
-  "limits": { "maxSteps": 0, "timeoutSec": 300, "contextTokens": 24000 },
+  "limits": { "maxSteps": 0, "timeoutSec": 1800, "contextTokens": 24000 },
   "guard": {
     "policy": { "read": "allow", "write": "allow", "exec": "allow", "network": "allow" }
   },
@@ -170,6 +170,7 @@ export class Backend {
     if (!fs.existsSync(this.configFile)) fs.writeFileSync(this.configFile, DEFAULT_CONFIG_TEXT, "utf8");
     this.dropMockFromFile();
     this.migrateStepLimit();
+    this.migrateRunTimeout();
     this.reload();
   }
 
@@ -184,6 +185,25 @@ export class Backend {
       const j = JSON.parse(fs.readFileSync(this.configFile, "utf8").replace(/^\uFEFF/, ""));
       if (j?.limits && typeof j.limits === "object" && j.limits.maxSteps === 20) {
         j.limits.maxSteps = 0;
+        fs.writeFileSync(this.configFile, JSON.stringify(j, null, 2) + "\n", "utf8");
+      }
+      fs.writeFileSync(marker, "1", "utf8");
+    } catch {
+      // 配置文件本身有问题时交给 reload() 去报；下次启动再试
+    }
+  }
+
+  /**
+   * 老版本默认整轮 300 秒：思考链模型 + 一条 Maven/编译命令就经常「运行超时」。
+   * 仍是旧默认 300 的，一次改成 1800；用户自己写过别的值不碰。
+   */
+  private migrateRunTimeout(): void {
+    const marker = path.join(this.home, ".limits-run-timeout-1800");
+    if (fs.existsSync(marker)) return;
+    try {
+      const j = JSON.parse(fs.readFileSync(this.configFile, "utf8").replace(/^\uFEFF/, ""));
+      if (j?.limits && typeof j.limits === "object" && j.limits.timeoutSec === 300) {
+        j.limits.timeoutSec = 1800;
         fs.writeFileSync(this.configFile, JSON.stringify(j, null, 2) + "\n", "utf8");
       }
       fs.writeFileSync(marker, "1", "utf8");

@@ -134,16 +134,40 @@ export function buildFlow(events: HarnessEvent[], times: number[] | undefined, f
         break;
       }
       case "model_reply": {
-        // 正式正文 → 对话主文；思考链 → 折叠「思考」，不当整篇回复糊上去
+        // 正式正文 → 对话主文；思考链 → 折叠「思考」。流式已通过 agent_progress 推过的，用终稿对齐，不重复整段再贴
         const content = e.reply.message.content?.trim();
         const reasoning = e.reply.message.reasoning?.trim();
         if (reasoning) {
-          const c = cur(t);
-          const last = c.items[c.items.length - 1];
-          if (last?.kind === "think") last.text = (last.text + "\n" + reasoning).slice(-6000);
-          else c.items.push({ kind: "think", at: t, text: reasoning.slice(0, 6000) });
+          let think: Extract<FlowItem, { kind: "think" }> | undefined;
+          for (let k = segs.length - 1; k >= 0 && !think; k--) {
+            const items = segs[k].items;
+            for (let j = items.length - 1; j >= 0; j--) {
+              const it = items[j];
+              if (it.kind === "think") {
+                think = it;
+                break;
+              }
+            }
+          }
+          if (think) think.text = reasoning.slice(0, 6000);
+          else cur(t).items.push({ kind: "think", at: t, text: reasoning.slice(0, 6000) });
         }
-        if (content) say(content, t, "\n\n");
+        if (content) {
+          // 找最近一段带正文的说明（流式 text 可能已写进 say）
+          let target: FlowSeg | undefined;
+          for (let k = segs.length - 1; k >= 0; k--) {
+            if (segs[k].say != null && segs[k].say !== "") {
+              target = segs[k];
+              break;
+            }
+          }
+          const existing = target?.say;
+          if (existing != null && (existing === content || content.startsWith(existing) || existing.startsWith(content))) {
+            target!.say = content;
+          } else {
+            say(content, t, "\n\n");
+          }
+        }
         break;
       }
       case "tool_call":

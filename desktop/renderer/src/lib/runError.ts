@@ -55,7 +55,11 @@ const rules: Array<{ test: RegExp; make: (raw: string) => Omit<RunErrorInfo, "ra
     test: /运行超时|timed? ?out|超时|TimeoutError/i,
     make: () => ({
       title: "运行时间太长，被超时终止了",
-      hints: ["任务太大的话，拆成几条小指令分别发", "重试一次；如果每次都超时，检查网络，或换一个更快的模型"],
+      hints: [
+        "这是整轮任务的时限（模型思考 + 调 API + 跑命令都算），不是单次网络断线",
+        "编译、拉依赖这类长命令容易把时间吃光：拆成几条小指令，或换更快的模型",
+        "仍经常超时的话，可在数据目录的 harness.config.json 里把 limits.timeoutSec 调大（单位秒）",
+      ],
     }),
   },
   {
@@ -93,7 +97,17 @@ const rules: Array<{ test: RegExp; make: (raw: string) => Omit<RunErrorInfo, "ra
 export function explainRunError(text: string, aborted = false): RunErrorInfo {
   const raw = text.replace(PREFIX, "").trim();
   if (aborted || /^已中断/.test(raw)) {
-    if (/超时/.test(raw)) return { title: "运行超时，已自动停止", hints: ["重试一次，或把任务拆小", "检查网络是否稳定"], raw };
+    if (/超时/.test(raw)) {
+      return {
+        title: "运行超时，已自动停止",
+        hints: [
+          "整轮时限到了（含模型请求和命令执行），不是单纯的 API 连不上",
+          "重试一次，或把任务拆小；长编译可单独发一条指令",
+          "需要更长时间：在 harness.config.json 把 limits.timeoutSec 调大",
+        ],
+        raw,
+      };
+    }
     if (/应用关闭/.test(raw)) return { title: "上次退出软件时这一轮还在运行，已中断", hints: ["重新发送一次指令即可"], raw, userAborted: true };
     return { title: "这一轮已中断", detail: "是你点了「停止」，不是故障。Agent 已经做的修改（如果有）不会自动撤销。", hints: [], raw, userAborted: true };
   }

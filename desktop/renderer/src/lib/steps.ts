@@ -130,16 +130,19 @@ export function buildRunView(events: HarnessEvent[], timestamps?: number[]): Run
       }
       case "agent_progress": {
         const kind: LogKind = e.kind ?? "text";
-        view.external = true;
+        // 外部 Agent 的工具/状态才标 external；模型流式思考/正文不改「步数 / token」展示
+        if (kind === "tool" || kind === "status" || kind === "error") view.external = true;
         // 外部 Agent 的工具调用开始行：「🔧 名称 参数」（结果行是缩进的 ✓ / ✗，不重复算）
         if (/^🔧\s/.test(e.line)) view.toolCount++;
         view.progress.push(e.line);
         const last = view.log[view.log.length - 1];
-        if (kind === "thinking" && last?.kind === "thinking") {
+        if ((kind === "thinking" || kind === "text") && !e.line.trim()) {
+          // 流式增量里的纯空白（换行）：不单独成一行、也不拼进上一段（避免冲掉 activity）
+        } else if (kind === "thinking" && last?.kind === "thinking") {
           // 思考是一小段一小段流过来的：接在上一段后面，合成一整段
           last.text = (last.text + e.line).slice(-THINK_MAX);
-        } else if ((kind === "thinking" || kind === "text") && !e.line.trim()) {
-          // 流式增量里的纯空白（换行）：不单独成一行
+        } else if (kind === "text" && last?.kind === "text") {
+          last.text = (last.text + e.line).slice(-THINK_MAX);
         } else {
           view.log.push({ kind, text: e.line });
           if (view.log.length > LOG_MAX) view.log.splice(0, view.log.length - LOG_MAX);

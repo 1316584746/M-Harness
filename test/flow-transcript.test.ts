@@ -24,6 +24,27 @@ describe("buildFlow", () => {
     expect(segs[1].items[0]).toMatchObject({ kind: "tool", status: "running" });
   });
 
+  it("模型流式思考/正文后再 model_reply：用终稿对齐，不重复贴两遍", () => {
+    const ev = [
+      p("先想", "thinking"),
+      p("一下", "thinking"),
+      p("结", "text"),
+      p("论", "text"),
+      {
+        type: "model_reply",
+        step: 1,
+        ms: 10,
+        tokens: 1,
+        reply: { message: { role: "assistant", content: "结论", reasoning: "先想一下" } },
+      },
+    ] as any[];
+    const segs = buildFlow(ev, [1, 2, 3, 4, 5]);
+    const thinks = segs.flatMap(s => s.items.filter(i => i.kind === "think"));
+    expect(thinks).toHaveLength(1);
+    expect(thinks[0]).toMatchObject({ text: "先想一下" });
+    expect(segs.map(s => s.say).filter(Boolean).join("")).toBe("结论");
+  });
+
   it("Cursor 的回复是增量片段：首尾直接相接，不插换行；状态行不算步骤", () => {
     const ev = [p("正在创建 Cursor Agent…", "status"), p("我没有", "text"), p("找到 PRD", "text"), p("\n\n- 列表项", "text"), p("Cursor 运行结束", "status")];
     const segs = buildFlow(ev, [1, 2, 3, 4, 5]);
