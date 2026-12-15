@@ -1,5 +1,5 @@
-import { memo, useEffect, useMemo, useRef, useState } from "react";
-import type { AppState } from "../../../shared/api";
+import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import type { AppState, AskRequest } from "../../../shared/api";
 import { api } from "../api";
 import { AskForm } from "../components/AskCard";
 import { ApprovalInline } from "../components/ApprovalModal";
@@ -149,6 +149,15 @@ export function Chat({ state, store, onChanged, prefill }: { state: AppState; st
     if (p) store.setWorkspace(p);
   };
 
+  const askId = ask?.id;
+  const answerAsk = store.answerAsk;
+  const onAnswerAsk = useCallback(
+    (a: Array<{ id: string; picked: string[]; text?: string }> | null) => {
+      if (askId) void answerAsk(askId, a);
+    },
+    [askId, answerAsk],
+  );
+
   return (
     <section className="chat-main">
       <header className="topbar">
@@ -183,10 +192,8 @@ export function Chat({ state, store, onChanged, prefill }: { state: AppState; st
               </div>
             </div>
           ) : (
-            turns.map(t => (t.role === "user" ? <UserMsg key={t.id} id={t.id} text={t.text} images={t.images} pastes={t.pastes} /> : <AssistantMsg key={t.id} t={t} />))
+            <ChatTurns turns={turns} ask={ask} onAnswer={onAnswerAsk} runKey={last?.status === "running" ? last.id : undefined} />
           )}
-          {ask && <AskForm key={ask.id} req={ask} onSubmit={a => void store.answerAsk(ask.id, a)} />}
-          <ApprovalInline runKey={last?.status === "running" ? last.id : undefined} />
           <div ref={bottom} />
         </div>
       </div>
@@ -258,6 +265,27 @@ export function Chat({ state, store, onChanged, prefill }: { state: AppState; st
     </section>
   );
 }
+
+/** 对话列表与输入框拆开 memo：按键改 input 时不重渲染整段 Markdown / 步骤 */
+const ChatTurns = memo(function ChatTurns({
+  turns,
+  ask,
+  onAnswer,
+  runKey,
+}: {
+  turns: Turn[];
+  ask?: AskRequest;
+  onAnswer: (a: Array<{ id: string; picked: string[]; text?: string }> | null) => void;
+  runKey?: string;
+}) {
+  return (
+    <>
+      {turns.map(t => (t.role === "user" ? <UserMsg key={t.id} id={t.id} text={t.text} images={t.images} pastes={t.pastes} /> : <AssistantMsg key={t.id} t={t} />))}
+      {ask && <AskForm key={ask.id} req={ask} onSubmit={onAnswer} />}
+      <ApprovalInline runKey={runKey} />
+    </>
+  );
+});
 
 export const UserMsg = memo(function UserMsg({ id, text, images, pastes }: { id?: string; text: string; images?: string[]; pastes?: PasteRef[] }) {
   return (

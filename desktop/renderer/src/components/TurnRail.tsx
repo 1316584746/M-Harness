@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState, type RefObject } from "react";
+import { memo, useCallback, useEffect, useMemo, useRef, useState, type RefObject } from "react";
 import type { Turn } from "../lib/chatStore";
 import { activeIndex, railItems } from "../lib/turnRail";
 
@@ -6,7 +6,7 @@ import { activeIndex, railItems } from "../lib/turnRail";
  * 对话右侧的「提问导航」：每个提问一根短横线，当前所在的那根更长更亮；
  * 鼠标放上去显示这一问和回答的摘要，点一下跳到那一问。提问不到 2 个不显示。
  */
-export function TurnRail({ scroller, turns }: { scroller: RefObject<HTMLElement | null>; turns: Turn[] }) {
+export const TurnRail = memo(function TurnRail({ scroller, turns }: { scroller: RefObject<HTMLElement | null>; turns: Turn[] }) {
   const items = useMemo(() => railItems(turns), [turns]);
   const [cur, setCur] = useState(0);
   const raf = useRef(0);
@@ -56,4 +56,4 @@ export function TurnRail({ scroller, turns }: { scroller: RefObject<HTMLElement 
       ))}
     </nav>
   );
-}
+});

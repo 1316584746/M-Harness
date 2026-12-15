@@ -4,7 +4,7 @@ import type { Emit, ProgressKind } from "./types";
  * 流式思考 / 正文往往一个字一条：若每条都 emit → IPC → 渲染，主进程和界面都会被打满。
  * 同类增量先攒着，隔一小段时间合并发出；状态 / 工具 / 错误立刻发。
  */
-export function coalesceProgress(emit: Emit, intervalMs = 50): {
+export function coalesceProgress(emit: Emit, intervalMs = 80): {
   push: (line: string, kind?: ProgressKind) => void;
   flush: () => void;
 } {

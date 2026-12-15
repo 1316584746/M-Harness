@@ -6,6 +6,7 @@ import { type PasteRef, pasteBlock } from "./pasteText";
 import { applyQueuedEdit } from "./queueEdit";
 import { groupCatchUp } from "./groupCatchUp";
 import { continuePrompt, lastRunFromTurns, parseContinue } from "../../../../src/prompt/continue";
+import { slim, slimEvents } from "./sessionSlim";
 
 /** 运行中按回车排队的消息 */
 export interface QueuedMsg {
@@ -68,32 +69,23 @@ export interface Session {
 }
 
 const KEY = "harness.sessions.v1";
-const MAX_SESSIONS = 60;
 
 let seq = 0;
 export const uid = () => `r${Date.now().toString(36)}${++seq}`;
 
 export const isRunning = (s?: Session | null) => !!s?.turns.some(t => t.status === "running");
 
-/** 存档时去掉体积最大的 model_call.messages（完整消息可在「回放」里的 trace 文件看） */
-function slim(ss: Session[]): Session[] {
-  return ss.slice(0, MAX_SESSIONS).map(s => ({
-    ...s,
-    turns: s.turns.map(t => ({
-      ...t,
-      events: t.events.map(e => (e.type === "model_call" ? { ...e, messages: [] } : e)),
-    })),
-  }));
-}
-
 function load(key: string): Session[] {
   try {
-    const arr = JSON.parse(localStorage.getItem(key) ?? "[]") as Session[];
-    return arr.map(s => ({
+    const raw = localStorage.getItem(key) ?? "[]";
+    const arr = JSON.parse(raw) as Session[];
+    const fixed = arr.map(s => ({
       ...s,
       // 上次退出时仍在运行的任务，视为已中断
       turns: s.turns.map(t => (t.status === "running" ? { ...t, status: "aborted" as const, text: t.text || "（应用关闭，运行已中断）" } : t)),
     }));
+    // 顺手压掉旧版本攒下的流式事件，避免下次开机再卡
+    return slim(fixed);
   } catch {
     return [];
   }
@@ -110,7 +102,7 @@ export function useChatStore(state: AppState, storageKey = KEY) {
   const ref = useRef(sessions);
   ref.current = sessions;
 
-  // 持久化（防抖）
+  // 持久化（防抖）；运行中拉长间隔，避免一边流式一边 JSON.stringify 大对象卡输入
   useEffect(() => {
     const t = setTimeout(() => {
       try {
@@ -118,13 +110,12 @@ export function useChatStore(state: AppState, storageKey = KEY) {
       } catch {
         /* 配额满了就算了 */
       }
-    }, sessions.some(s => isRunning(s)) ? 4000 : 400); // 运行中事件很密，存档要序列化全部会话，别在流式输出时频繁做
+    }, sessions.some(s => isRunning(s)) ? 8000 : 800);
     return () => clearTimeout(t);
   }, [sessions, storageKey]);
 
   // 运行事件按 runKey 归到对应会话，切到别的会话也不丢
-  // 模型一个字一个字地吐，每个字都是一条事件：逐条 setState 会每次都复制整个事件数组并重渲染整页，
-  // 所以先攒起来，每 ~60ms 合成一次更新（到达时间仍按每条事件各自记）
+  // 流式增量先攒着再合并进 state（~100ms），并在内存里合并连续 agent_progress，减轻重渲染
   const pending = useRef(new Map<string, Array<{ event: HarnessEvent; at: number }>>());
   const pendingTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const flushEvents = useRef(() => {});
@@ -137,7 +128,15 @@ export function useChatStore(state: AppState, storageKey = KEY) {
     setSessions(ss =>
       ss.map(s =>
         s.turns.some(t => batch.has(t.id))
-          ? { ...s, turns: s.turns.map(t => { const b = batch.get(t.id); return b ? { ...t, events: [...t.events, ...b.map(x => x.event)], times: [...(t.times ?? []), ...b.map(x => x.at)] } : t; }) }
+          ? {
+              ...s,
+              turns: s.turns.map(t => {
+                const b = batch.get(t.id);
+                if (!b) return t;
+                const events = slimEvents([...t.events, ...b.map(x => x.event)], true);
+                return { ...t, events, times: undefined };
+              }),
+            }
           : s,
       ),
     );
@@ -147,7 +146,7 @@ export function useChatStore(state: AppState, storageKey = KEY) {
       const list = pending.current.get(key);
       if (list) list.push({ event, at: Date.now() });
       else pending.current.set(key, [{ event, at: Date.now() }]);
-      if (!pendingTimer.current) pendingTimer.current = setTimeout(() => flushEvents.current(), 60);
+      if (!pendingTimer.current) pendingTimer.current = setTimeout(() => flushEvents.current(), 100);
     });
     return () => {
       off();

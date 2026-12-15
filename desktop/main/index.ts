@@ -464,20 +464,22 @@ if (!lock) {
     updater.start(() => backend.config.update.autoCheck);
     registerIpc();
     createWindow();
-    setTimeout(() => backend.prefetchModels(), 1500);
-    backend.startAutomation();
-    backend.startDefects();
-    // 飞书全自动对接：已绑定就启动通道；没有专属机器人就自动创建（浏览器里确认一次）
-    void backend
-      .autoConnectFeishu({
-        onUrl: (url, userCode) => {
-          if (/^https:\/\//i.test(url)) void shell.openExternal(url);
-          send("integration:login-progress", { kind: "lark", url, userCode });
-        },
-        onStep: text => send("integration:login-progress", { kind: "lark", text }),
-      })
-      .catch(() => {})
-      .then(() => backend.onlineNotice(app.getVersion()));
+    // 后台杂活错开：先让窗口和首屏对话起来，再拉模型列表 / 自动化 / 缺陷 / 飞书（否则开机主进程和界面抢同一会儿）
+    setTimeout(() => backend.prefetchModels(), 2500);
+    setTimeout(() => backend.startAutomation(), 4000);
+    setTimeout(() => backend.startDefects(), 5500);
+    setTimeout(() => {
+      void backend
+        .autoConnectFeishu({
+          onUrl: (url, userCode) => {
+            if (/^https:\/\//i.test(url)) void shell.openExternal(url);
+            send("integration:login-progress", { kind: "lark", url, userCode });
+          },
+          onStep: text => send("integration:login-progress", { kind: "lark", text }),
+        })
+        .catch(() => {})
+        .then(() => backend.onlineNotice(app.getVersion()));
+    }, 3000);
     app.on("activate", () => BrowserWindow.getAllWindows().length === 0 && createWindow());
   });
   app.on("before-quit", () => backend?.dispose());
