@@ -70,6 +70,26 @@ export async function* postJsonStream(
   }
   if (!res.body) throw Object.assign(new Error("流式响应没有 body"), { fatal: true });
 
+  // 有的网关无视 stream:true，仍回 application/json 整包；或 HTTP 200 + 业务错误 JSON。
+  // 这里直接解析，避免按 SSE 读空后再打第二次请求。
+  const ct = (res.headers.get("content-type") || "").toLowerCase();
+  if (ct.includes("application/json") && !ct.includes("text/event-stream") && !ct.includes("event-stream")) {
+    const text = await res.text();
+    let json: any;
+    try {
+      json = JSON.parse(text);
+    } catch {
+      throw Object.assign(new Error(`服务商返回的不是 JSON：${text.slice(0, 120)}`), { fatal: true });
+    }
+    const be = bodyError(json, url);
+    if (be) throw Object.assign(new Error(be), { fatal: true });
+    throw Object.assign(new Error("stream returned json body"), {
+      fatal: true,
+      nonStreamJson: json,
+      bodyText: text,
+    });
+  }
+
   const reader = res.body.getReader();
   const decoder = new TextDecoder();
   let buf = "";
@@ -124,7 +144,7 @@ export function streamNotSupported(e: unknown): boolean {
   const msg = String((e as any)?.message ?? e).toLowerCase();
   const body = String((e as any)?.bodyText ?? "").toLowerCase();
   const s = msg + " " + body;
-  return /stream(ing)?[\s\w.-]*(is\s+)?(not|un)-?\s*supported|does not support[\s\w.-]*stream|stream[\s\w.-]*disabled|stream returned empty|不支持.*流/.test(s);
+  return /stream(ing)?[\s\w.-]*(is\s+)?(not|un)-?\s*supported|does not support[\s\w.-]*stream|stream[\s\w.-]*disabled|stream returned empty|stream returned json body|不支持.*流/.test(s);
 }
 
 /** 从错误正文里取一句话：JSON 里的 message / msg，否则截断原文 */

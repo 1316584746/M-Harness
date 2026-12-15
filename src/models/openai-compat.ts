@@ -36,8 +36,10 @@ export function openaiCompat(o: OpenAICompatOptions): ModelAdapter {
       const body = buildBody(o, messages, tools, profile);
       try {
         return await chatStream(url, headers, body, signal, onProgress);
-      } catch (e) {
+      } catch (e: any) {
         if (signal.aborted) throw e;
+        // 网关把 stream 请求直接答成整包 JSON：当场用，不再打第二次
+        if (e?.nonStreamJson) return replyFromCompletion(e.nonStreamJson);
         if (!streamNotSupported(e)) throw e;
         const { stream: _s, ...once } = body;
         return chatOnce(url, headers, once, signal);
@@ -109,7 +111,10 @@ async function chatOnce(
   body: Record<string, unknown>,
   signal: AbortSignal,
 ): Promise<ModelReply> {
-  const json = await postJson(url, headers, body, signal);
+  return replyFromCompletion(await postJson(url, headers, body, signal));
+}
+
+function replyFromCompletion(json: any): ModelReply {
   const msg = json?.choices?.[0]?.message;
   if (!msg) throw new Error(`响应缺少 choices：${JSON.stringify(json).slice(0, 300)}`);
 
