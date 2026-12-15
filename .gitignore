@@ -79,4 +79,7 @@ harness.config.repos-backup.json
 
 # 本机临时文件（测试输出、分析脚本等）
 .tmp*
+.mhtmp/
+.mh-tmp/
+.mh-msg.txt
 main-errors.log*

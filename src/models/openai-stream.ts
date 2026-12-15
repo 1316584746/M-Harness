@@ -7,7 +7,7 @@ const REASONING_FIELDS = ["reasoning_content", "reasoning", "reasoning_text"] as
 export class OpenAIStreamAccumulator {
   content = "";
   reasoning = "";
-  usage?: { input: number; output: number; total: number };
+  usage?: { input: number; output: number; total: number; cached?: number };
   private tools = new Map<number, { id: string; name: string; args: string }>();
   private reasoningField: (typeof REASONING_FIELDS)[number] | null = null;
 
@@ -15,10 +15,13 @@ export class OpenAIStreamAccumulator {
   push(chunk: any, onDelta?: (text: string, kind: ProgressKind) => void): void {
     if (chunk?.usage) {
       const u = chunk.usage;
+      // 上游报告的缓存命中（OpenAI: prompt_tokens_details.cached_tokens；DeepSeek: prompt_cache_hit_tokens）
+      const cached = Number(u.prompt_tokens_details?.cached_tokens ?? u.prompt_cache_hit_tokens ?? u.cached_tokens ?? 0);
       this.usage = {
         input: u.prompt_tokens ?? 0,
         output: u.completion_tokens ?? 0,
         total: u.total_tokens ?? (u.prompt_tokens ?? 0) + (u.completion_tokens ?? 0),
+        ...(cached > 0 ? { cached } : {}),
       };
     }
     const choice = chunk?.choices?.[0];

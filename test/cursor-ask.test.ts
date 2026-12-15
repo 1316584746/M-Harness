@@ -77,3 +77,27 @@ describe("runDelegate 把提问通道交给后端", () => {
     expect(seen[1]).toBeUndefined();
   });
 });
+
+describe("换模型 / 换 Agent 时接上上一轮的线索", () => {
+  it("新开会话（没有 sessionKey）把上一轮用过的工具、文件 / 命令写进提示", async () => {
+    const seen: string[] = [];
+    const backend: AgentBackend = { id: "fake", run: async i => (seen.push(i.prompt), { text: "ok" }) };
+    const history = [
+      { role: "user" as const, content: "把方案里缺的接口补上" },
+      { role: "assistant" as const, content: "", toolCalls: [{ id: "c1", name: "read_file", args: { path: "src/a.ts" } }] },
+      { role: "tool" as const, toolCallId: "c1", content: "..." },
+      { role: "assistant" as const, content: "补好了" },
+    ];
+    await runDelegate({ backend, emit: () => {}, signal, input: "继续", root: process.cwd(), tools: [], system: "", history, guard: undefined as any, approve: async () => false, context: undefined as any } as any);
+    expect(seen[0]).toContain("上一轮做过的操作");
+    expect(seen[0]).toContain("read_file×1");
+    expect(seen[0]).toContain("src/a.ts");
+  });
+
+  it("续接旧会话时不再重复贴这些线索（它自己记得）", async () => {
+    const seen: Array<{ prompt: string; resumePrompt?: string }> = [];
+    const backend: AgentBackend = { id: "fake", run: async i => (seen.push({ prompt: i.prompt, resumePrompt: i.resumePrompt }), { text: "ok" }) };
+    await runDelegate({ backend, emit: () => {}, signal, input: "继续", root: process.cwd(), tools: [], system: "", sessionKey: "s1", history: [{ role: "assistant", content: "", toolCalls: [{ id: "c", name: "read_file", args: { path: "a.ts" } }] }], guard: undefined as any, approve: async () => false, context: undefined as any } as any);
+    expect(seen[0]!.resumePrompt).not.toContain("上一轮做过的操作");
+  });
+});

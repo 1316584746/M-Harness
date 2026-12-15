@@ -53,7 +53,12 @@ export function anthropic(o: AnthropicOptions): ModelAdapter {
         message,
         toolCalls: toolCalls.length ? toolCalls : undefined,
         usage: u
-          ? { input: u.input_tokens ?? 0, output: u.output_tokens ?? 0, total: (u.input_tokens ?? 0) + (u.output_tokens ?? 0) }
+          ? {
+              input: u.input_tokens ?? 0,
+              output: u.output_tokens ?? 0,
+              total: (u.input_tokens ?? 0) + (u.output_tokens ?? 0),
+              ...(u.cache_read_input_tokens > 0 ? { cached: u.cache_read_input_tokens } : {}),
+            }
           : undefined,
       };
     },

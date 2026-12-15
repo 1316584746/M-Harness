@@ -11,6 +11,14 @@ describe("外部 Agent 的 MCP 工具", () => {
     expect(mentionsServer("随便聊聊", "wk-create-data-mcp")).toBe(false);
   });
 
+  it("中文叫法也算点名：飞书 / 云文档 → feishu-mcp，造数 → wk-create-data-mcp", () => {
+    expect(mentionsServer("帮我看下这个飞书文档", "feishu-mcp")).toBe(true);
+    expect(mentionsServer("把结论写进云文档", "feishu-mcp")).toBe(true);
+    expect(mentionsServer("用飞书多维表格建个表", "feishu-mcp")).toBe(true);
+    expect(mentionsServer("帮我造数据", "wk-create-data-mcp")).toBe(true);
+    expect(mentionsServer("今天天气不错", "feishu-mcp")).toBe(false);
+  });
+
   it("工具不多：已连接服务的 MCP 工具全挂，非 MCP 工具不处理", () => {
     const tools = [t("mcp__a__x"), t("mcp__b__y"), t("plugin__p__z"), t("git_repos")];
     const r = scopeMcpTools(tools, [server("a", "ready", ["x"]), server("b", "ready", ["y"])], ["随便聊聊"]);

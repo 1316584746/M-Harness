@@ -10,6 +10,7 @@ import { ModelPicker } from "../components/ModelPicker";
 import { useSlashMenu } from "../components/SlashMenu";
 import { ProviderPicker } from "../components/ProviderPicker";
 import { FlowLive, FlowTranscript } from "../components/FlowRun";
+import { ConvoAi, ConvoUser } from "../components/Convo";
 import { AdvanceDialog, type AdvanceOptions } from "../components/AdvanceDialog";
 import { ContextDialog } from "../components/ContextDialog";
 
@@ -20,9 +21,9 @@ import { AskForm } from "../components/AskCard";
 import { ApprovalInline } from "../components/ApprovalModal";
 import { useApprovals } from "../lib/approvals";
 import { QueuedList } from "../components/QueuedList";
-import { ImageStrip, MsgImages } from "../components/ImageStrip";
+import { ImageStrip } from "../components/ImageStrip";
 import { useImageAttach } from "../lib/useImageAttach";
-import { MsgPastes, PasteStrip } from "../components/PasteChips";
+import { PasteStrip } from "../components/PasteChips";
 import { usePasteText } from "../lib/pasteText";
 import { useStickBottom } from "../lib/useStickBottom";
 import { parseGroupTag } from "../../../../src/channels/group-task";
@@ -105,7 +106,7 @@ export function preamble(t: Task, repos: Array<{ name: string; path: string; sta
     const g = t.groupId;
     const L = "lark-cli --profile m-harness";
     lines.push(
-      `飞书需求群（群 ID ${g}）：群主在群里 @ 机器人说的话会进这个对话，你这一轮的回复会自动发回群里，不用再手动发。只有用户明确要你「通知 / @某人 / 查群里聊了什么」时，才用下面的命令（都用 M-Harness 自己的机器人，别换 profile；直接用，不要先跑 --help）：\n- 往群里发消息：先把内容写进当前目录下的临时文件（如 .mh-msg.txt，用写文件工具，不要用 echo），再 ${L} im +messages-send --chat-id ${g} --as bot --text @.mh-msg.txt，发完删掉这个文件。@人在文件里写成 <at user_id="ou_xxx">名字</at>（open_id 先查群成员）。不要把带 @ 的内容直接写在命令行 --text "..." 里：命令行会吞掉标签里的双引号，群里就会显示成一串 <at user_id=ou_xxx> 的原文、也不会真的 @ 到人；发完看群里是不是真 @ 了，不对就改用文件方式重发\n- 群成员：${L} im +chat-members-list --chat-id ${g} --as bot\n- 群里最近的消息：${L} im +chat-messages-list --chat-id ${g} --as user --order desc --page-size 20 --no-reactions --format json`,
+      `飞书需求群（群 ID ${g}）：群主在群里 @ 机器人说的话会进这个对话，你这一轮的回复会自动发回群里，不用再手动发。只有用户明确要你「通知 / @某人 / 查群里聊了什么」时，才用下面的命令（都用 M-Harness 自己的机器人，别换 profile；直接用，不要先跑 --help）：\n- 往群里发消息：先把内容写进**系统临时目录**下的文件（Windows 如 $env:TEMP\\mh-msg.txt，不要写进仓库 / .mhtmp），再 ${L} im +messages-send --chat-id ${g} --as bot --text @$env:TEMP\\mh-msg.txt（或该文件的绝对路径），发完删掉。@人在文件里写成 <at user_id="ou_xxx">名字</at>（open_id 先查群成员）。不要把带 @ 的内容直接写在命令行 --text "..." 里：命令行会吞掉标签里的双引号，群里就会显示成一串 <at user_id=ou_xxx> 的原文、也不会真的 @ 到人；发完看群里是不是真 @ 了，不对就改用文件方式重发\n- 群成员：${L} im +chat-members-list --chat-id ${g} --as bot\n- 群里最近的消息：${L} im +chat-messages-list --chat-id ${g} --as user --order desc --page-size 20 --no-reactions --format json`,
     );
   }
   lines.push("回复里提到需求、文档、网页时，请用 Markdown 链接写成 [标题](完整网址)，界面里才能直接点开；只有标题没有网址的，请在后面补上网址。");
@@ -136,6 +137,7 @@ export function TaskPage({
   const session = chat.sessions.find(s => s.id === task.sessionId) ?? null;
   const turns = session?.turns ?? [];
   const running = isRunning(session);
+  const liveAsk = chat.asks.find(a => turns.some(t => t.id === a.runKey && t.status === "running"));
   const phase = taskPhase(task, session);
   const { provider } = chat;
   const info = state.providers.find(p => p.name === provider);
@@ -462,8 +464,16 @@ export function TaskPage({
     const runInput = runExtra ? `${base ?? text}\n\n${runExtra}` : base;
     // AI 还在运行：先排队，这一轮结束后自动发
     // 一律带上这个任务自己的对话 id：不依赖「当前打开的是哪个对话」，切换任务时不会发到别人的对话里
-    if (running) chat.enqueue(text, onChanged, runInput, imgs, sendOpts.step, pst, task.sessionId, !!sendOpts.revise, !!sendOpts.rework);
-    else void chat.send(text, onChanged, runInput, { ...sendOpts, sid: task.sessionId, ...(imgs.length ? { images: imgs } : {}), ...(pst.length ? { pastes: pst } : {}) });
+    if (running) {
+      // AI 在等回答、只有一个问题：直接当回答发过去（很多人习惯直接在输入框里回）
+      if (liveAsk && liveAsk.questions.length === 1 && !imgs.length && !pst.length) {
+        const q = liveAsk.questions[0];
+        void chat.answerAsk(liveAsk.id, [{ id: q.id, picked: [], text }]);
+        tasks.update(task.id, { ctxSent: sigOf(task) });
+        return;
+      }
+      chat.enqueue(text, onChanged, runInput, imgs, sendOpts.step, pst, task.sessionId, !!sendOpts.revise, !!sendOpts.rework);
+    } else void chat.send(text, onChanged, runInput, { ...sendOpts, sid: task.sessionId, ...(imgs.length ? { images: imgs } : {}), ...(pst.length ? { pastes: pst } : {}) });
     tasks.update(task.id, { ctxSent: sigOf(task) });
   };
   /** 推进到下一步。「进行开发」先基于基线分支把开发分支（feature-需求名称-日期）建好、切过去，再让 AI 开工 */
@@ -812,7 +822,7 @@ export function TaskPage({
                   <Markdown text={repairFlatMarkdown(shown.ai.text)} />
                 ) : cur.ai && (cur.ai.status === "error" || cur.ai.status === "aborted") ? (
                   // 失败 / 中断且没有可回退的旧产物：提示见右侧；有旧产物时上面分支已显示
-                  <div className="out-empty">这一轮没有产出，详情见右侧事件流</div>
+                  <div className="out-empty">这一轮没有产出，详情见右侧对话</div>
                 ) : cur.ai?.status === "running" ? null : (
                   <div className="out-empty">这一轮还没有产出</div>
                 )}
@@ -870,25 +880,26 @@ export function TaskPage({
         </div>
         <aside className="task-flow">
           <div className="flow-head">
-            <b>事件流</b>
+            <b>对话</b>
             <span className="muted">{rounds.length} 轮</span>
           </div>
           <div className="flow-list" ref={flow} data-testid="task-flow">
-            {!rounds.length && <div className="flow-empty">还没有事件，发出第一条指令后会记录在这里</div>}
+            {!rounds.length && <div className="flow-empty">还没有对话，发出第一条指令后会记录在这里</div>}
             {rounds.map(r => {
               const v = r.ai ? buildRunView(r.ai.events, r.ai.times?.length === r.ai.events.length ? r.ai.times : undefined) : null;
               const st = r.ai?.status;
               const grp = parseGroupTag(r.user.text); // 飞书群里 @ 机器人问的：标出是谁问的
               return (
                 <div key={r.n} className="flow-round" data-testid="flow-round">
-                  <div
-                    className={`flow-user${r.user.step && cur?.n === r.n ? " cur" : ""}`}
-                    style={r.user.step ? { cursor: "pointer" } : undefined}
+                  <ConvoUser
+                    who={grp ? `群 · ${grp.who}` : "我"}
+                    at={r.ai?.startedAt}
+                    tag={r.user.step ? r.user.step.name : undefined}
                     title={r.user.step ? "点一下，左边产物区看这一轮的结果" : undefined}
                     onClick={r.user.step ? () => (setSel(r.n), setTabKey(null)) : undefined}
+                    images={r.user.images}
+                    pastes={r.user.pastes}
                   >
-                    <span className={`flow-who${grp ? " grp" : ""}`} title={grp ? "这条是飞书需求群里 @ 机器人问的" : undefined} data-testid={grp ? "flow-group-who" : undefined}>{grp ? `群 · ${grp.who}` : "我"}</span>
-                    {r.user.step && <span className="flow-step">{r.user.step.name}</span>}
                     {r.user.step && !r.user.revise
                       ? (() => {
                           // 推进动作发出去的是一大段提示词，事件流里不贴原文，只写做什么；上一轮没跑完又原样发一次的就是「继续」
@@ -897,46 +908,45 @@ export function TaskPage({
                           return `${again ? "继续" : "执行"}「${r.user.step!.name}」`;
                         })()
                       : short(grp ? grp.text : r.user.text, 160)}
-                    {r.ai?.startedAt ? <em className="flow-at">#{r.n} · {new Date(r.ai.startedAt).toLocaleTimeString("zh-CN", { hour: "2-digit", minute: "2-digit", hour12: false })}</em> : null}
-                    <MsgImages images={r.user.images} />
-                    <MsgPastes pastes={r.user.pastes} />
-                  </div>
+                  </ConvoUser>
                   {r.ai && (
-                    <div className="flow-proc" data-testid="flow-proc">
-                      <FlowTranscript events={r.ai.events} times={r.ai.times?.length === r.ai.events.length ? r.ai.times : undefined} startedAt={r.ai.startedAt} running={st === "running"} brief={!!r.user.step} />
-                      {/* 自由对话（无 step）：事件流若仍没有主文，用落盘 text 兜底。追问同步产物走 brief，正文在左侧，这里不重复贴 */}
-                      {!r.user.step && st === "done" && r.ai.text?.trim() && !flowHasSay(r.ai.events) && (
-                        <div className="ft-say" data-testid="flow-say-fallback">
-                          <Markdown text={repairFlatMarkdown(r.ai.text)} />
+                    <ConvoAi
+                      name={r.ai.provider ?? v?.provider ?? provider}
+                      status={
+                        st === "running"
+                          ? { text: "运行中", tone: "run" as const }
+                          : st === "done"
+                            ? {
+                                text: `#${r.n} ${r.user.step ? "已完成，产出已更新" : "已回复"}${v?.totalMs ? ` · ${fmtMs(v.totalMs)}` : ""}${r.ai.tokens ? ` · ${fmtTokens(r.ai.tokens)} tokens` : ""}`,
+                                tone: "ok" as const,
+                              }
+                            : { text: st === "aborted" ? "已中断" : "失败", tone: "bad" as const }
+                      }
+                    >
+                      <div className="flow-proc" data-testid="flow-proc">
+                        <FlowTranscript events={r.ai.events} times={r.ai.times?.length === r.ai.events.length ? r.ai.times : undefined} startedAt={r.ai.startedAt} running={st === "running"} brief={!!r.user.step} />
+                        {/* 自由对话（无 step）：事件流若仍没有主文，用落盘 text 兜底。追问同步产物走 brief，正文在左侧，这里不重复贴 */}
+                        {!r.user.step && st === "done" && r.ai.text?.trim() && !flowHasSay(r.ai.events) && (
+                          <div className="ft-say" data-testid="flow-say-fallback">
+                            <Markdown text={repairFlatMarkdown(r.ai.text)} />
+                          </div>
+                        )}
+                        {!!r.ai.changes?.length && <ChangesCard runId={r.ai.runId} changes={r.ai.changes} />}
+                        {(st === "error" || st === "aborted") && <RunFailure text={r.ai.text ?? ""} aborted={st === "aborted"} onRetry={!running && r.n === lastRound?.n ? () => retry(r) : undefined} />}
+                      </div>
+                      {st === "running" && (
+                        <div className="activity">
+                          <FlowLive events={r.ai.events} times={r.ai.times?.length === r.ai.events.length ? r.ai.times : undefined} startedAt={r.ai.startedAt} />
                         </div>
                       )}
-                      {!!r.ai.changes?.length && <ChangesCard runId={r.ai.runId} changes={r.ai.changes} />}
-                      {(st === "error" || st === "aborted") && <RunFailure text={r.ai.text ?? ""} aborted={st === "aborted"} onRetry={!running && r.n === lastRound?.n ? () => retry(r) : undefined} />}
-                    </div>
-                  )}
-                  {r.ai && st === "running" && (() => {
-                    // AI 要问的问题统一在这里（右侧事件流）作答，左边产物区不再显示
-                    const ask = chat.asks.find(a => a.runKey === r.ai!.id);
-                    return ask ? <AskForm key={ask.id} req={ask} onSubmit={a => void chat.answerAsk(ask.id, a)} /> : null;
-                  })()}
-                  {r.ai && st === "running" && <ApprovalInline runKey={r.ai.id} />}
-                  {r.ai && (
-                    <div className={`flow-ai ${st}`} data-testid="flow-ai">
-                      {st === "running" ? (
-                        <FlowLive events={r.ai.events} times={r.ai.times?.length === r.ai.events.length ? r.ai.times : undefined} startedAt={r.ai.startedAt} />
-                      ) : (
-                        <>
-                          <span className={`dot ${st === "done" ? "ready" : "error"}`} />
-                          <span className="flow-ai-main">
-                            <b>
-                              #{r.n} {st === "done" ? (r.user.step ? "已完成，产出已更新" : "已回复") : st === "aborted" ? "已中断" : "失败"}
-                            </b>
-                            {v && v.totalMs ? <em>{fmtMs(v.totalMs)}</em> : null}
-                            {r.ai.tokens ? <em title="这一轮用掉的 token 总数（输入 + 输出 + 缓存）">{fmtTokens(r.ai.tokens)} tokens</em> : null}
-                          </span>
-                        </>
-                      )}
-                    </div>
+                      {st === "running" &&
+                        (() => {
+                          // AI 要问的问题统一在这里（右侧对话区）作答，左边产物区不再显示
+                          const ask = chat.asks.find(a => a.runKey === r.ai!.id);
+                          return ask ? <AskForm key={ask.id} req={ask} onSubmit={a => void chat.answerAsk(ask.id, a)} /> : null;
+                        })()}
+                      {st === "running" && <ApprovalInline runKey={r.ai.id} />}
+                    </ConvoAi>
                   )}
                 </div>
               );
@@ -961,7 +971,9 @@ export function TaskPage({
                 value={input}
                 placeholder={
                   running
-                    ? "运行中…回车排队，这一轮结束后自动发送；也可点右下角停止"
+                    ? liveAsk
+                      ? "AI 在等你回答上面的问题：在卡片里选 / 填，或点跳过；在这里输入口令 / 补充会直接当回答发过去"
+                      : "运行中…回车排队，这一轮结束后自动发送；也可点右下角停止"
                     : slash.hasPick
                       ? "补充这次的具体指令，然后发送（Enter）"
                       : activeProductStep

@@ -81,7 +81,7 @@ export function ToolCard({ t }: { t: ToolRun }) {
 }
 
 function StepBlock({ s, last, isFinal }: { s: Step; last: boolean; isFinal: boolean }) {
-  const label = isFinal ? "生成回答" : s.tools.length ? "决定调用工具" : "推理";
+  const label = isFinal ? "回复" : s.tools.length ? "工具调用" : "思考";
   return (
     <div className="step">
       <div className="step-rail">
@@ -110,32 +110,17 @@ export function RunSteps({ view, events, running }: { view: RunView; events: Har
   const lastIdx = view.steps.length - 1;
   return (
     <div className="runsteps">
-      <div className="stats" style={view.external ? { gridTemplateColumns: "repeat(2, 1fr)" } : undefined}>
-        {!view.external && (
-          <div className="stat">
-            <b>{view.steps.length}</b>
-            <span>步</span>
-          </div>
-        )}
-        <div className="stat">
-          <b>{view.toolCount}</b>
-          <span>工具调用</span>
-        </div>
-        {!view.external && (
-          <div className="stat">
-            <b>{view.tokens}</b>
-            <span>token</span>
-          </div>
-        )}
-        <div className="stat">
-          <b>{fmtMs(view.totalMs) || "—"}</b>
-          <span>耗时</span>
-        </div>
+      {/* 一行摘要（不再用四个大数字卡片占地方）：查看过程时一眼看清多少步 / 多少次工具 / 多久 */}
+      <div className="runsteps-meta" data-testid="runsteps-meta">
+        {!view.external && <span>{view.steps.length} 步</span>}
+        <span>{view.toolCount} 次工具调用</span>
+        {!view.external && view.tokens > 0 && <span>{view.tokens} token</span>}
+        {view.totalMs ? <span>{fmtMs(view.totalMs)}</span> : null}
       </div>
 
       {view.notes.map((n, i) => (
         <div key={i} className="note">
-          <Icon name="alert" size={14} /> {n}
+          <Icon name="info" size={13} /> {n}
         </div>
       ))}
 

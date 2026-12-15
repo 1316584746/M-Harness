@@ -20,13 +20,23 @@ export const mcpSeg = (name: string): string | undefined => (name.startsWith("mc
 
 const safe = (s: string) => s.replace(/[^a-zA-Z0-9_-]/g, "_");
 
-/** 这段话有没有点名这个 MCP 服务（服务名、去掉 -mcp 后缀的名字，忽略大小写和 - _ 空格的差别） */
+/**
+ * 用户嘴里的名字 → MCP 服务名。用户很少直接说“feishu-mcp”，而是说「飞书 / 云文档 / 牛书」；
+ * 靠英文名匹配会挂不上工具，模型只好去 shell 里拼 lark-cli。
+ */
+const SERVER_ALIASES: Array<[RegExp, RegExp]> = [
+  [/feishu|lark/i, /飞书|云文档|多维表格|妙记|bitable|lark|feishu/i],
+  [/create[-_]?data|wukong|造数/i, /造数|wk[-_]?create|factory|wukong/i],
+];
+
+/** 这段话有没有点名这个 MCP 服务（服务名、去掉 -mcp 后缀的名字、中文别名，忽略大小写和 - _ 空格的差别） */
 export function mentionsServer(text: string, server: string): boolean {
   const t = norm(text);
   if (!t) return false;
   const full = norm(server);
   const short = norm(stripMcp(server));
-  return (full.length >= 2 && t.includes(full)) || (short.length >= 4 && t.includes(short));
+  if ((full.length >= 2 && t.includes(full)) || (short.length >= 4 && t.includes(short))) return true;
+  return SERVER_ALIASES.some(([who, what]) => who.test(server) && what.test(text));
 }
 
 export interface McpScope {
@@ -67,7 +77,7 @@ export function mcpNote(scope: McpScope, mounted: Tool[]): string {
     "【MCP 与工具】用户在本软件里配置了 MCP 服务，它们的工具以 mcp__<服务>__<工具> 的名字挂在你的自定义工具里" + (segs.length ? `（已挂载：${segs.join("、")}）` : "（这一轮没有可用的）") + "。",
     "用户说「用 XX mcp / XX 工具」时：先在你的工具列表里按服务名、工具名、说明找；没有就调 find_tool 在整个软件（MCP 服务、插件、技能）里搜；找到就直接用，不要因为眼前列表里没有就回答「没有」，更不要让用户去别处配置。",
   ];
-  if (scope.dropped.length) lines.push(`这一轮没挂的 MCP 服务（工具太多、用户也没点名）：${scope.dropped.join("、")}。需要时在回复里请用户点名。`);
+  if (scope.dropped.length) lines.push(`这一轮没挂的 MCP 服务（工具定义占地方 / 用户没点名）：${scope.dropped.join("、")}。需要时在回复里请用户点名。`);
   for (const u of scope.unavailable) lines.push(`用户点名的 MCP 服务「${u.server}」现在不能用：${u.why}。如实告诉用户原因和该怎么处理（设置 → MCP 里重连 / 启用），不要编造它的结果。`);
   return lines.join("\n");
 }

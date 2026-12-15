@@ -5,7 +5,7 @@ import { argSummary } from "./steps";
 /** 事件流里「工作过程」中的一行：思考 / 工具调用 / 状态 / 错误 */
 export type FlowItem =
   | { kind: "think"; at: number; text: string }
-  | { kind: "tool"; at: number; name: string; arg: string; status: "running" | "ok" | "fail"; ms?: number; output?: string }
+  | { kind: "tool"; at: number; name: string; arg: string; status: "running" | "ok" | "fail"; ms?: number; output?: string; id?: string }
   | { kind: "status" | "error"; at: number; text: string };
 
 /** 一段：AI 先说一句话（say），再做一串工作（items）——和聊天里「说明 + 工作过程」一样 */
@@ -75,7 +75,19 @@ export function flowHasSay(events: HarnessEvent[]): boolean {
 }
 
 /** 把一轮的事件按时间整理成「说明 + 工作过程」的段落；times 与 events 一一对应（缺失时用 fallback 时间） */
+const FLOW_CACHE = new WeakMap<HarnessEvent[], { times?: number[]; at: number; segs: FlowSeg[] }>();
+
 export function buildFlow(events: HarnessEvent[], times: number[] | undefined, fallbackAt = 0): FlowSeg[] {
+  // 事件数组是不可变的（有新事件就换一个新数组）：同一批事件反复 build（每次按键重渲染都会走一遍）直接复用结果，
+  // 否则长任务 + 几十轮历史时，输入框每敲一个字都要把所有轮的工具行重算一遍。
+  const hit = FLOW_CACHE.get(events);
+  if (hit && hit.times === times && hit.at === fallbackAt) return hit.segs;
+  const segs = buildFlowUncached(events, times, fallbackAt);
+  FLOW_CACHE.set(events, { times, at: fallbackAt, segs });
+  return segs;
+}
+
+function buildFlowUncached(events: HarnessEvent[], times: number[] | undefined, fallbackAt = 0): FlowSeg[] {
   const segs: FlowSeg[] = [];
   const at = (i: number) => (times && times.length === events.length ? times[i] : fallbackAt);
   const cur = (t: number): FlowSeg => segs[segs.length - 1] ?? (segs.push({ at: t, items: [] }), segs[0]);
@@ -88,18 +100,18 @@ export function buildFlow(events: HarnessEvent[], times: number[] | undefined, f
     if (c && !c.items.length) c.say = c.say ? c.say + sep + text : text;
     else segs.push({ at: t, say: text, items: [] });
   };
-  const lastRunning = (s: FlowSeg | undefined, name: string) => {
+  const lastRunning = (s: FlowSeg | undefined, name: string, id?: string) => {
     if (!s) return undefined;
     for (let k = s.items.length - 1; k >= 0; k--) {
       const it = s.items[k];
-      if (it.kind === "tool" && it.status === "running" && (it.name === name || !name)) return it;
+      if (it.kind === "tool" && it.status === "running" && (id ? it.id === id : it.name === name)) return it;
     }
     return undefined;
   };
   /** 工具结果可能落在后一段（中间插了说明），从后往前找 */
-  const findRunning = (name: string) => {
+  const findRunning = (name: string, id?: string) => {
     for (let k = segs.length - 1; k >= 0; k--) {
-      const t = lastRunning(segs[k], name);
+      const t = lastRunning(segs[k], name, id);
       if (t) return t;
     }
     return undefined;
@@ -179,10 +191,10 @@ export function buildFlow(events: HarnessEvent[], times: number[] | undefined, f
         break;
       }
       case "tool_call":
-        cur(t).items.push({ kind: "tool", at: t, name: e.name, arg: argSummary(e.name, e.args), status: "running" });
+        cur(t).items.push({ kind: "tool", at: t, name: e.name, arg: argSummary(e.name, e.args), status: "running", ...(e.id ? { id: e.id } : {}) });
         break;
       case "tool_result": {
-        const tool = findRunning(e.name);
+        const tool = findRunning(e.name, e.id);
         if (tool) Object.assign(tool, { status: "ok", ms: e.ms, output: e.output });
         break;
       }

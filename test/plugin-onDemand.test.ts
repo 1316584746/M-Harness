@@ -53,4 +53,11 @@ describe("插件工具按需挂载", () => {
     expect(scopePluginTools(tools, ["xxl-job 的定时任务没执行"]).kept).toEqual(["io_dbx_xxljob-console"]);
     expect(scopePluginTools(tools, ["看下 grafana 监控大盘"]).kept).toEqual(["grafana"]);
   });
+
+  it("长文本（群聊 / 任务提示）同时命中一堆插件时，只挂最相关的几个", () => {
+    const long = "先看下服务器上的日志和监控大盘，再去 gitlab 看流水线和分支，还有这个仓库的模块依赖与上下文，以及这次的定时任务和数据库表结构";
+    const r = scopePluginTools(tools, [long]);
+    expect(r.kept.length).toBeLessThanOrEqual(2);
+    expect(r.dropped.length).toBeGreaterThan(0);
+  });
 });

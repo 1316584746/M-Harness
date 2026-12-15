@@ -129,11 +129,12 @@ function replyFromCompletion(json: any): ModelReply {
       }))
     : undefined;
   const u = json.usage;
+  const cached = u ? Number(u.prompt_tokens_details?.cached_tokens ?? u.prompt_cache_hit_tokens ?? u.cached_tokens ?? 0) : 0;
   return {
     message: assistantFromOpenAIMessage(msg),
     toolCalls,
     usage: u
-      ? { input: u.prompt_tokens ?? 0, output: u.completion_tokens ?? 0, total: u.total_tokens ?? 0 }
+      ? { input: u.prompt_tokens ?? 0, output: u.completion_tokens ?? 0, total: u.total_tokens ?? 0, ...(cached > 0 ? { cached } : {}) }
       : undefined,
   };
 }

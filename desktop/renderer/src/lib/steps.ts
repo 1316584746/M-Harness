@@ -9,6 +9,8 @@ export interface ToolRun {
   output?: string;
   ms?: number;
   status: ToolStatus;
+  /** 这次工具调用的 id（同名并发调用靠它配对结果） */
+  id?: string;
   /** 被护栏拦截 / 用户拒绝的原因 */
   reason?: string;
   /** 经过人工审批（true=通过） */
@@ -55,7 +57,18 @@ export interface RunView {
 }
 
 /** 把扁平的事件流整理成"步骤 → 工具调用"的结构，供界面展示 */
+const VIEW_CACHE = new WeakMap<HarnessEvent[], { times?: number[]; view: RunView }>();
+
 export function buildRunView(events: HarnessEvent[], timestamps?: number[]): RunView {
+  // 同一批事件 + 同一组时间戳只算一次（长任务重渲染很多，没必要每次重算）
+  const hit = VIEW_CACHE.get(events);
+  if (hit && hit.times === timestamps) return hit.view;
+  const view = buildRunViewUncached(events, timestamps);
+  VIEW_CACHE.set(events, { times: timestamps, view });
+  return view;
+}
+
+function buildRunViewUncached(events: HarnessEvent[], timestamps?: number[]): RunView {
   const view: RunView = { steps: [], progress: [], log: [], notes: [], toolCount: 0, tokens: 0 };
   const stepOf = (n: number): Step => {
     let s = view.steps.find(x => x.n === n);
@@ -96,7 +109,7 @@ export function buildRunView(events: HarnessEvent[], timestamps?: number[]): Run
         view.activity = e.approved ? `已批准 ${e.name}` : `已拒绝 ${e.name}`;
         break;
       case "tool_call": {
-        const t: ToolRun = { name: e.name, args: e.args, status: "running" };
+        const t: ToolRun = { name: e.name, args: e.args, status: "running", ...(e.id ? { id: e.id } : {}) };
         if (approvals.has(e.name)) {
           t.approved = approvals.get(e.name);
           approvals.delete(e.name);
@@ -121,7 +134,8 @@ export function buildRunView(events: HarnessEvent[], timestamps?: number[]): Run
       }
       case "tool_result": {
         const s = stepOf(e.step);
-        const t = [...s.tools].reverse().find(x => x.name === e.name && x.status === "running");
+        // 优先按调用 id 配对（并行同名调用），没 id 的旧事件退回到「最近一个同名且还在跑」
+        const t = [...s.tools].reverse().find(x => x.status === "running" && (e.id ? x.id === e.id : x.name === e.name));
         if (t) {
           t.status = "ok";
           t.output = e.output;
@@ -154,7 +168,10 @@ export function buildRunView(events: HarnessEvent[], timestamps?: number[]): Run
         break;
       }
       case "context_trim":
-        view.notes.push(`上下文压缩：${e.before} → ${e.after} token，丢弃 ${e.dropped} 条早期消息`);
+        // 只有真的裁掉了东西才提示（以前的空裁剪会每步刷一条「39473 → 39473」）
+        if (e.after < e.before || e.dropped > 0) {
+          view.notes.push(`对话太长，已自动裁剪上下文：${e.before} → ${e.after} token${e.dropped ? `（省略 ${e.dropped} 条早期消息）` : ""}`);
+        }
         break;
       case "done":
         view.done = { reason: e.reason, text: e.text, error: e.error };

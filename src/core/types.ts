@@ -33,6 +33,8 @@ export interface Usage {
   input: number;
   output: number;
   total: number;
+  /** 命中提示词缓存（前缀复用）的输入 token 数；上游不报就没有 */
+  cached?: number;
 }
 
 export interface ModelReply {
@@ -153,10 +155,11 @@ export type HarnessEvent =
   | { type: "run_start"; runId: string; provider: string; input: string }
   | { type: "model_call"; step: number; messages: Msg[] }
   | { type: "model_reply"; step: number; reply: ModelReply; ms: number; tokens: number }
-  | { type: "tool_call"; step: number; name: string; args: unknown }
+  // id：这次工具调用的 id（同一步里同名的多个调用靠它配对结果，比如并行读两个文件）
+  | { type: "tool_call"; step: number; name: string; args: unknown; id?: string }
   | { type: "tool_blocked"; step: number; name: string; reason: string }
   | { type: "approval"; step: number; name: string; args: unknown; approved: boolean }
-  | { type: "tool_result"; step: number; name: string; output: string; ms: number }
+  | { type: "tool_result"; step: number; name: string; output: string; ms: number; id?: string }
   | { type: "agent_progress"; line: string; kind?: ProgressKind }
   | { type: "context_trim"; before: number; after: number; dropped: number }
   | { type: "done"; reason: DoneReason; text?: string; error?: string };

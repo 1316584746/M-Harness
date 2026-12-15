@@ -59,6 +59,19 @@ describe("事件流 → 步骤视图", () => {
     expect(v.steps[0].tools.map(t => t.output)).toEqual(["A?", "B"]);
   });
 
+  it("同名工具并行调用时按调用 id 配对，不看返回先后", () => {
+    const v = buildRunView([
+      { type: "tool_call", step: 1, name: "read_file", args: { path: "a" }, id: "ca" },
+      { type: "tool_call", step: 1, name: "read_file", args: { path: "b" }, id: "cb" },
+      { type: "tool_result", step: 1, name: "read_file", output: "B", ms: 7, id: "cb" },
+      { type: "tool_result", step: 1, name: "read_file", output: "A", ms: 3, id: "ca" },
+    ]);
+    expect(v.steps[0].tools.map(t => [t.args, t.output, t.ms])).toEqual([
+      [{ path: "a" }, "A", 3],
+      [{ path: "b" }, "B", 7],
+    ]);
+  });
+
   it("外部 Agent 的进度行与上下文压缩提示", () => {
     const v = buildRunView([
       { type: "agent_progress", line: "reading files" },
@@ -79,5 +92,12 @@ describe("事件流 → 步骤视图", () => {
     expect(argSummary("run_command", { command: "ls" })).toBe("ls");
     expect(argSummary("read_file", { path: "a.txt", offset: 2 })).toBe("a.txt");
     expect(argSummary("x", {})).toBe("");
+  });
+});
+
+describe("同一批事件重复 buildRunView：直接复用结果", () => {
+  it("缓存命中", () => {
+    const events: HarnessEvent[] = [{ type: "run_start", runId: "r", provider: "x", input: "hi" }, { type: "model_reply", step: 1, ms: 1, tokens: 2, reply: { message: { role: "assistant", content: "ok" } } }];
+    expect(buildRunView(events)).toBe(buildRunView(events));
   });
 });

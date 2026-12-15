@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { memo, useEffect, useMemo, useState } from "react";
 import { briefSegs, buildFlow, conclusionSegs, isAskTool, itemsSummary, segStats, toolArgLine, toolKind, type FlowItem, type FlowSeg, type ToolKind } from "../lib/flow";
 import type { HarnessEvent } from "../../../shared/api";
 import { fmtMs } from "../lib/steps";
@@ -25,7 +25,7 @@ function useNow(active: boolean): number {
 
 const TOOL_ICON: Record<ToolKind, "file" | "search" | "edit" | "terminal"> = { read: "file", search: "search", edit: "edit", run: "terminal", other: "terminal" };
 
-function Row({ it }: { it: FlowItem }) {
+export function FlowRow({ it }: { it: FlowItem }) {
   const [open, setOpen] = useState(false);
   if (it.kind === "think") {
     const one = it.text.replace(/\s+/g, " ").trim();
@@ -111,7 +111,7 @@ function Seg({ seg, endAt, live, i }: { seg: FlowSeg; endAt: number; live: boole
           {isOpen && (
             <div className="ft-items">
               {rest.map((it, k) => (
-                <Row key={k} it={it} />
+                <FlowRow key={k} it={it} />
               ))}
             </div>
           )}
@@ -122,7 +122,7 @@ function Seg({ seg, endAt, live, i }: { seg: FlowSeg; endAt: number; live: boole
 }
 
 /** 一轮 AI 的过程：外面只留最后结论；中间旁白 / 思考 / 工具进可折叠的「工作过程」 */
-export function FlowTranscript({ events, times, startedAt, endedAt, running, brief }: { events: HarnessEvent[]; times?: number[]; startedAt?: number; endedAt?: number; running: boolean; /** 推进动作：不重复贴整份产物，只留简短进度 */ brief?: boolean }) {
+export const FlowTranscript = memo(function FlowTranscript({ events, times, startedAt, endedAt, running, brief }: { events: HarnessEvent[]; times?: number[]; startedAt?: number; endedAt?: number; running: boolean; /** 推进动作：不重复贴整份产物，只留简短进度 */ brief?: boolean }) {
   const now = useNow(running);
   const all = conclusionSegs(buildFlow(events, times, startedAt ?? 0), running);
   const segs = brief ? briefSegs(all, running) : all;
@@ -135,7 +135,52 @@ export function FlowTranscript({ events, times, startedAt, endedAt, running, bri
       ))}
     </div>
   );
-}
+});
+
+/**
+ * 一轮的过程列表（Flowship 式：「查看过程（N 步）」+ 逐行思考 / 工具调用 / 工具结果，点行展开全文 / 输出）。
+ * Chat / Assistant 页用它替代以前的四张大数字卡片。
+ */
+export const ProcessSteps = memo(function ProcessSteps({ events, times, startedAt, running }: { events: HarnessEvent[]; times?: number[]; startedAt?: number; running?: boolean }) {
+  const now = useNow(!!running);
+  const [open, setOpen] = useState(false);
+  const segs = useMemo(() => buildFlow(events, times, startedAt ?? 0), [events, times, startedAt]);
+  const items = useMemo(() => segs.flatMap(s => s.items).filter(it => !(it.kind === "tool" && isAskTool(it.name, it.arg))), [segs]);
+  if (!items.length) return null;
+  const { steps, ms } = segStats({ at: items[0]!.at, items }, running ? now : times?.at(-1) ?? now);
+  const sum = itemsSummary(items);
+  const failed = items.some(x => (x.kind === "tool" && x.status === "fail") || x.kind === "error");
+  return (
+    <div className="ft">
+      <button className="ft-group" aria-expanded={open} onClick={() => setOpen(!open)} data-testid="process-steps">
+        <Icon name={open ? "down" : "right"} size={12} />
+        <span>查看过程</span>
+        <span className="ft-dot">·</span>
+        <span>{steps} 步</span>
+        {sum && (
+          <>
+            <span className="ft-dot">·</span>
+            <span className="ft-sum">{sum}</span>
+          </>
+        )}
+        {ms > 0 && (
+          <>
+            <span className="ft-dot">·</span>
+            <span>{sec(ms)}</span>
+          </>
+        )}
+        {failed && <Icon name="alert" size={12} className="ft-failed" />}
+      </button>
+      {open && (
+        <div className="ft-items">
+          {items.map((it, k) => (
+            <FlowRow key={k} it={it} />
+          ))}
+        </div>
+      )}
+    </div>
+  );
+});
 
 /** 运行中的状态行：正在做什么 · 距上一次动静多久（如「正在分析 shell 的结果 · 8s」） */
 export function liveStatus(events: HarnessEvent[], times: number[] | undefined, startedAt: number | undefined): { text: string; since: number | undefined } {

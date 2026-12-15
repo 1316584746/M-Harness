@@ -100,4 +100,26 @@ describe("buildFlow", () => {
     const segs = buildFlow([p('🔧 read {"path":"a"}', "tool"), p("   ✓ read → x", "tool"), p('🔧 read {"path":"b"}', "tool"), p('🔧 grep {"pattern":"x"}', "tool")], [1, 2, 3, 4]);
     expect(itemsSummary(segs[0].items)).toBe("读取 2 个文件 · 搜索 1 次");
   });
+
+  it("并行同名工具调用按 id 配对结果，不看返回先后", () => {
+    const ev = [
+      { type: "tool_call", step: 1, name: "read_file", args: { path: "a" }, id: "ca" },
+      { type: "tool_call", step: 1, name: "read_file", args: { path: "b" }, id: "cb" },
+      { type: "tool_result", step: 1, name: "read_file", output: "B", ms: 7, id: "cb" },
+      { type: "tool_result", step: 1, name: "read_file", output: "A", ms: 3, id: "ca" },
+    ] as any[];
+    const tools = buildFlow(ev, undefined, 0).flatMap(s => s.items).filter(i => i.kind === "tool");
+    expect(tools.map(t => [(t as any).arg, (t as any).output, (t as any).ms])).toEqual([
+      ["a", "A", 3],
+      ["b", "B", 7],
+    ]);
+  });
+});
+
+describe("同一个事件数组重复整理：直接复用结果（长任务重渲染不重算）", () => {
+  it("buildFlow 缓存命中", () => {
+    const ev = [p("先看日志", "text")] as any[];
+    const t = [1000];
+    expect(buildFlow(ev, t, 0)).toBe(buildFlow(ev, t, 0));
+  });
 });

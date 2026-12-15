@@ -15,14 +15,15 @@ import { useSlashMenu } from "../components/SlashMenu";
 import { BranchPicker } from "../components/BranchPicker";
 import { WorkspacePicker } from "../components/WorkspacePicker";
 import { parseCfg } from "../lib/configEdit";
-import { ImageStrip, MsgImages } from "../components/ImageStrip";
+import { ImageStrip } from "../components/ImageStrip";
 import { isImageFile, useImageAttach } from "../lib/useImageAttach";
-import { MsgPastes, PasteStrip } from "../components/PasteChips";
+import { PasteStrip } from "../components/PasteChips";
 import { type PasteRef, usePasteText } from "../lib/pasteText";
 import { RunFailure } from "../components/RunLive";
-import { RunSteps } from "../components/Steps";
 import { isRunning, type ChatStore, type Turn } from "../lib/chatStore";
-import { buildRunView, fmtMs } from "../lib/steps";
+import { buildRunView, fmtMs, fmtTokens } from "../lib/steps";
+import { FlowTranscript, ProcessSteps } from "../components/FlowRun";
+import { ConvoAi, ConvoUser } from "../components/Convo";
 import { useStickBottom } from "../lib/useStickBottom";
 import { TurnRail } from "../components/TurnRail";
 import { ChangesCard } from "../components/ChangesCard";
@@ -113,6 +114,12 @@ export function Chat({ state, store, onChanged, prefill }: { state: AppState; st
     slash.clear();
     pics.clear();
     pasted.clear();
+    // AI 在等回答、只有一个问题：直接当回答发过去（不用先排队——很多人习惯在输入框里直接回）
+    if (ask && ask.questions.length === 1 && !imgs.length && !pst.length) {
+      const q = ask.questions[0];
+      void store.answerAsk(ask.id, [{ id: q.id, picked: [], text }]);
+      return;
+    }
     const step = resolved.action;
     // AI 还在运行：先排队，这一轮结束后自动发
     if (running) return store.enqueue(text, onChanged, undefined, imgs, step, pst);
@@ -251,7 +258,7 @@ export function Chat({ state, store, onChanged, prefill }: { state: AppState; st
               data-testid="composer-input"
               value={input}
               style={{ minHeight: minH }}
-              placeholder={running ? "运行中…回车排队，这一轮结束后自动发送；也可点右下角停止" : slash.hasPick ? "补充这次的具体指令，然后发送（Enter）" : "给 Agent 一个任务、输入 / 选动作或技能，也可拖入文件或粘贴图片（Enter 发送，Shift+Enter 换行）"}
+              placeholder={running ? (ask ? "AI 在等你回答上面的问题：在卡片里选 / 填，或点跳过；这里输入的口令 / 补充会直接当回答发过去" : "运行中…回车排队，这一轮结束后自动发送；也可点右下角停止") : slash.hasPick ? "补充这次的具体指令，然后发送（Enter）" : "给 Agent 一个任务、输入 / 选动作或技能，也可拖入文件或粘贴图片（Enter 发送，Shift+Enter 换行）"}
               onChange={e => setInput(e.target.value)}
               onPaste={e => {
                 pasted.onPaste(e);
@@ -323,81 +330,72 @@ const ChatTurns = memo(function ChatTurns({
   );
 });
 
-export const UserMsg = memo(function UserMsg({ id, text, images, pastes }: { id?: string; text: string; images?: string[]; pastes?: PasteRef[] }) {
+export const UserMsg = memo(function UserMsg({ id, text, images, pastes, at }: { id?: string; text: string; images?: string[]; pastes?: PasteRef[]; at?: number }) {
   return (
-    <div className="msg-u" {...(id ? { "data-turn": id } : {})}>
-      <div className="msg-u-card">
-        <MsgImages images={images} />
-        <MsgPastes pastes={pastes} />
+    <div className="cv-turn" {...(id ? { "data-turn": id } : {})}>
+      <ConvoUser who="我" at={at} images={images} pastes={pastes}>
         {text}
-      </div>
+      </ConvoUser>
     </div>
   );
 });
 
-/** 助手消息：工具调用像 Cursor 一样内联在回复里，完整步骤按需展开 */
+/** 助手消息（Flowship 式时间线）：头像 + 名字 + 状态；正文流式/终稿；过程收在「查看过程（N 步）」里 */
 export const AssistantMsg = memo(function AssistantMsg({ t, onRunSql, onRetry }: { t: Turn; onRunSql?: (sql: string) => void; onRetry?: () => void }) {
-  const [detail, setDetail] = useState(false);
   const view = useMemo(() => buildRunView(t.events, t.times?.length === t.events.length && t.startedAt ? [t.startedAt, ...t.times] : undefined), [t.events, t.times, t.startedAt]);
   const running = t.status === "running";
   const failed = t.status === "error" || t.status === "aborted";
+  const times = t.times?.length === t.events.length ? t.times : undefined;
+  const status =
+    t.status === "running"
+      ? { text: "运行中", tone: "run" as const }
+      : t.status === "aborted"
+        ? { text: "已中断", tone: "bad" as const }
+        : t.status === "error"
+          ? { text: "失败", tone: "bad" as const }
+          : { text: ["已回复", view.totalMs ? fmtMs(view.totalMs) : "", view.tokens > 0 ? `${fmtTokens(view.tokens)} token` : ""].filter(Boolean).join(" · "), tone: "ok" as const };
 
   return (
-    <div className="msg-a" data-testid="msg-assistant" data-status={t.status}>
-      <div className="msg-a-head">
-        <span className="msg-a-name">{t.provider}</span>
-        {running && (
-          <span className="chip run">
-            <span className="spinner" />
-            运行中
-          </span>
+    <div className="cv-turn" data-testid="msg-assistant" data-status={t.status}>
+      <ConvoAi
+        name={t.provider ?? "AI"}
+        at={t.startedAt}
+        status={status}
+        footer={
+          t.events.length ? (
+            <div className="msg-a-foot">
+              <ProcessSteps events={t.events} times={times} startedAt={t.startedAt} running={running} />
+              {t.traceFile && (
+                <a className="link" onClick={() => void api.openPath(t.traceFile!)}>
+                  trace
+                </a>
+              )}
+            </div>
+          ) : undefined
+        }
+      >
+        {/* 运行中：边生成边出字（说明 / 正文）；思考与工具调用收在下面的过程里，底部一行状态告诉用户在干什么 */}
+        {running && !t.text && (
+          <>
+            <FlowTranscript events={t.events} times={times} startedAt={t.startedAt} running />
+            <div className="activity">
+              <span className="typing">
+                <i />
+                <i />
+                <i />
+              </span>
+              {view.activity ?? "准备中…"}
+            </div>
+          </>
         )}
-        {t.status === "aborted" && <span className="chip bad">已中断</span>}
-        {t.status === "error" && <span className="chip bad">失败</span>}
-      </div>
-
-      {/* 中间「先看文件 / 再搜一下」的旁白和工具调用不一一摊开，只留最后结论；过程点下面芯片展开 */}
-      {running && !t.text && (
-        <div className="activity">
-          <span className="typing">
-            <i />
-            <i />
-            <i />
-          </span>
-          {view.activity ?? "准备中…"}
-        </div>
-      )}
-      {t.text &&
-        (failed ? (
-          <RunFailure text={t.text} aborted={t.status === "aborted"} onRetry={onRetry} />
-        ) : (
-          <Markdown text={repairFlatMarkdown(t.text)} onRunSql={onRunSql} />
-        ))}
-      {!!t.changes?.length && <ChangesCard runId={t.runId} changes={t.changes} />}
-
-      {t.events.length > 0 && (
-        <div className="msg-a-foot">
-          <button className={`process-chip ${detail ? "on" : ""}`} data-testid="open-process" onClick={() => setDetail(!detail)}>
-            <Icon name={detail ? "down" : "right"} size={13} />
-            <span>
-              {view.external ? (view.toolCount > 0 ? `${view.toolCount} 次工具调用` : "过程") : `${view.steps.length} 步`}
-              {!view.external && view.toolCount > 0 && ` · ${view.toolCount} 次工具调用`}
-              {view.tokens > 0 && ` · ${view.tokens} token`}
-              {view.totalMs ? ` · ${fmtMs(view.totalMs)}` : ""}
-            </span>
-          </button>
-          {t.traceFile && (
-            <a className="link" onClick={() => void api.openPath(t.traceFile!)}>
-              trace
-            </a>
-          )}
-        </div>
-      )}
-      {detail && (
-        <div className="detail-box">
-          <RunSteps view={view} events={t.events} running={running} />
-        </div>
-      )}
+        {t.text &&
+          (failed ? (
+            <RunFailure text={t.text} aborted={t.status === "aborted"} onRetry={onRetry} />
+          ) : (
+            <Markdown text={repairFlatMarkdown(t.text)} onRunSql={onRunSql} />
+          ))}
+        {!!t.changes?.length && <ChangesCard runId={t.runId} changes={t.changes} />}
+      </ConvoAi>
     </div>
   );
 });

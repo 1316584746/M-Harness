@@ -163,9 +163,9 @@ export const ConfigSchema = z.object({
       timeoutSec: z.number().default(3600),
       /** 外部 Agent（Cursor SDK 等）一次运行的上限：与模型循环对齐，默认 60 分钟 */
       agentTimeoutSec: z.number().default(3600),
-      contextTokens: z.number().default(24000),
+      contextTokens: z.number().default(48000),
     })
-    .default({ maxSteps: 0, timeoutSec: 3600, agentTimeoutSec: 3600, contextTokens: 24000 }),
+    .default({ maxSteps: 0, timeoutSec: 3600, agentTimeoutSec: 3600, contextTokens: 48000 }),
   guard: z
     .object({
       allowTools: z.array(z.string()).optional(),

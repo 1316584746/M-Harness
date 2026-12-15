@@ -452,9 +452,14 @@ export function wrapUpPrompt(used: number): string {
   return `【探索预算已用完】你这一步已经调用了 ${used} 次工具，不能再调用任何工具了。现在只基于已经读到的内容，直接写出这一步完整的产物（按要求的格式）。没查清的细节写进「待确认」，并明说是假设；不要说「我再查一下」。`;
 }
 
+/** Cursor SDK 的 usage 字段各家版本不一致、还可能带上成本 / 窗口等数字：只取明确的 token 字段，别把每个数字都加起来 */
 function toUsage(u: any) {
   if (!u || typeof u !== "object") return undefined;
-  const nums = Object.values(u).filter((v): v is number => typeof v === "number");
-  const total = nums.reduce((a, b) => a + b, 0);
-  return total ? { input: 0, output: 0, total } : undefined;
+  const num = (k: string) => (typeof u[k] === "number" ? u[k] : 0);
+  const input = num("inputTokens") || num("input_tokens") || num("promptTokens") || num("prompt_tokens");
+  const output = num("outputTokens") || num("output_tokens") || num("completionTokens") || num("completion_tokens");
+  const cached = num("cacheReadTokens") || num("cache_read_tokens") || num("cachedTokens") || num("cached_tokens");
+  const total = num("totalTokens") || num("total_tokens") || input + output;
+  if (!total) return undefined;
+  return { input, output, total, ...(cached > 0 ? { cached } : {}) };
 }

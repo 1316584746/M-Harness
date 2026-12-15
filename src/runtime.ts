@@ -1,6 +1,6 @@
 import path from "node:path";
 import { ProviderRegistry, type HarnessConfig } from "./config";
-import { ContextManager } from "./core/context";
+import { ContextManager, toolsTokens } from "./core/context";
 import { PausableDeadline } from "./core/deadline";
 import { Guardrails, approveAll, denyAll, type Approver } from "./core/guardrails";
 import { run } from "./core/loop";
@@ -71,6 +71,45 @@ export interface TaskRequest {
   freshSession?: boolean;
   /** 外部 Agent 的探索预算：工具调用达到这个数就让它直接收尾 */
   toolBudget?: number;
+}
+
+/** 工具定义的「组」：同一个 MCP 服务 / 同一个插件算一组，整组挂或整组不挂 */
+function toolGroupKey(name: string): string {
+  if (name.startsWith("mcp__")) return name.split("__").slice(0, 2).join("__");
+  if (name.startsWith("plugin__")) return name.split("__").slice(0, 2).join("__");
+  return name;
+}
+
+const toolGroupLabel = (key: string): string => (key.startsWith("mcp__") || key.startsWith("plugin__") ? key.split("__")[1] ?? key : key);
+
+/** 可选工具（MCP / 插件）按组受工具定义 token 预算封顶；超出的整组不挂，并返回组名供提示里说明 */
+export function capToolGroups<T extends Tool>(tools: T[], budgetTokens: number): { kept: T[]; dropped: T[]; droppedGroups: string[] } {
+  const groups = new Map<string, T[]>();
+  const order: string[] = [];
+  for (const t of tools) {
+    const key = toolGroupKey(t.name);
+    if (!groups.has(key)) {
+      groups.set(key, []);
+      order.push(key);
+    }
+    groups.get(key)!.push(t);
+  }
+  const kept: T[] = [];
+  const dropped: T[] = [];
+  const droppedGroups: string[] = [];
+  let used = 0;
+  for (const key of order) {
+    const list = groups.get(key)!;
+    const cost = toolsTokens(list);
+    if (used + cost <= budgetTokens) {
+      kept.push(...list);
+      used += cost;
+    } else {
+      dropped.push(...list);
+      droppedGroups.push(toolGroupLabel(key));
+    }
+  }
+  return { kept, dropped, droppedGroups };
 }
 
 /** 装配好的运行时：配置 + provider 注册表 + 护栏 + trace，CLI / 通道 / 桌面端共用 */
@@ -187,12 +226,23 @@ export class Runtime {
       ? scopeMcpTools(allMcpTools, this.mcp.status(), scopeTexts, provider.kind === "model" ? MCP_MOUNT_MODEL_LIMIT : undefined)
       : undefined;
 
+    // 工具定义每一步都要重发（不经过上下文裁剪）：MCP / 插件按整组受 token 预算封顶。
+    // 实测工具定义能到 3 万 token 以上（长文本把十几个插件全触发 + 每个插件几十个工具），首步就要 40~60 秒。
+    const contextTokens = this.config.limits.contextTokens;
+    // 工具定义总量封顶：随预算放大，但不超 14k token（再多就会被模型白白阅读、还挤掉消息）
+    const toolSchemaBudget = Math.max(3000, Math.min(14000, Math.floor(contextTokens * 0.35)));
+    const capMcp = capToolGroups(mcpScope?.keep ?? [], toolSchemaBudget);
+    const capPlugin = capToolGroups(pluginTools, Math.max(1500, toolSchemaBudget - toolsTokens(capMcp.kept)));
+    const optionalMcp = capMcp.kept;
+    const optionalPlugins = capPlugin.kept;
+    const pluginDropped = [...new Set([...(pluginScope?.dropped ?? []), ...capPlugin.droppedGroups])];
+
     const baseTools =
       provider.kind === "model"
         ? [
             ...coreTools,
-            ...(mcpScope?.keep ?? []),
-            ...pluginTools,
+            ...optionalMcp,
+            ...optionalPlugins,
             ...localRead.filter(take),
             ...(skills.length ? [skillTool(skills)] : []),
             ...(req.ask ? [askUserTool] : []),
@@ -227,32 +277,32 @@ export class Runtime {
       }
     }
     // 外部 Agent：插件 + MCP 挂 hostTools；模型已经把同批工具放进 baseTools
-    const agentPlugins = provider.kind === "agent" ? pluginTools : [];
+    const agentPlugins = provider.kind === "agent" ? optionalPlugins : [];
     const mcpHost: Record<string, HostTool> =
       provider.kind === "agent" && mcpScope
         ? {
-            ...toHostTools(mcpScope.keep, { guard, approve, root, signal, ask, emit }),
+            ...toHostTools(optionalMcp, { guard, approve, root, signal, ask, emit }),
             find_tool: findToolHostTool({
               servers: () => this.mcp.status(),
               tools: () => this.tools,
               skills: () => this.allSkills(root).filter(s => s.enabled),
-              mounted: () => [...mcpScope.keep, ...agentPlugins].map(t => t.name),
+              mounted: () => [...optionalMcp, ...agentPlugins].map(t => t.name),
             }),
           }
         : {};
     const mcpPrompt =
-      mcpScope && (mcpScope.keep.length || mcpScope.dropped.length || mcpScope.unavailable.length || this.mcp.status().length)
-        ? mcpNote(mcpScope, mcpScope.keep)
+      mcpScope && (optionalMcp.length || mcpScope.dropped.length || capMcp.droppedGroups.length || mcpScope.unavailable.length || this.mcp.status().length)
+        ? mcpNote({ ...mcpScope, keep: optionalMcp, dropped: [...mcpScope.dropped, ...capMcp.droppedGroups] }, optionalMcp)
         : undefined;
     const hostTools =
       provider.kind === "agent"
         ? { ...toHostTools(agentPlugins, { guard, approve, root, signal, ask, emit }), ...mcpHost, ...gitHost, ...(req.hostTools ?? {}) }
         : undefined;
     // 按需挂载时没挂上的插件：告诉它有这些能力但这一轮没挂，别自己去装客户端 / 另找办法；真需要就请用户点名
-    const droppedNote = pluginScope?.dropped.length
-      ? `【未挂载的插件】为了少占上下文，这一轮没有挂上这些插件的工具：${pluginScope.dropped.join("、")}。用户的话里没提到它们；如果任务确实需要，请在回复里告诉用户“需要用 xxx 插件，请在话里点名”，不要自己去装客户端或另找办法。`
+    const droppedNote = pluginDropped.length
+      ? `【未挂载的插件】为了少占上下文，这一轮没有挂上这些插件的工具：${pluginDropped.join("、")}。用户的话里没提到它们；如果任务确实需要，请在回复里告诉用户“需要用 xxx 插件，请在话里点名”，不要自己去装客户端或另找办法。`
       : undefined;
-    const mountedPlugins = provider.kind === "model" ? pluginTools : agentPlugins;
+    const mountedPlugins = provider.kind === "model" ? optionalPlugins : agentPlugins;
     const pluginNote = mountedPlugins.length
       ? `【插件工具】你可以直接调用名字以 plugin__ 开头的工具，它们是用户在「插件中心」里允许你用的插件能力（${[...new Set(mountedPlugins.map(t => t.name.split("__")[1]))].join("、")}）。用户让你操作这些插件对应的东西（查数据库、发 HTTP 请求、连服务器等）时，优先用它们，不要自己去装客户端或另找办法；写操作会弹窗让用户批准。`
       : undefined;
@@ -285,7 +335,7 @@ export class Runtime {
       approve,
       ask,
       ...(hostTools && Object.keys(hostTools).length ? { hostTools } : {}),
-      context: new ContextManager({ maxTokens: this.config.limits.contextTokens }, emit),
+      context: new ContextManager({ maxTokens: contextTokens, reserveTokens: toolsTokens(baseTools) }, emit),
       emit,
       signal: req.signal,
       root,

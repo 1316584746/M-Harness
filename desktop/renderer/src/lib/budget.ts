@@ -4,7 +4,7 @@
  * 实测方案设计一轮能调到 70~100 次工具，大部分是重复读同一批文件、反复 grep，token 也是跟着这个涨。
  *
  * 只给不改代码的步骤设（分析 / 方案 / CR / 上线检查）；进行开发、联调、提测要真的动手，不设上限。
- * 自定义动作、自由对话也不设。
+ * 自定义动作、自由对话一般不设；但「都改了吗」这类短确认会单独给很小预算。
  *
  * revise：已有产物上的改稿 / 追问同步——预算压到约四成，避免再整仓重探拖到七八分钟。
  */
@@ -14,6 +14,31 @@ export const TOOL_BUDGET: Record<string, number> = {
   review: 40,
   release: 35,
 };
+
+/** 「都改了吗 / 改完了吗」这类短确认：应靠对话 / git status 几秒答完，不要整仓重探 */
+const STATUS_CHECK =
+  /^(?:都)?(?:已经)?(?:都)?(?:修改|改(?:完|好)?|做完|完成)(?:了|完|好)?(?:了)?(?:吗|麼|没|了吗)?[？?]*$|^(?:改没改|是否(?:已)?(?:修改|改完)|改完了吗|都修改了)[？?]*$/i;
+
+export function isStatusCheck(text: string): boolean {
+  const t = text
+    .replace(/\[[^\]]*群[^\]]*\]/g, "")
+    .replace(/【[^】]*】/g, "")
+    .replace(/\s+/g, "")
+    .trim();
+  if (!t || t.length > 24) return false;
+  return STATUS_CHECK.test(t) || /^(都)?修改了[？?]?$/.test(t);
+}
+
+/** 短确认：git status / 看一眼 diff 就够 */
+export const STATUS_CHECK_BUDGET = 6;
+/**
+ * 自由对话（无推进步骤）：硬上限，兼底防止无限探索。
+ * 真正让对话变快的是「上下文 / 工具定义不超预算 + 历史只带结论」（见 src/core/context.ts、src/runtime.ts），
+ * 这里只是最后一道护卫：到数就收尾，但 30 次足够一次正常的追问 / 小改动。
+ */
+export const CHAT_BUDGET = 30;
+/** 已有产物上的改稿、但步骤本身不设预算时（如开发追问） */
+export const REVISE_CHAT_BUDGET = 18;
 
 /**
  * 内置步骤不挂插件工具：分析 / 方案 / 开发 / CR / 联调 / 提测 / 上线检查都只用读写文件、搜索、终端和内置的 git 工具，

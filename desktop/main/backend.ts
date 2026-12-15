@@ -118,7 +118,7 @@ export const DEFAULT_CONFIG_TEXT = `{
   "defaultProvider": "deepseek",
   "workspace": ".",
   "traceDir": ".traces",
-  "limits": { "maxSteps": 0, "timeoutSec": 3600, "contextTokens": 24000 },
+  "limits": { "maxSteps": 0, "timeoutSec": 3600, "contextTokens": 48000 },
   "guard": {
     "policy": { "read": "allow", "write": "allow", "exec": "allow", "network": "allow" }
   },
@@ -193,6 +193,7 @@ export class Backend {
     this.migrateStepLimit();
     this.migrateRunTimeout();
     this.migrateRunTimeout3600();
+    this.migrateContextTokens();
     this.migrateOpenCodeBaseUrl();
     this.reload();
   }
@@ -208,6 +209,25 @@ export class Backend {
       const j = JSON.parse(fs.readFileSync(this.configFile, "utf8").replace(/^\uFEFF/, ""));
       if (j?.limits && typeof j.limits === "object" && j.limits.maxSteps === 20) {
         j.limits.maxSteps = 0;
+        fs.writeFileSync(this.configFile, JSON.stringify(j, null, 2) + "\n", "utf8");
+      }
+      fs.writeFileSync(marker, "1", "utf8");
+    } catch {
+      // 配置文件本身有问题时交给 reload() 去报；下次启动再试
+    }
+  }
+
+  /**
+   * 老版本默认上下文预算 24k：对现在的模型太低了——工具定义就占 7~14k，消息只剩一万多，
+   * 模型会反复重读文件 / 文档。仍是旧默认 24000 的一次改成 48000；用户自己写过别的值不碰。
+   */
+  private migrateContextTokens(): void {
+    const marker = path.join(this.home, ".limits-context-48000");
+    if (fs.existsSync(marker)) return;
+    try {
+      const j = JSON.parse(fs.readFileSync(this.configFile, "utf8").replace(/^\uFEFF/, ""));
+      if (j?.limits && typeof j.limits === "object" && j.limits.contextTokens === 24000) {
+        j.limits.contextTokens = 48000;
         fs.writeFileSync(this.configFile, JSON.stringify(j, null, 2) + "\n", "utf8");
       }
       fs.writeFileSync(marker, "1", "utf8");
@@ -1667,7 +1687,13 @@ export class Backend {
       if (mir) this.mirror().answer(mir.title, { reason: r.reason, text: r.text, error: r.error });
       await finishGroup(r);
       const before = await beforeP;
-      const changes = before ? await this.collectChanges(before, r.runId) : undefined;
+      // 改动摘要只是卡片上的附加信息（全仓 git add -A + 逐文件 diff）：不能让大仓库把它拖成「答完了还在转圈」
+      const changes = before
+        ? await Promise.race([
+            this.collectChanges(before, r.runId).catch(() => undefined),
+            new Promise<undefined>(res => setTimeout(() => res(undefined), 6000)),
+          ])
+        : undefined;
       return {
         reason: r.reason,
         text: r.text,

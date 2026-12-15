@@ -5,7 +5,7 @@ import { describe, expect, it } from "vitest";
 import { Guardrails, approveAll } from "../src/core/guardrails";
 import { ContextManager } from "../src/core/context";
 import { run } from "../src/core/loop";
-import type { HarnessEvent, ModelReply } from "../src/core/types";
+import type { HarnessEvent, ModelReply, Tool } from "../src/core/types";
 import { scriptedModel } from "./helpers/echo-llm";
 import { builtinTools } from "../src/tools/builtin";
 
@@ -174,6 +174,33 @@ describe("agent loop", () => {
     expect(result).toMatchObject({ reason: "final", text: "基于已查内容写出方案" });
     expect(events.filter(e => e.type === "tool_call")).toHaveLength(3);
     expect(events.some(e => e.type === "agent_progress" && (e as any).line?.includes("探索上限"))).toBe(true);
+  });
+
+  it("同一次回复里的多个只读工具并行执行（模型一次发多个 read/search 不再一个个等）", async () => {
+    const slow = (name: string): Tool => ({
+      name,
+      description: name,
+      schema: { safeParse: (v: unknown) => ({ success: true, data: v }) } as any,
+      risk: "read",
+      run: async ({ ms }: any) => {
+        await new Promise(r => setTimeout(r, ms));
+        return `${name} ok`;
+      },
+    });
+    const tools = [slow("slow_a"), slow("slow_b")];
+    const multi: ModelReply = {
+      message: { role: "assistant", content: "" },
+      toolCalls: [
+        { id: "a", name: "slow_a", args: { ms: 150 } },
+        { id: "b", name: "slow_b", args: { ms: 150 } },
+      ],
+    };
+    const t0 = Date.now();
+    const { result } = await go([multi, say("done")], { tools });
+    const ms = Date.now() - t0;
+    expect(result.reason).toBe("final");
+    expect(result.messages.filter(m => m.role === "tool").map(m => m.content)).toEqual(["slow_a ok", "slow_b ok"]);
+    expect(ms).toBeLessThan(270); // 串行会 ≥ 300ms
   });
 
   it("toolBudget：没写出结论时 reason=max_steps，错误说明到了探索上限", async () => {

@@ -80,7 +80,7 @@ export async function runAgent(
   const tools: Tool[] = [...opts.tools];
   const guard = opts.guard ?? new Guardrails();
   const approve = opts.approve ?? denyAll;
-  const context = opts.context ?? new ContextManager({ maxTokens: 24000 }, emit);
+  const context = opts.context ?? new ContextManager({ maxTokens: 48000 }, emit);
   const maxSteps = opts.maxSteps ?? 20;
   /** 0（或负数）= 不限步数：靠超时、中断、探索预算和下面的「重复调用」检测收尾 */
   const unlimited = maxSteps <= 0;
@@ -137,14 +137,14 @@ export async function runAgent(
 
     if (terminal) return finish("final", displayText(reply.message));
 
+    type Planned =
+      | { id: string; kind: "immediate"; output: string }
+      | { id: string; kind: "run"; tool: Tool; args: any };
+    const planned: Planned[] = [];
     for (const call of toolCalls!) {
       if (budget && usedTools >= budget) {
         budgetHit = true;
-        messages.push({
-          role: "tool",
-          toolCallId: call.id,
-          content: "探索预算已用完，本工具未执行。请直接基于已有信息写结论 / 产物。",
-        });
+        planned.push({ id: call.id, kind: "immediate", output: "探索预算已用完，本工具未执行。请直接基于已有信息写结论 / 产物。" });
         continue;
       }
       usedTools++;
@@ -158,39 +158,67 @@ export async function runAgent(
       const n = (callCounts.get(key) ?? 0) + 1;
       callCounts.set(key, n);
       if (n >= REPEAT_LIMIT && !looping) looping = { name: call.name, n };
-      let output: string;
       const tool = byName.get(call.name);
       if (!tool) {
-        output = `错误：未知工具 ${call.name}，可用工具：${[...byName.keys()].join(", ")}`;
-      } else {
-        const parsed = tool.schema.safeParse(call.args);
-        if (!parsed.success) {
-          output = `参数错误：${parsed.error.message}`; // 回填给模型，让它自我纠正
-        } else {
-          let verdict = guard.check(tool, parsed.data);
-          if (verdict.action === "ask") {
-            const ok = await approve({ tool, args: parsed.data, reason: verdict.reason }).catch(() => false);
-            emit({ type: "approval", step, name: tool.name, args: parsed.data, approved: ok });
-            verdict = ok ? { action: "allow" } : { action: "deny", reason: "审批未通过" };
-          }
-          if (verdict.action === "deny") {
-            emit({ type: "tool_blocked", step, name: tool.name, reason: verdict.reason });
-            output = `被护栏拒绝：${verdict.reason}`;
-          } else {
-            emit({ type: "tool_call", step, name: tool.name, args: parsed.data });
-            const t1 = Date.now();
-            output = await tool.run(parsed.data, { signal, root, ask: opts.ask }).catch(e => `工具异常：${e?.message ?? e}`);
-            if (tool.name !== "read_tool_output") output = store.cap(call.id, output, context.maxToolOutput);
-            if (store.used && !byName.has("read_tool_output")) {
-              const t = store.tool();
-              tools.push(t);
-              byName.set(t.name, t);
-            }
-            emit({ type: "tool_result", step, name: tool.name, output, ms: Date.now() - t1 });
-          }
-        }
+        planned.push({ id: call.id, kind: "immediate", output: `错误：未知工具 ${call.name}，可用工具：${[...byName.keys()].join(", ")}` });
+        continue;
       }
-      messages.push({ role: "tool", toolCallId: call.id, content: output.length > context.maxToolOutput + 400 ? truncate(output, context.maxToolOutput) : output });
+      const parsed = tool.schema.safeParse(call.args);
+      if (!parsed.success) {
+        planned.push({ id: call.id, kind: "immediate", output: `参数错误：${parsed.error.message}` }); // 回填给模型，让它自我纠正
+        continue;
+      }
+      let verdict = guard.check(tool, parsed.data);
+      if (verdict.action === "ask") {
+        const ok = await approve({ tool, args: parsed.data, reason: verdict.reason }).catch(() => false);
+        emit({ type: "approval", step, name: tool.name, args: parsed.data, approved: ok });
+        verdict = ok ? { action: "allow" } : { action: "deny", reason: "审批未通过" };
+      }
+      if (verdict.action === "deny") {
+        emit({ type: "tool_blocked", step, name: tool.name, reason: verdict.reason });
+        planned.push({ id: call.id, kind: "immediate", output: `被护栏拒绝：${verdict.reason}` });
+        continue;
+      }
+      emit({ type: "tool_call", step, name: tool.name, args: parsed.data, id: call.id });
+      planned.push({ id: call.id, kind: "run", tool, args: parsed.data });
+    }
+
+    // 同一次回复里的多个「只读」工具并行执行（Flowship / pi-agent-core 的默认做法）：
+    // 模型一次发 2~3 个 read / search / fetch 时不再一个个等；写 / 执行 / 提问仍然串行。
+    const runnable = planned.filter((p): p is Extract<Planned, { kind: "run" }> => p.kind === "run");
+    const canParallel = runnable.length > 1 && runnable.every(p => p.tool.risk === "read" && p.tool.name !== "ask_user");
+    const outputs = new Map<string, string>();
+    const elapsed = new Map<string, number>();
+    if (canParallel) {
+      const t0 = Date.now();
+      const results = await Promise.all(runnable.map(p => p.tool.run(p.args, { signal, root, ask: opts.ask }).catch(e => `工具异常：${e?.message ?? e}`)));
+      runnable.forEach((p, i) => {
+        outputs.set(p.id, results[i]!);
+        elapsed.set(p.id, Date.now() - t0);
+      });
+    } else {
+      for (const p of runnable) {
+        const t1 = Date.now();
+        outputs.set(p.id, await p.tool.run(p.args, { signal, root, ask: opts.ask }).catch(e => `工具异常：${e?.message ?? e}`));
+        elapsed.set(p.id, Date.now() - t1);
+      }
+    }
+
+    for (const p of planned) {
+      let output: string;
+      if (p.kind === "immediate") {
+        output = p.output;
+      } else {
+        output = outputs.get(p.id) ?? "";
+        if (p.tool.name !== "read_tool_output") output = store.cap(p.id, output, context.maxToolOutput);
+        if (store.used && !byName.has("read_tool_output")) {
+          const t = store.tool();
+          tools.push(t);
+          byName.set(t.name, t);
+        }
+        emit({ type: "tool_result", step, name: p.tool.name, output, ms: elapsed.get(p.id) ?? 0, id: p.id });
+      }
+      messages.push({ role: "tool", toolCallId: p.id, content: output.length > context.maxToolOutput + 400 ? truncate(output, context.maxToolOutput) : output });
       if (budget && usedTools >= budget) budgetHit = true;
     }
     if (budgetHit) {
@@ -254,9 +282,9 @@ export async function runAgent(
 
 /** 同一个工具 + 同样参数累计调这么多次，就当卡在循环里 */
 const REPEAT_LIMIT = 15;
-const WRAP_UP = "【步数已用完】这次不能再调用任何工具了。请直接用文字回复：1) 已经完成了什么、查到了什么（给出具体结论 / 文件 / 数据）；2) 还有什么没做完、卡在哪；3) 建议下一步怎么做。用户回复「继续」你就接着做。";
+const WRAP_UP = "【步数已用完】这次不能再调用任何工具了。请直接用文字回复（简明扼要，别贴大段代码 / 原文）：1) 已经完成了什么、查到了什么（给出具体结论 / 文件 / 数据）；2) 还有什么没做完、卡在哪；3) 建议下一步怎么做。用户回复「继续」你就接着做。";
 const BUDGET_WRAP_UP =
-  "【探索预算已用完】这次不能再调用任何工具了。请基于已经查到的信息直接写出完整结论 / 产物；缺的信息写进「待确认」，不要再说还要再查。";
+  "【探索预算已用完】这次不能再调用任何工具了。请基于已经查到的信息直接写出完整结论 / 产物（简明扼要，别贴大段代码 / 原文，一般不超过 400 字）；缺的信息写进「待确认」，不要再说还要再查。";
 
 /** 委托给自带 loop 的外部 Agent。工具由外部 Agent 自己管，harness 提供观测、超时与中断 */
 export async function runDelegate(
@@ -272,9 +300,38 @@ export async function runDelegate(
     .slice(-6)
     .map(m => `${m.role === "user" ? "用户" : "助手"}：${truncate(m.content, 1500)}`)
     .join("\n");
+  // 换模型 / 换 Agent（如切到 Cursor）会新开会话：把上一轮用过的工具、动过的文件 / 命令也带上，不让它从零再摸一遍。
+  // 只取调用记录（不拿工具输出），长度可控。
+  const clue = (() => {
+    const tools = new Map<string, number>();
+    const spots = new Set<string>();
+    for (const m of opts.history ?? []) {
+      for (const c of m.toolCalls ?? []) {
+        tools.set(c.name, (tools.get(c.name) ?? 0) + 1);
+        const a = c.args as Record<string, unknown> | undefined;
+        const p = a?.["path"] ?? a?.["file_path"] ?? a?.["filePath"] ?? a?.["file"];
+        if (typeof p === "string" && p.trim() && spots.size < 40) spots.add(p.trim());
+        const cmd = a?.["command"] ?? a?.["cmd"];
+        if (typeof cmd === "string" && cmd.trim() && spots.size < 40) spots.add(`$ ${cmd.trim().slice(0, 140)}`);
+      }
+    }
+    if (!tools.size) return "";
+    const top = [...tools.entries()]
+      .sort((a, b) => b[1] - a[1])
+      .slice(0, 12)
+      .map(([n, k]) => `${n}×${k}`)
+      .join("、");
+    return [
+      `【上一轮做过的操作】${top}`,
+      spots.size ? `【上一轮动过的位置（需要时复核这些，不要重复全量搜索）】\n${[...spots].map(s => `- ${s}`).join("\n")}` : "",
+    ]
+      .filter(Boolean)
+      .join("\n");
+  })();
   const prompt = [
     opts.system && `【系统要求】${opts.system}`,
     recent && `【此前对话】\n${recent}`,
+    clue && `【上一轮的线索】\n${clue}`,
     `【当前任务】\n${opts.input}`,
     opts.images?.length && `【附带图片（本机文件，可直接查看）】\n${opts.images.join("\n")}`,
   ]

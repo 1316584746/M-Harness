@@ -45,17 +45,39 @@ export interface PluginScope {
   dropped: string[];
 }
 
+/** 一次最多挂几个插件：长文本（群聊上下文 / 任务提示）几乎能命中所有触发词，全挂就是几十个工具、几万 token 的工具定义，每步都重发一遍 */
+export const MAX_PLUGINS_PER_TURN = 2;
+
+/** 命中的触发词个数（去重）+ 插件名本身被点名 */
+function scorePlugin(seg: string, text: string): number {
+  const re = triggerFor(seg);
+  if (!re || !re.test(text)) return 0;
+  const matches = text.match(new RegExp(re.source, "gi")) ?? [];
+  const distinct = new Set(matches.map(m => m.toLowerCase()));
+  const named = seg
+    .split(/[^a-zA-Z0-9]+/)
+    .filter(w => w.length >= 4 && !NOISE.has(w.toLowerCase()))
+    .some(w => new RegExp(w.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"), "i").test(text));
+  return distinct.size + (named ? 100 : 0);
+}
+
 /**
  * 按这一轮的话（加上前面几条用户消息，让「继续」「再看看」这类接话也能沿用）挑出要挂的插件工具。
- * 非插件工具原样保留；一个插件都没提到时，一个插件工具都不挂。
+ * 非插件工具原样保留；一个插件都没提到时，一个插件工具都不挂；命中的插件太多时只挂最相关的几个。
  */
-export function scopePluginTools(tools: Tool[], texts: string[]): PluginScope {
+export function scopePluginTools(tools: Tool[], texts: string[], maxPlugins = MAX_PLUGINS_PER_TURN): PluginScope {
   const text = texts.filter(Boolean).join("\n");
   const segs = [...new Set(tools.map(t => pluginSeg(t.name)).filter((s): s is string => !!s))];
-  const kept = segs.filter(s => {
-    const re = triggerFor(s);
-    return !!re && re.test(text);
-  });
+  const scored = segs.map(s => ({ s, score: scorePlugin(s, text) })).filter(x => x.score > 0);
+  const top = new Set(
+    scored
+      .slice()
+      .sort((a, b) => b.score - a.score)
+      .slice(0, Math.max(1, maxPlugins))
+      .map(x => x.s),
+  );
+  // 输出保持原顺序，调用方 / 测试拿到的 kept 稳定
+  const kept = segs.filter(s => top.has(s));
   const keepSet = new Set(kept);
   return {
     keep: tools.filter(t => {
