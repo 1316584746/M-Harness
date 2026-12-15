@@ -10,6 +10,62 @@ interface ArtifactTurn {
 const PER_STEP = 3500;
 const TOTAL = 9000;
 
+/** 左侧产物展示用的一轮：最新一轮还在跑 / 失败 / 没正文时，继续显示同一步上一次成功的，避免整栏变空白 */
+export function productDisplayRound<T extends { user: { step?: { name: string } }; ai?: { status?: string; text?: string } }>(cur: T | undefined, rounds: T[]): T | undefined {
+  if (!cur?.user.step) return cur;
+  if (cur.ai?.status === "done" && cur.ai.text?.trim()) return cur;
+  const prev = [...rounds].reverse().find(r => r.user.step?.name === cur.user.step!.name && r.ai?.status === "done" && !!r.ai.text?.trim());
+  return prev ?? cur;
+}
+
+/**
+ * 右侧这句话是不是在改当前产物（才绑 step、同步左侧）。
+ * 闲聊、纯提问、明确说不动产物 → false；带改/补/删等动手口令，或点名步骤并要改 → true。
+ */
+export function isProductRevision(text: string, stepName?: string): boolean {
+  const t = text.replace(/\s+/g, " ").trim();
+  if (!t) return false;
+  if (/不(?:用|要|必|用再)?(?:改|动|更新|同步)?(?:左侧)?产物|只是问问|随便问问|别改产物|不要同步|无关闲聊/.test(t)) return false;
+  // 「补充说明 / 解释一下」是提问，不是改稿
+  if (/补充说明|补充解释|解释一下|说明一下|什么意思|怎么理解|为什么这样/.test(t)) return false;
+
+  const edit = /改|补上|补全|更新|删|加上|增加|新增|调整|重写|完善|润色|扩写|精简|同步|覆盖|替换|插入|合并|写进|写到/;
+  if (/改(?:一下)?(?:左侧)?产物|更新产物|同步(?:到)?左侧|覆盖(?:左侧)?产物/.test(t)) return true;
+
+  const name = stepName?.trim();
+  if (name && t.includes(name) && edit.test(t)) return true;
+
+  // 「把第三节改短 / 接口清单补上 / 方案里加上…」这类动手改稿
+  if (/(?:把|将).{0,40}(?:改成|改为|换成|改写|改短|改长|重写|补充|补上|补全|加上|增加|新增|删掉|删除|去掉|移除|调整|完善|润色|扩写|精简)/.test(t)) return true;
+  if (/^(?:请|麻烦|帮我)?(?:改|补上|补全|更新|调整|重写|完善|润色|补充(?!说明|解释)|加上|删掉|去掉|删除)/.test(t)) return true;
+  if (/(?:方案|分析|产物|文档|章节|一节|部分|清单|列表)(?:里|中|内)?.{0,20}(?:加|补|改|删|更新|写)/.test(t)) return true;
+  if (/(?:加|补|改|删|更新|写).{0,20}(?:方案|分析|产物|文档|章节|清单|列表)/.test(t)) return true;
+  return false;
+}
+
+/**
+ * 右侧自由追问绑到某步产物时，附带给 AI 的附加说明（不进对话记录）：
+ * 带上左侧当前正文，并要求最后仍交一份完整产物以便覆盖左边。
+ */
+export function productRevisionExtra(stepName: string, prevText: string | undefined): string {
+  const parts: string[] = [];
+  const prev = prevText?.trim();
+  if (prev) {
+    const body = prev.length > 20000 ? `${prev.slice(0, 20000)}\n…（已截断）` : prev;
+    parts.push(
+      [
+        `【这一步已有的产物】「${stepName}」当前左侧显示的是下面这份。请按用户新的指令在它基础上修改；`,
+        "最后仍然输出一份完整的最新产物（会同步覆盖左边「产物」栏，不会另存一份）。已有内容里能直接用的结论不要重新查。",
+        "---",
+        body,
+        "---",
+      ].join("\n"),
+    );
+  }
+  parts.push(`【产物要求】这一轮的最后一条回复会同步到左边「${stepName}」产物栏。必须输出完整正文，不要只回复「已改好」或几条要点。`);
+  return parts.join("\n\n");
+}
+
 /**
  * 群里的人问「这个需求怎么做 / 会影响哪些服务 / 方案是什么」，答案多半就在已经做出来的业务分析和方案设计里。
  * 没有跑过任何步骤（没有产物）返回空串；跑到一半的、失败的、被中断的不算。

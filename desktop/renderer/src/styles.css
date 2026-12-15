@@ -2235,7 +2235,37 @@ input[type="checkbox"] {
   background: var(--surface-3);
   color: var(--text-2);
 }
-.session:hover .session-del {
+.session-actions {
+  display: none;
+  position: absolute;
+  right: 4px;
+  top: 50%;
+  transform: translateY(-50%);
+  gap: 2px;
+  align-items: center;
+}
+.session-act {
+  display: inline-flex;
+  width: 22px;
+  height: 22px;
+  border: 0;
+  border-radius: 6px;
+  align-items: center;
+  justify-content: center;
+  background: var(--surface-3);
+  color: var(--text-2);
+  cursor: pointer;
+}
+.session-act:hover {
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+.session-act.danger:hover {
+  background: var(--bad-soft);
+  color: var(--bad);
+}
+.session:hover .session-del,
+.session:hover .session-actions {
   display: inline-flex;
 }
 .session:hover .session-time,
@@ -2245,6 +2275,16 @@ input[type="checkbox"] {
 .session-del:hover {
   background: var(--bad-soft);
   color: var(--bad);
+}
+.session.pinned > svg:first-child,
+.session.pinned > .session-ico {
+  color: var(--accent);
+}
+.sess-group-head.static {
+  cursor: default;
+}
+.sess-group-head.static:hover {
+  background: transparent;
 }
 .nav-tools {
   border-top: 1px solid var(--border);
@@ -5337,11 +5377,16 @@ span.px-pill {
 .task-item-sub .ph.broken {
   color: var(--bad);
 }
+.task-item-sub .ph.suspended {
+  color: var(--text-3);
+}
 .task-item-sub .ph.done {
   color: var(--ok);
 }
-.task-item:hover .session-del {
+.task-item:hover .session-del,
+.task-item:hover .session-actions {
   top: 6px;
+  transform: none;
 }
 .task-item.flash {
   animation: task-flash 2.2s ease-out;

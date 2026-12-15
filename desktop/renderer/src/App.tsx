@@ -12,8 +12,9 @@ import { PluginView } from "./components/PluginView";
 import type { UiPlugin } from "../../shared/pluginhost";
 import type { ConnKind } from "../../shared/connections";
 import { UpdateDialog } from "./components/UpdateDialog";
-import { isRunning, useChatStore } from "./lib/chatStore";
-import { PHASE_TEXT, TIME_GROUPS, taskPhase, timeGroup, useTaskStore, type Task, type TaskSeed } from "./lib/taskStore";
+import { isRunning, useChatStore, type Session } from "./lib/chatStore";
+import { splitSessionNav } from "./lib/navList";
+import { PHASE_TEXT, TIME_GROUPS, splitTaskNav, taskPhase, timeGroup, useTaskStore, type Task, type TaskSeed } from "./lib/taskStore";
 import { Automations } from "./pages/Automations";
 import { Defects } from "./pages/Defects";
 import { useDefects } from "./lib/defects";
@@ -313,16 +314,20 @@ function Shell({ state, refresh }: { state: AppState; refresh: () => void }) {
 
   const sessions = [...store.sessions].sort((a, b) => b.updated - a.updated);
   const defaultWs = state.workspace;
+  const { pinned: pinnedChats, suspended: suspendedChats } = useMemo(() => splitSessionNav(sessions), [sessions]);
   const groups = useMemo(() => {
-    const m = new Map<string, typeof sessions>();
+    // 工作区分组里不放已置顶 / 已挂起的（它们各自有单独分组）
+    const skip = new Set([...pinnedChats, ...suspendedChats].map(s => s.id));
+    const m = new Map<string, Session[]>();
     for (const s of sessions) {
+      if (skip.has(s.id)) continue;
       const k = s.workspace ?? defaultWs;
       m.set(k, [...(m.get(k) ?? []), s]);
     }
     return [...m.entries()]
       .map(([ws, list]) => ({ ws, list, latest: Math.max(0, ...list.map(x => x.updated)) }))
       .sort((x, y) => y.latest - x.latest);
-  }, [sessions, defaultWs]);
+  }, [sessions, defaultWs, pinnedChats, suspendedChats]);
   const [prefill, setPrefill] = useState<{ text: string; n: number } | null>(null);
   const openChat = (opt?: { workspace?: string; prompt?: string }) => {
     store.newChat(opt?.workspace);
@@ -367,10 +372,15 @@ function Shell({ state, refresh }: { state: AppState; refresh: () => void }) {
   };
   const sessionOf = (t: Task) => taskChat.sessions.find(s => s.id === t.sessionId);
   const taskTime = (t: Task) => Math.max(t.updated, sessionOf(t)?.updated ?? 0);
-  const openTasks = tasks.tasks.filter(t => !t.done);
-  const doneTasks = tasks.tasks.filter(t => t.done);
+  const { pinned: pinnedTasks, open: openTasks, suspended: suspendedTasks, done: doneTasks } = useMemo(() => splitTaskNav(tasks.tasks), [tasks.tasks]);
   const taskedKeys = useMemo(() => new Set(tasks.tasks.map(t => t.source + t.itemId)), [tasks.tasks]);
   const [doneOpen, setDoneOpen] = useState(false);
+  const [suspendedOpen, setSuspendedOpen] = useState(true);
+  const [chatSuspendedOpen, setChatSuspendedOpen] = useState(true);
+  const toggleTaskPin = (t: Task) => tasks.quiet(t.id, t.pinned ? { pinned: false, pinnedAt: undefined } : { pinned: true, pinnedAt: Date.now() });
+  const toggleTaskSuspend = (t: Task) => tasks.quiet(t.id, { suspended: !t.suspended });
+  const toggleChatPin = (s: Session) => store.patch(s.id, s.pinned ? { pinned: false, pinnedAt: undefined } : { pinned: true, pinnedAt: Date.now() });
+  const toggleChatSuspend = (s: Session) => store.patch(s.id, { suspended: !s.suspended });
   /** 侧边栏：对话页只放对话；工作台 / 任务页只在有任务时才出现，而且只放任务。两边互不混 */
   const onChat = tab === "chat";
   const showNav = onChat || ((tab === "workbench" || tab === "task") && tasks.tasks.length > 0);
@@ -389,6 +399,117 @@ function Shell({ state, refresh }: { state: AppState; refresh: () => void }) {
     return () => window.removeEventListener("keydown", h);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [tab]);
+
+  const renderTaskItem = (t: Task, o?: { pinned?: boolean; suspended?: boolean }) => {
+    const ph = taskPhase(t, sessionOf(t));
+    return (
+      <div
+        key={t.id}
+        data-testid="task-item"
+        data-phase={o?.suspended ? "suspended" : ph}
+        className={`session task-item ${tab === "task" && activeTask === t.id ? "active" : ""} ${flash?.id === t.id ? "flash" : ""} ${o?.pinned ? "pinned" : ""}`}
+        title={t.title}
+        ref={el => {
+          if (flash?.id === t.id) el?.scrollIntoView({ block: "nearest" });
+        }}
+        onClick={() => openTask(t.id)}
+      >
+        {ph === "running" ? <span className="spinner session-ico" /> : o?.pinned ? <Icon name="pin" size={14} /> : o?.suspended ? <Icon name="pause" size={14} /> : <Icon name="list" size={14} />}
+        <span className="task-item-main">
+          <span className="session-title">{t.title}</span>
+          <span className="task-item-sub">
+            {SOURCE_TEXT[t.source]}
+            {o?.suspended ? <em className="ph suspended">挂起{ph === "broken" ? " · 已中断" : ""}</em> : <em className={`ph ${ph}`}>{PHASE_TEXT[ph]}</em>}
+          </span>
+        </span>
+        <span className="session-actions">
+          <button
+            className="session-act"
+            title={t.pinned ? "取消置顶" : "置顶"}
+            data-testid="task-pin"
+            onClick={e => {
+              e.stopPropagation();
+              toggleTaskPin(t);
+            }}
+          >
+            <Icon name="pin" size={12} />
+          </button>
+          <button
+            className="session-act"
+            title={t.suspended ? "恢复（取消挂起）" : "挂起（先放一边，以后再继续）"}
+            data-testid="task-suspend"
+            onClick={e => {
+              e.stopPropagation();
+              toggleTaskSuspend(t);
+            }}
+          >
+            <Icon name={t.suspended ? "play" : "pause"} size={12} />
+          </button>
+          <button
+            className="session-act danger"
+            title="放弃任务"
+            onClick={e => {
+              e.stopPropagation();
+              removeTask(t.id);
+            }}
+          >
+            <Icon name="x" size={13} />
+          </button>
+        </span>
+      </div>
+    );
+  };
+
+  const renderChatItem = (s: Session, o?: { pinned?: boolean; suspended?: boolean }) => (
+    <div
+      key={s.id}
+      data-testid="session-item"
+      className={`session ${tab === "chat" && store.activeId === s.id ? "active" : ""} ${o?.pinned ? "pinned" : ""} ${o?.suspended ? "suspended" : ""}`}
+      onClick={() => {
+        store.setActiveId(s.id);
+        setTab("chat");
+      }}
+    >
+      {isRunning(s) ? <span className="spinner session-ico" /> : o?.pinned ? <Icon name="pin" size={14} /> : o?.suspended ? <Icon name="pause" size={14} /> : <Icon name="chat" size={14} />}
+      <span className="session-title">{s.title}</span>
+      {!o?.suspended && <span className="session-time">{ago(s.updated)}</span>}
+      {o?.suspended && <span className="session-time">挂起</span>}
+      <span className="session-actions">
+        <button
+          className="session-act"
+          title={s.pinned ? "取消置顶" : "置顶"}
+          data-testid="session-pin"
+          onClick={e => {
+            e.stopPropagation();
+            toggleChatPin(s);
+          }}
+        >
+          <Icon name="pin" size={12} />
+        </button>
+        <button
+          className="session-act"
+          title={s.suspended ? "恢复（取消挂起）" : "挂起（先放一边，以后再继续）"}
+          data-testid="session-suspend"
+          onClick={e => {
+            e.stopPropagation();
+            toggleChatSuspend(s);
+          }}
+        >
+          <Icon name={s.suspended ? "play" : "pause"} size={12} />
+        </button>
+        <button
+          className="session-act danger"
+          title="删除"
+          onClick={e => {
+            e.stopPropagation();
+            store.remove(s.id);
+          }}
+        >
+          <Icon name="x" size={13} />
+        </button>
+      </span>
+    </div>
+  );
 
   /** 底部 Dock：只放主要页面和设置；助手 / 缺陷 / 自动化 / 回放 / 主题这些小工具收在底部状态栏右侧 */
   const dockGroups: DockItem[][] = [
@@ -529,54 +650,34 @@ function Shell({ state, refresh }: { state: AppState; refresh: () => void }) {
               </button>
             )}
             <div className="session-list" data-testid="session-list">
-              {!navCollapsed && !onChat && (openTasks.length > 0 || doneTasks.length > 0) && (
+              {!navCollapsed && !onChat && (pinnedTasks.length > 0 || openTasks.length > 0 || suspendedTasks.length > 0 || doneTasks.length > 0) && (
                 <div className="task-nav" data-testid="task-nav">
                   <div className="task-nav-title">进行中的任务</div>
-                  {!openTasks.length && <div className="session-empty">没有进行中的任务</div>}
+                  {!pinnedTasks.length && !openTasks.length && <div className="session-empty">没有进行中的任务</div>}
+                  {pinnedTasks.length > 0 && (
+                    <div className="task-group" data-testid="task-pinned">
+                      <div className="task-group-name">置顶</div>
+                      {pinnedTasks.map(t => renderTaskItem(t, { pinned: true }))}
+                    </div>
+                  )}
                   {TIME_GROUPS.map(g => {
                     const list = openTasks.filter(t => timeGroup(taskTime(t)) === g).sort((a, b) => taskTime(b) - taskTime(a));
                     if (!list.length) return null;
                     return (
                       <div key={g} className="task-group">
                         <div className="task-group-name">{g}</div>
-                        {list.map(t => {
-                          const ph = taskPhase(t, sessionOf(t));
-                          return (
-                            <div
-                              key={t.id}
-                              data-testid="task-item"
-                              data-phase={ph}
-                              className={`session task-item ${tab === "task" && activeTask === t.id ? "active" : ""} ${flash?.id === t.id ? "flash" : ""}`}
-                              title={t.title}
-                              ref={el => {
-                                if (flash?.id === t.id) el?.scrollIntoView({ block: "nearest" });
-                              }}
-                              onClick={() => openTask(t.id)}
-                            >
-                              {ph === "running" ? <span className="spinner session-ico" /> : <Icon name="list" size={14} />}
-                              <span className="task-item-main">
-                                <span className="session-title">{t.title}</span>
-                                <span className="task-item-sub">
-                                  {SOURCE_TEXT[t.source]}
-                                  <em className={`ph ${ph}`}>{PHASE_TEXT[ph]}</em>
-                                </span>
-                              </span>
-                              <button
-                                className="session-del"
-                                title="放弃任务"
-                                onClick={e => {
-                                  e.stopPropagation();
-                                  removeTask(t.id);
-                                }}
-                              >
-                                <Icon name="x" size={13} />
-                              </button>
-                            </div>
-                          );
-                        })}
+                        {list.map(t => renderTaskItem(t))}
                       </div>
                     );
                   })}
+                  {suspendedTasks.length > 0 && (
+                    <div className="task-group" data-testid="task-suspended">
+                      <div className="task-group-name clickable" data-testid="task-suspended-head" onClick={() => setSuspendedOpen(o => !o)}>
+                        <Icon name={suspendedOpen ? "down" : "right"} size={11} /> 挂起 · {suspendedTasks.length}
+                      </div>
+                      {suspendedOpen && suspendedTasks.map(t => renderTaskItem(t, { suspended: true }))}
+                    </div>
+                  )}
                   {doneTasks.length > 0 && (
                     <div className="task-group">
                       <div className="task-group-name clickable" data-testid="task-done-head" onClick={() => setDoneOpen(o => !o)}>
@@ -595,7 +696,16 @@ function Shell({ state, refresh }: { state: AppState; refresh: () => void }) {
                   )}
                 </div>
               )}
-              {onChat && !groups.length && <div className="session-empty">还没有对话</div>}
+              {onChat && !pinnedChats.length && !groups.length && !suspendedChats.length && <div className="session-empty">还没有对话</div>}
+              {onChat && pinnedChats.length > 0 && (
+                <div className="sess-group" data-testid="session-pinned">
+                  <div className="sess-group-head static">
+                    <Icon name="pin" size={12} />
+                    <span className="sess-group-name">置顶</span>
+                  </div>
+                  {pinnedChats.map(s => renderChatItem(s, { pinned: true }))}
+                </div>
+              )}
               {(onChat ? groups : []).map(g => {
                 const open = !collapsedGroups.includes(g.ws);
                 return (
@@ -609,8 +719,9 @@ function Shell({ state, refresh }: { state: AppState; refresh: () => void }) {
                         title="删除这个工作区下的所有对话（不会删除文件夹本身）"
                         onClick={e => {
                           e.stopPropagation();
-                          if (!window.confirm(`删除「${baseName(g.ws)}」下的 ${g.list.length} 个对话？\n\n只删对话记录，文件夹和里面的文件不会动。`)) return;
-                          for (const s of g.list) store.remove(s.id);
+                          const all = store.sessions.filter(s => (s.workspace ?? defaultWs) === g.ws);
+                          if (!window.confirm(`删除「${baseName(g.ws)}」下的 ${all.length} 个对话？\n\n只删对话记录，文件夹和里面的文件不会动。`)) return;
+                          for (const s of all) store.remove(s.id);
                         }}
                       >
                         <Icon name="trash" size={13} />
@@ -627,49 +738,30 @@ function Shell({ state, refresh }: { state: AppState; refresh: () => void }) {
                         <Icon name="plus" size={13} />
                       </button>
                     </div>
-                    {open && (
-                      <>
-                        {g.list.map(s => (
-                          <div
-                            key={s.id}
-                            data-testid="session-item"
-                            className={`session ${tab === "chat" && store.activeId === s.id ? "active" : ""}`}
-                            onClick={() => {
-                              store.setActiveId(s.id);
-                              setTab("chat");
-                            }}
-                          >
-                            {isRunning(s) ? <span className="spinner session-ico" /> : <Icon name="chat" size={14} />}
-                            <span className="session-title">{s.title}</span>
-                            <span className="session-time">{ago(s.updated)}</span>
-                            <button
-                              className="session-del"
-                              title="删除"
-                              onClick={e => {
-                                e.stopPropagation();
-                                store.remove(s.id);
-                              }}
-                            >
-                              <Icon name="x" size={13} />
-                            </button>
-                          </div>
-                        ))}
-                      </>
-                    )}
+                    {open && g.list.map(s => renderChatItem(s))}
                   </div>
                 );
               })}
+              {onChat && suspendedChats.length > 0 && (
+                <div className="sess-group" data-testid="session-suspended">
+                  <div className="sess-group-head" data-testid="session-suspended-head" onClick={() => setChatSuspendedOpen(o => !o)}>
+                    <Icon name={chatSuspendedOpen ? "down" : "right"} size={12} />
+                    <span className="sess-group-name">挂起 · {suspendedChats.length}</span>
+                  </div>
+                  {chatSuspendedOpen && suspendedChats.map(s => renderChatItem(s, { suspended: true }))}
+                </div>
+              )}
             </div>
             {/* 折叠时每个对话缩成一个圆形小图标（取标题第一个字），悬停看标题 */}
             {navCollapsed && (
               <div className="session-chips">
-                {(onChat ? [] : openTasks.slice(0, 8)).map(t => (
+                {(onChat ? [] : [...pinnedTasks, ...openTasks].slice(0, 8)).map(t => (
                   <button key={t.id} className={`session-chip task ${tab === "task" && activeTask === t.id ? "active" : ""}`} data-testid="task-chip" title={`任务：${t.title}`} onClick={() => openTask(t.id)}>
                     {Array.from(t.title.replace(/^[【\[\s]+/, ""))[0] ?? "任"}
                     {taskPhase(t, sessionOf(t)) === "running" && <span className="tb-dot" />}
                   </button>
                 ))}
-                {(onChat ? sessions : []).slice(0, 14).map(s => (
+                {(onChat ? [...pinnedChats, ...sessions.filter(s => !s.suspended && !s.pinned)] : []).slice(0, 14).map(s => (
                   <button
                     key={s.id}
                     className={`session-chip ${tab === "chat" && store.activeId === s.id ? "active" : ""}`}

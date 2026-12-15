@@ -28,6 +28,7 @@ import { useStickBottom } from "../lib/useStickBottom";
 import { parseGroupTag } from "../../../../src/channels/group-task";
 import { isRunning, type ChatStore, type StepRef, type Turn } from "../lib/chatStore";
 import { blockedSteps, branchNote, composeStep, visibleSteps } from "../lib/actionSteps";
+import { isProductRevision, productDisplayRound, productRevisionExtra } from "../lib/taskArtifacts";
 import { verifyAdvance } from "../lib/advance";
 import { ChangesCard } from "../components/ChangesCard";
 import { parseCfg } from "../lib/configEdit";
@@ -151,8 +152,7 @@ export function TaskPage({
     return out;
   }, [turns]);
   // 产物按「步骤」分开放：业务分析、方案设计、进行开发……（自定义动作也一样）各一份，互不覆盖；
-  // 同一步骤跑了多次，显示最新一次。只有从「推进任务」点动作发出的轮次才有产物；
-  // 自由输入（随口问、追问）没有产物，回复只在右侧事件流里，不会进左边，也不会覆盖任何动作的产物
+  // 同一步骤跑了多次，显示最新一次。推进动作、以及绑到该步的右侧追问，都会更新对应产物。
   // 同名的动作（比如内置「方案设计」和自己建的「方案设计」）算同一份产物：后跑的覆盖前面的，不另开标签
   const stepKey = (r: { user: Turn }) => r.user.step?.name ?? "";
   const stepTabs = useMemo(() => {
@@ -167,6 +167,8 @@ export function TaskPage({
   const lastStep = [...rounds].reverse().find(r => r.user.step);
   const activeKey = selRound ? stepKey(selRound) : (tabKey ?? (lastStep ? stepKey(lastStep) : ""));
   const cur = selRound ?? stepTabs.find(t => t.key === activeKey)?.round ?? lastStep;
+  /** 左侧当前产物对应的步骤：右侧自由追问默认绑到它，改完同步覆盖左边 */
+  const activeProductStep = cur?.user.step;
   // 发起新一轮时自动切到最新一轮
   const nRounds = rounds.length;
   useEffect(() => (setSel(null), setTabKey(null)), [nRounds, task.id]);
@@ -381,8 +383,7 @@ export function TaskPage({
   }, [input]);
   const pics = useImageAttach();
   const pasted = usePasteText();
-  const send = (override?: string, o?: { fresh?: boolean; step?: StepRef; extra?: string }) => {
-    const { extra, ...opts } = o ?? {};
+  const send = (override?: string, o?: { fresh?: boolean; step?: StepRef; extra?: string; revise?: boolean }) => {
     const imgs = override === undefined ? pics.images : [];
     const pst = override === undefined ? pasted.pastes : [];
     const raw = override ?? input;
@@ -397,14 +398,24 @@ export function TaskPage({
       advRef.current = null; // 用户中途发了新消息：之前登记的自动推进作废
       setAdvNote("");
     }
-    const need = turns.length === 0 || task.ctxSent !== sigOf(task) || !!opts.fresh;
+    // 推进 / 续跑已带 step；右侧只有「改产物」类追问才绑当前产物（revise）同步左侧，闲聊 / 纯提问不影响产物
+    const revise = o?.revise ?? (override === undefined && !!activeProductStep && !o?.step && isProductRevision(text, activeProductStep.name));
+    const step = o?.step ?? (revise ? activeProductStep : undefined);
+    let extra = o?.extra;
+    if (!extra && revise && step) {
+      const prev = [...rounds].reverse().find(r => r.user.step?.name === step.name && r.ai?.status === "done" && r.ai.text);
+      extra = productRevisionExtra(step.name, prev?.ai?.text);
+    }
+    const opts = { ...(o ?? {}), ...(step ? { step } : {}), ...(revise ? { revise: true } : {}), ...(extra ? { extra } : {}) };
+    const { extra: runExtra, ...sendOpts } = opts;
+    const need = turns.length === 0 || task.ctxSent !== sigOf(task) || !!sendOpts.fresh;
     const base = need ? `${preamble(task, repos, state.larkBound)}\n\n${text}` : undefined;
     // extra：只发给 AI、不存进对话记录的附加内容（比如这一步已有的产物）
-    const runInput = extra ? `${base ?? text}\n\n${extra}` : base;
+    const runInput = runExtra ? `${base ?? text}\n\n${runExtra}` : base;
     // AI 还在运行：先排队，这一轮结束后自动发
     // 一律带上这个任务自己的对话 id：不依赖「当前打开的是哪个对话」，切换任务时不会发到别人的对话里
-    if (running) chat.enqueue(text, onChanged, runInput, imgs, opts.step, pst, task.sessionId);
-    else void chat.send(text, onChanged, runInput, { ...opts, sid: task.sessionId, ...(imgs.length ? { images: imgs } : {}), ...(pst.length ? { pastes: pst } : {}) });
+    if (running) chat.enqueue(text, onChanged, runInput, imgs, sendOpts.step, pst, task.sessionId, !!sendOpts.revise);
+    else void chat.send(text, onChanged, runInput, { ...sendOpts, sid: task.sessionId, ...(imgs.length ? { images: imgs } : {}), ...(pst.length ? { pastes: pst } : {}) });
     tasks.update(task.id, { ctxSent: sigOf(task) });
   };
   /** 推进到下一步。「进行开发」先基于基线分支把开发分支（feature-需求名称-日期）建好、切过去，再让 AI 开工 */
@@ -452,7 +463,8 @@ export function TaskPage({
     const v = verifyAdvance({
       action: m.action,
       userWords: m.userWords,
-      userTexts: turnsRef.current.filter(t => t.role === "user" && !t.step).map(t => t.text),
+      // 推进按钮套出来的模板带 step 且无 revise；用户自己打的字（含绑产物的追问）都算授权原话
+      userTexts: turnsRef.current.filter(t => t.role === "user" && (!t.step || t.revise)).map(t => t.text),
       stepIds: all.map(a => a.id),
       blocked,
       chain: chainRef.current,
@@ -479,7 +491,15 @@ export function TaskPage({
       digest || "（上次没有留下可用的进度，只能重新开始，但请更快地定位，不要整仓遍历。）",
     ].join("\n");
     const up = r.user.step ? upstreamBlock(rounds, r.user.step.id, r.user.step.name) : undefined;
-    void chat.send(r.user.text, onChanged, `${preamble(task, repos, state.larkBound)}\n\n${r.user.text}${up ? `\n\n${up}` : ""}\n\n${note}`, { sid: task.sessionId, ...(r.user.images?.length ? { images: r.user.images } : {}), ...(r.user.pastes?.length ? { pastes: r.user.pastes } : {}), ...(r.user.step ? { step: r.user.step } : {}) });
+    // 追问同步产物：续跑时仍带上左侧已有正文，避免只续工具过程却丢了完整产物要求
+    const revExtra = r.user.revise && r.user.step
+      ? productRevisionExtra(
+          r.user.step.name,
+          [...rounds].reverse().find(x => x.user.step?.name === r.user.step!.name && x.ai?.status === "done" && x.ai.text)?.ai?.text,
+        )
+      : undefined;
+    const body = [preamble(task, repos, state.larkBound), r.user.text, up, revExtra, note].filter(Boolean).join("\n\n");
+    void chat.send(r.user.text, onChanged, body, { sid: task.sessionId, ...(r.user.images?.length ? { images: r.user.images } : {}), ...(r.user.pastes?.length ? { pastes: r.user.pastes } : {}), ...(r.user.step ? { step: r.user.step } : {}), ...(r.user.revise ? { revise: true } : {}) });
     tasks.update(task.id, { ctxSent: sigOf(task) });
   };
   const attach = async (kind: "file" | "folder") => {
@@ -498,6 +518,9 @@ export function TaskPage({
   useEffect(() => setConfirmDrop(false), [task.id]);
 
   const view = useMemo(() => (cur?.ai ? buildRunView(cur.ai.events, cur.ai.times?.length === cur.ai.events.length ? cur.ai.times : undefined) : null), [cur?.ai?.events, cur?.ai?.times]);
+  // 追问 / 重跑还在跑或失败时，左边继续显示上一次成功的产物，避免整栏空白
+  const shown = useMemo(() => productDisplayRound(cur, rounds), [cur, rounds]);
+  const updating = !!(cur && shown && cur !== shown && cur.ai?.status === "running");
   const picked = task.repos.map(n => repos.find(r => r.name === n) ?? ({ name: n, path: "", status: { exists: false, changed: 0, ahead: 0, behind: 0 } } as RepoInfo));
   const stepVars = { taskTitle: task.title, taskId: task.id, repoPath: picked.find(r => r.path)?.path ?? "未关联仓库" };
   const free = repos.filter(r => !task.repos.includes(r.name));
@@ -711,27 +734,28 @@ export function TaskPage({
               <div className="out-tabs">
                 <span className="out-title">
                   <Icon name="file" size={13} /> 产物
-                  <em>#{cur.n}</em>
+                  <em>#{shown?.n ?? cur.n}</em>
+                  {updating && <em className="muted">更新中…</em>}
                 </span>
                 <span className="spacer" />
-                {cur.ai?.text && cur.ai.status === "done" && (
-                  <button className="btn sm ghost" onClick={() => void navigator.clipboard.writeText(cur.ai!.text)}>
+                {shown?.ai?.text && shown.ai.status === "done" && (
+                  <button className="btn sm ghost" onClick={() => void navigator.clipboard.writeText(shown.ai!.text)}>
                     <Icon name="copy" size={13} /> 复制
                   </button>
                 )}
-                {cur.ai?.traceFile && (
-                  <button className="btn sm ghost" onClick={() => void api.openPath(cur.ai!.traceFile!)}>
+                {(cur.ai?.traceFile || shown?.ai?.traceFile) && (
+                  <button className="btn sm ghost" onClick={() => void api.openPath((cur.ai?.traceFile || shown?.ai?.traceFile)!)}>
                     trace
                   </button>
                 )}
               </div>
               {/* 左边只放阶段产物（比如方案设计生成后的内容）；思考、工具调用这些过程在右侧事件流里 */}
               <div className="out-body" data-testid="out-body">
-                {cur.ai && (cur.ai.status === "error" || cur.ai.status === "aborted") ? (
-                  // 失败 / 中断的提示和「继续」按钮只在右侧事件流里显示，左边不重复
+                {shown?.ai?.text && (shown.ai.status === "done" || updating) ? (
+                  <Markdown text={repairFlatMarkdown(shown.ai.text)} />
+                ) : cur.ai && (cur.ai.status === "error" || cur.ai.status === "aborted") ? (
+                  // 失败 / 中断且没有可回退的旧产物：提示见右侧；有旧产物时上面分支已显示
                   <div className="out-empty">这一轮没有产出，详情见右侧事件流</div>
-                ) : cur.ai?.text ? (
-                  <Markdown text={repairFlatMarkdown(cur.ai.text)} />
                 ) : cur.ai?.status === "running" ? null : (
                   <div className="out-empty">这一轮还没有产出</div>
                 )}
@@ -745,7 +769,7 @@ export function TaskPage({
               <h2>{short(task.title, 40)}</h2>
               <p className="muted">
                 {task.repos.length ? "" : "先在上方关联这个需求要改的代码仓库，"}
-                点上方「推进任务」选一步（业务分析、方案设计……），那一步的产物会放在这里；右侧自由对话只在事件流里回复，不会生成产物。
+                点上方「推进任务」选一步（业务分析、方案设计……），那一步的产物会放在这里；右侧只有说改/补/删产物时才会同步左侧，闲聊不影响。
               </p>
             </div>
           )}
@@ -808,9 +832,9 @@ export function TaskPage({
                   >
                     <span className={`flow-who${grp ? " grp" : ""}`} title={grp ? "这条是飞书需求群里 @ 机器人问的" : undefined} data-testid={grp ? "flow-group-who" : undefined}>{grp ? `群 · ${grp.who}` : "我"}</span>
                     {r.user.step && <span className="flow-step">{r.user.step.name}</span>}
-                    {r.user.step
+                    {r.user.step && !r.user.revise
                       ? (() => {
-                          // 动作发出去的是一大段提示词，事件流里不贴原文，只写做什么；上一轮没跑完又原样发一次的就是「继续」
+                          // 推进动作发出去的是一大段提示词，事件流里不贴原文，只写做什么；上一轮没跑完又原样发一次的就是「继续」
                           const prev = rounds[r.n - 2];
                           const again = !!prev && prev.user.step?.id === r.user.step!.id && prev.user.text === r.user.text && prev.ai?.status !== "done";
                           return `${again ? "继续" : "执行"}「${r.user.step!.name}」`;
@@ -823,7 +847,7 @@ export function TaskPage({
                   {r.ai && (
                     <div className="flow-proc" data-testid="flow-proc">
                       <FlowTranscript events={r.ai.events} times={r.ai.times?.length === r.ai.events.length ? r.ai.times : undefined} startedAt={r.ai.startedAt} running={st === "running"} brief={!!r.user.step} />
-                      {/* 自由对话：事件流若仍没有主文，用落盘 text 兜底（含从思考抽出的结论） */}
+                      {/* 自由对话（无 step）：事件流若仍没有主文，用落盘 text 兜底。追问同步产物走 brief，正文在左侧，这里不重复贴 */}
                       {!r.user.step && st === "done" && r.ai.text?.trim() && !flowHasSay(r.ai.events) && (
                         <div className="ft-say" data-testid="flow-say-fallback">
                           <Markdown text={repairFlatMarkdown(r.ai.text)} />
@@ -878,7 +902,15 @@ export function TaskPage({
                 rows={2}
                 style={{ height: taH, maxHeight: "45vh" }}
                 value={input}
-                placeholder={running ? "运行中…回车排队，这一轮结束后自动发送；也可点右下角停止" : slash.hasPick ? "补充这次的具体指令，然后发送（Enter）" : "想改、想问、输入 / 选动作或技能，也可拖入文件或粘贴图片（Enter 发送，Shift+Enter 换行）"}
+                placeholder={
+                  running
+                    ? "运行中…回车排队，这一轮结束后自动发送；也可点右下角停止"
+                    : slash.hasPick
+                      ? "补充这次的具体指令，然后发送（Enter）"
+                      : activeProductStep
+                        ? `问「${activeProductStep.name}」或说「把…改成/补上…」——只有改产物才会同步左侧`
+                        : "想改、想问、输入 / 选动作或技能，也可拖入文件或粘贴图片（Enter 发送，Shift+Enter 换行）"
+                }
                 onChange={e => setInput(e.target.value)}
                 onPaste={e => {
                   pasted.onPaste(e);

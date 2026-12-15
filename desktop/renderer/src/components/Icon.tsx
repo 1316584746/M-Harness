@@ -143,6 +143,15 @@ const P: Record<string, ReactNode> = {
   undo: <path d="M9 14L4 9l5-5M4 9h10a6 6 0 0 1 0 12h-3" />,
   filter: <path d="M4 5h16l-6.2 7.4V19l-3.6-1.8v-4.8L4 5z" />,
   sort: <path d="M8 4v16M4.5 16.5L8 20l3.5-3.5M16 20V4M12.5 7.5L16 4l3.5 3.5" />,
+  /** 侧边栏置顶 */
+  pin: <path d="M12 17v5M9 3l.8 5.2L6 11v2h12v-2l-3.8-2.8L15 3H9z" />,
+  /** 侧边栏挂起（先放一边，以后再恢复） */
+  pause: (
+    <>
+      <rect x="7" y="5" width="3.5" height="14" rx="1" fill="currentColor" stroke="none" />
+      <rect x="13.5" y="5" width="3.5" height="14" rx="1" fill="currentColor" stroke="none" />
+    </>
+  ),
   save: <path d="M5 4h11l3 3v13H5zM8 4v5h7V4M8 20v-6h8v6" />,
   bot: (
     <>

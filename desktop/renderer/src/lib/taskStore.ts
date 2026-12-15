@@ -62,6 +62,12 @@ export interface Task {
   /** 用来放对话的会话 id */
   sessionId: string;
   done?: boolean;
+  /** 侧边栏置顶：出现在「置顶」分组，不按今天/昨天排 */
+  pinned?: boolean;
+  /** 置顶时间（同为置顶时越新越靠前） */
+  pinnedAt?: number;
+  /** 挂起：突然中断或暂时放一边，进「挂起」分组，以后再恢复 */
+  suspended?: boolean;
   created: number;
   updated: number;
 }
@@ -90,6 +96,8 @@ export function taskPhase(t: Task, s?: Session | null): TaskPhase {
   const last = s.turns.at(-1);
   return last?.status === "error" || last?.status === "aborted" ? "broken" : "waiting";
 }
+
+export { splitPinnedSuspended as splitTaskNav } from "./navList";
 
 const KEY = "harness.tasks.v1";
 

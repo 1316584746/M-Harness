@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { artifactBlock } from "../desktop/renderer/src/lib/taskArtifacts";
+import { artifactBlock, isProductRevision, productDisplayRound, productRevisionExtra } from "../desktop/renderer/src/lib/taskArtifacts";
 import { groupSystem, type TaskGroupBinding } from "../src/channels/group-task";
 import { GROUP_ANSWER_GUIDE, unboundGroupRules } from "../src/prompt/group";
 
@@ -62,5 +62,52 @@ describe("任务产物给群里的 AI 看", () => {
     expect(b).toContain("结论在最前");
     expect(b).toContain("已截断");
     expect(b.length).toBeLessThan(1500);
+  });
+});
+
+describe("哪些话算「改产物」（才同步左侧）", () => {
+  it("改稿口令 / 点名步骤要改 → true；闲聊提问 → false", () => {
+    expect(isProductRevision("把接口清单补上", "方案设计")).toBe(true);
+    expect(isProductRevision("方案设计里把第三节改短一点", "方案设计")).toBe(true);
+    expect(isProductRevision("补上非接口改造项", "方案设计")).toBe(true);
+    expect(isProductRevision("更新一下产物")).toBe(true);
+    expect(isProductRevision("这个需求影响哪些服务？", "方案设计")).toBe(false);
+    expect(isProductRevision("方案设计里接口清单对吗？", "方案设计")).toBe(false);
+    expect(isProductRevision("请补充说明一下这个接口为什么这样设计", "方案设计")).toBe(false);
+    expect(isProductRevision("只是问问，不用改产物：有几个仓库？", "方案设计")).toBe(false);
+    expect(isProductRevision("你好")).toBe(false);
+  });
+});
+
+describe("右侧追问同步左侧产物", () => {
+  it("有已有正文：附带当前产物 + 要求输出完整正文覆盖左边", () => {
+    const e = productRevisionExtra("方案设计", "## 方案\n改退款接口");
+    expect(e).toContain("「方案设计」");
+    expect(e).toContain("## 方案\n改退款接口");
+    expect(e).toContain("同步覆盖左边「产物」栏");
+    expect(e).toContain("必须输出完整正文");
+  });
+
+  it("尚无正文：只要求这一轮产出完整产物", () => {
+    const e = productRevisionExtra("业务分析", undefined);
+    expect(e).toContain("「业务分析」");
+    expect(e).toContain("必须输出完整正文");
+    expect(e).not.toContain("已有的产物");
+  });
+
+  it("超长已有正文会截断", () => {
+    const e = productRevisionExtra("方案设计", "x".repeat(20001));
+    expect(e).toContain("已截断");
+    expect(e.length).toBeLessThan(21000);
+  });
+
+  it("最新一轮还在跑 / 失败时，展示回退到上一次成功产物", () => {
+    const done = { n: 1, user: { step: { name: "方案设计" } }, ai: { status: "done" as const, text: "旧方案" } };
+    const running = { n: 2, user: { step: { name: "方案设计" } }, ai: { status: "running" as const, text: "" } };
+    const failed = { n: 3, user: { step: { name: "方案设计" } }, ai: { status: "error" as const, text: "崩了" } };
+    expect(productDisplayRound(running, [done, running])).toBe(done);
+    expect(productDisplayRound(failed, [done, running, failed])).toBe(done);
+    const fresh = { n: 4, user: { step: { name: "方案设计" } }, ai: { status: "done" as const, text: "新方案" } };
+    expect(productDisplayRound(fresh, [done, fresh])).toBe(fresh);
   });
 });
