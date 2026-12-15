@@ -288,6 +288,11 @@ export const ConfigSchema = z.object({
           guestRatePerMin: z.number().int().min(1).max(60).optional(),
           /** 群里被 @ 时，带上这条提问之前最近多少条群聊记录给 AI 当上下文；不写就是 20，写 0 关闭（需要机器人有「获取群组中所有消息」权限，或本机登录过 lark-cli 用户身份） */
           groupContext: z.number().int().min(0).max(50).optional(),
+          /**
+           * 长任务做完后，是否再补发一条「做完了，结果见上面那条消息」：编辑卡片不会推送，这条是给飞书发提醒用的。
+           * 默认不发（答案卡片开头已经 @ 了提问人，再发一条是重复消息）；想要手机提醒就写 true。
+           */
+          doneNotice: z.boolean().optional(),
           /** 软件里的对话和结果同步发到你的飞书智能体（机器人单聊）里；不写就是开，写 false 关闭 */
           mirror: z.boolean().optional(),
         })

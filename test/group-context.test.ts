@@ -192,18 +192,34 @@ describe("群里流式回复：做完 @ 提问人", () => {
     expect(JSON.stringify(patch.args)).toContain("结论在这");
   });
 
-  it("很快答完不再另发提醒；做了很久才另发一条 @ 提醒（改卡片不会推送）", async () => {
+  it("做了很久默认也不再另发提醒（答案卡片开头已经 @ 了提问人）；doneNotice: true 时才发", async () => {
     const quick = mk();
     const s1 = await quick.ch.openStream("om_src", {}, "ou_asker");
     await s1!.finish("好了");
     expect(quick.calls.filter(c => c.args.includes("--text")).length).toBe(0);
 
+    // 默认：哪怕做了很久，也不再补发「做完了，结果见上面那条消息」
     const slow = mk();
     const t0 = Date.now();
     const s2 = await slow.ch.openStream("om_src", {}, "ou_asker");
     vi.spyOn(Date, "now").mockReturnValue(t0 + 45_000);
     await s2!.finish("好了");
-    const ping = slow.calls.find(c => c.args.includes("--text"));
+    expect(slow.calls.filter(c => c.args.includes("--text")).length).toBe(0);
+
+    // 显式开了 doneNotice：长任务仍发一条 @ 提醒（编辑卡片不会推送）
+    const { ch, calls } = (() => {
+      const calls: Array<{ args: string[]; stdin?: string }> = [];
+      const ch = new LarkCliChannel(cfg({ doneNotice: true }), () => {}, async (args, stdin) => {
+        calls.push({ args, stdin });
+        return { code: 0, stdout: JSON.stringify({ data: { message_id: "om_card" } }), stderr: "" };
+      });
+      return { ch, calls };
+    })();
+    const t1 = Date.now();
+    const s3 = await ch.openStream("om_src", {}, "ou_asker");
+    vi.spyOn(Date, "now").mockReturnValue(t1 + 45_000);
+    await s3!.finish("好了");
+    const ping = calls.find(c => c.args.includes("--text"));
     expect(ping?.stdin).toContain('<at user_id="ou_asker"></at>');
     expect(ping?.stdin).toContain("做完了");
   });

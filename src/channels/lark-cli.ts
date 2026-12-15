@@ -325,12 +325,14 @@ export class LarkCliChannel {
     const flag = this.cfg.replyFormat === "markdown" ? "--markdown" : "--text";
     const useCard = this.cfg.card !== false;
     const tag = at ? `<at user_id="${at}"></at> ` : "";
-    // 编辑消息不会推送通知：做得久的另发一条短提醒 @ 提问人（很快就答完的不打扰）
-    const done = at
-      ? async (failed: boolean, ms: number) => {
-          if (ms >= NOTIFY_AFTER_MS) await this.sendText(messageId, `${tag}${failed ? "这次没做完，原因见上面那条消息。" : "做完了，结果见上面那条消息。"}`, "--text");
-        }
-      : undefined;
+    // 编辑卡片不会推送：以前做得久了会另发一条短提醒。但答案卡片开头已经 @ 了提问人，再发一条是重复消息，
+    // 所以改成默认不发；想要手机提醒的在配置里写 doneNotice: true。
+    const done =
+      at && this.cfg.doneNotice === true
+        ? async (failed: boolean, ms: number) => {
+            if (ms >= NOTIFY_AFTER_MS) await this.sendText(messageId, `${tag}${failed ? "这次没做完，原因见上面那条消息。" : "做完了，结果见上面那条消息。"}`, "--text");
+          }
+        : undefined;
     const s = new ReplyStream(
       useCard
         ? {

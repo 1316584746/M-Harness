@@ -64,7 +64,7 @@ export function progressCard(text: string, done = false, failed = false, meta: C
     });
   }
 
-  // 做完 / 失败：开头 @ 提问人（卡片是「改」出来的，编辑不会推送，所以这里主要是让人一眼看到是回他的；提醒由 StreamIO.done 另发）
+  // 做完 / 失败：开头 @ 提问人（卡片是「改」出来的，编辑不会推送；默认也不再另发提醒，想要手机提醒就在配置里写 doneNotice: true）
   const at = finished && meta.at && /^ou_[A-Za-z0-9]+$/.test(meta.at) ? `<at id=${meta.at}></at> ` : "";
   elements.push(md(at + (clip(text) || "…")));
 
