@@ -1,6 +1,7 @@
 import type { ModelAdapter, ModelReply, Msg, ToolCall, ToolSpec } from "../core/types";
 import { postJson, safeParseArgs, toJsonSchema } from "./http";
 import { loadImages } from "./images";
+import { assistantFromOpenAIMessage, contentIsReasoningFallback } from "./reply-text";
 
 export interface OpenAICompatOptions {
   id: string;
@@ -13,6 +14,8 @@ export interface OpenAICompatOptions {
   /** 额外请求体字段（如 reasoning_effort、thinking 等厂商私有参数） */
   extraBody?: Record<string, unknown>;
 }
+
+export { assistantFromOpenAIMessage, textOf } from "./reply-text";
 
 /**
  * OpenAI Chat Completions 兼容适配器。
@@ -60,41 +63,6 @@ export function openaiCompat(o: OpenAICompatOptions): ModelAdapter {
   };
 }
 
-/**
- * 从 OpenAI 兼容的 message 抽出可见正文。
- * 智谱 GLM-5.3-Flash 等强制思考模型常把内容放在 reasoning_content，content 为空；
- * 只读 content 会导致界面「已回复」但正文空白。DeepSeek R1 同类字段也走这里。
- */
-export function assistantFromOpenAIMessage(msg: any): Msg {
-  const raw = textOf(msg?.content);
-  const reasoning = textOf(msg?.reasoning_content ?? msg?.reasoning);
-  return {
-    role: "assistant",
-    // 有正式正文用正文；没有就用思考链顶上，避免白屏
-    content: raw || reasoning,
-    ...(reasoning ? { reasoning } : {}),
-  };
-}
-
-/** string / null / 多模态 parts[] → 纯文本 */
-export function textOf(v: unknown): string {
-  if (typeof v === "string") return v;
-  if (Array.isArray(v)) {
-    return v
-      .map(p => {
-        if (typeof p === "string") return p;
-        if (p && typeof p === "object") {
-          if (typeof (p as any).text === "string") return (p as any).text;
-          if (typeof (p as any).content === "string") return (p as any).content;
-        }
-        return "";
-      })
-      .filter(Boolean)
-      .join("\n");
-  }
-  return "";
-}
-
 function toWireTool(t: ToolSpec) {
   return { type: "function", function: { name: t.name, description: t.description, parameters: toJsonSchema(t) } };
 }
@@ -102,11 +70,10 @@ function toWireTool(t: ToolSpec) {
 function toWire(m: Msg): Record<string, unknown> {
   if (m.role === "tool") return { role: "tool", tool_call_id: m.toolCallId, content: m.content };
   if (m.role === "assistant") {
-    // content 若是从 reasoning 顶上来的，回传时 content 留空，reasoning_content 原样带上（智谱保留式思考要求）
-    const fromReasoningOnly = !!(m.reasoning && m.content === m.reasoning);
+    // 正文若是从思考链顶上来的，回传时 content 留空，reasoning_content 原样带上（各家保留式思考通用）
     const out: Record<string, unknown> = {
       role: "assistant",
-      content: fromReasoningOnly ? null : m.content || null,
+      content: contentIsReasoningFallback(m) ? null : m.content || null,
       ...(m.reasoning ? { reasoning_content: m.reasoning } : {}),
     };
     if (m.toolCalls?.length) {

@@ -1,6 +1,7 @@
 import type { ModelAdapter, ModelReply, Msg, ToolCall } from "../core/types";
 import { postJson, toJsonSchema } from "./http";
 import { loadImages } from "./images";
+import { assistantFromAnthropicBlocks, contentIsReasoningFallback } from "./reply-text";
 
 export interface AnthropicOptions {
   id: string;
@@ -10,6 +11,8 @@ export interface AnthropicOptions {
   maxTokens?: number;
   temperature?: number;
 }
+
+export { assistantFromAnthropicBlocks } from "./reply-text";
 
 /** Anthropic Messages API 适配器（也适用于兼容 Anthropic 协议的中转 / 部分国产模型的 Anthropic 端点） */
 export function anthropic(o: AnthropicOptions): ModelAdapter {
@@ -41,16 +44,13 @@ export function anthropic(o: AnthropicOptions): ModelAdapter {
         signal,
       );
       const blocks: any[] = json?.content ?? [];
-      const text = blocks
-        .filter(b => b.type === "text")
-        .map(b => b.text)
-        .join("");
+      const message = assistantFromAnthropicBlocks(blocks);
       const toolCalls: ToolCall[] = blocks
         .filter(b => b.type === "tool_use")
         .map(b => ({ id: b.id, name: b.name, args: b.input ?? {} }));
       const u = json.usage;
       return {
-        message: { role: "assistant", content: text },
+        message,
         toolCalls: toolCalls.length ? toolCalls : undefined,
         usage: u
           ? { input: u.input_tokens ?? 0, output: u.output_tokens ?? 0, total: (u.input_tokens ?? 0) + (u.output_tokens ?? 0) }
@@ -76,7 +76,10 @@ function toWireMessages(msgs: Msg[]): Array<{ role: "user" | "assistant"; conten
       ]);
     } else if (m.role === "assistant") {
       const blocks: any[] = [];
-      if (m.content) blocks.push({ type: "text", text: m.content });
+      // 思考块（含 signature）必须原样回传，不能丢、不能改
+      if (Array.isArray(m.contentBlocks)) blocks.push(...m.contentBlocks);
+      // 正文若是从 thinking 顶上来的，不要再塞一份 text，避免重复
+      if (m.content && !contentIsReasoningFallback(m)) blocks.push({ type: "text", text: m.content });
       for (const c of m.toolCalls ?? []) blocks.push({ type: "tool_use", id: c.id, name: c.name, input: c.args ?? {} });
       if (blocks.length) push("assistant", blocks);
     } else if (m.role === "tool") {
