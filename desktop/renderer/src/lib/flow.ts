@@ -129,9 +129,16 @@ export function buildFlow(events: HarnessEvent[], times: number[] | undefined, f
         break;
       }
       case "model_reply": {
-        // content 优先；智谱等思考模型可能只有 reasoning（适配器通常已顶到 content，这里再兜一层）
-        const text = (e.reply.message.content || e.reply.message.reasoning)?.trim();
-        if (text) say(text, t, "\n\n");
+        // 正式正文 → 对话主文；思考链 → 折叠「思考」，不当整篇回复糊上去
+        const content = e.reply.message.content?.trim();
+        const reasoning = e.reply.message.reasoning?.trim();
+        if (reasoning) {
+          const c = cur(t);
+          const last = c.items[c.items.length - 1];
+          if (last?.kind === "think") last.text = (last.text + "\n" + reasoning).slice(-6000);
+          else c.items.push({ kind: "think", at: t, text: reasoning.slice(0, 6000) });
+        }
+        if (content) say(content, t, "\n\n");
         break;
       }
       case "tool_call":

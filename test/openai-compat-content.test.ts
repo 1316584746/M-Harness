@@ -1,5 +1,11 @@
 import { describe, expect, it } from "vitest";
-import { assistantFromAnthropicBlocks, assistantFromOpenAIMessage, textOf } from "../src/models/reply-text";
+import {
+  assistantFromAnthropicBlocks,
+  assistantFromOpenAIMessage,
+  displayText,
+  extractAnswerFromReasoning,
+  textOf,
+} from "../src/models/reply-text";
 
 describe("各协议正文抽取（不按厂商特判）", () => {
   it("OpenAI 兼容：普通 content", () => {
@@ -9,21 +15,24 @@ describe("各协议正文抽取（不按厂商特判）", () => {
     });
   });
 
-  it("OpenAI 兼容：content 空、只有 reasoning_content → 顶上（DeepSeek / 智谱 / 通义等）", () => {
+  it("OpenAI 兼容：content 空、只有 reasoning_content → 正文仍空，思考单独放（不当整篇回复）", () => {
     const m = assistantFromOpenAIMessage({
       role: "assistant",
       content: "",
-      reasoning_content: "先分析再回答：答案是 42",
+      reasoning_content: "So I need to:\n1. 先查文档\n2. 再改代码\n\n最终结论：应改三个邮件变量",
     });
-    expect(m.content).toBe("先分析再回答：答案是 42");
-    expect(m.reasoning).toBe("先分析再回答：答案是 42");
+    expect(m.content).toBe("");
+    expect(m.reasoning).toContain("So I need to");
+    expect(displayText(m)).toBe("应改三个邮件变量");
   });
 
-  it("OpenAI 兼容：reasoning 字段（部分中转）", () => {
-    expect(assistantFromOpenAIMessage({ content: null, reasoning: "只有思考" }).content).toBe("只有思考");
+  it("OpenAI 兼容：reasoning 字段；纯规划草稿抽不出结论 → display 为空", () => {
+    const m = assistantFromOpenAIMessage({ content: null, reasoning: "So I need to fetch the wiki again." });
+    expect(m.content).toBe("");
+    expect(displayText(m)).toBe("");
   });
 
-  it("OpenAI 兼容：content 与 reasoning_content 都有 → 界面用 content", () => {
+  it("OpenAI 兼容：content 与 reasoning_content 都有 → 界面只用 content", () => {
     const m = assistantFromOpenAIMessage({
       role: "assistant",
       content: "最终答案",
@@ -31,6 +40,7 @@ describe("各协议正文抽取（不按厂商特判）", () => {
     });
     expect(m.content).toBe("最终答案");
     expect(m.reasoning).toBe("思考过程……");
+    expect(displayText(m)).toBe("最终答案");
   });
 
   it("OpenAI 兼容：content parts 数组；thinking part 进 reasoning", () => {
@@ -57,12 +67,15 @@ describe("各协议正文抽取（不按厂商特判）", () => {
     expect(m.content).toBe("结论");
     expect(m.reasoning).toBe("分析中…");
     expect(m.contentBlocks).toEqual([{ type: "thinking", thinking: "分析中…", signature: "sig" }]);
+    expect(displayText(m)).toBe("结论");
   });
 
-  it("Anthropic：只有 thinking、没有 text → 用思考顶上，避免空白", () => {
-    const m = assistantFromAnthropicBlocks([{ type: "thinking", thinking: "还没写出正文就被截断", signature: "s" }]);
-    expect(m.content).toBe("还没写出正文就被截断");
-    expect(m.reasoning).toBe("还没写出正文就被截断");
-    expect(m.contentBlocks).toHaveLength(1);
+  it("Anthropic：只有 thinking → 正文空；有结论标记才能抽出 display", () => {
+    const m = assistantFromAnthropicBlocks([
+      { type: "thinking", thinking: "先分析…\n\n结论：装 0.2.37", signature: "s" },
+    ]);
+    expect(m.content).toBe("");
+    expect(extractAnswerFromReasoning(m.reasoning!)).toBe("装 0.2.37");
+    expect(displayText(m)).toBe("装 0.2.37");
   });
 });
