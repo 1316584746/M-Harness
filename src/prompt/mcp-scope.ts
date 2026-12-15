@@ -9,6 +9,8 @@ import type { McpServerStatus } from "../mcp/manager";
 
 /** MCP 工具总数不超过这个就全挂；超过了只挂用户点名的服务，其余靠 find_tool 查 */
 export const MCP_MOUNT_ALL_LIMIT = 40;
+/** 模型走 API tools 时更严：工具说明每多一份，首包思考就多拖一会儿 */
+export const MCP_MOUNT_MODEL_LIMIT = 12;
 
 const norm = (s: string) => s.toLowerCase().replace(/[^a-z0-9\u4e00-\u9fa5]+/g, "");
 const stripMcp = (s: string) => s.replace(/[-_ ]?mcp$/i, "");
@@ -40,12 +42,12 @@ export interface McpScope {
  * - tools：已连接服务里的 MCP 工具（McpManager.tools()），已去掉本对话里关掉的
  * - servers：全部 MCP 服务的状态（含没连上 / 已停用的），用来告诉 Agent 点名的服务为什么没有工具
  */
-export function scopeMcpTools(tools: Tool[], servers: McpServerStatus[], texts: string[]): McpScope {
+export function scopeMcpTools(tools: Tool[], servers: McpServerStatus[], texts: string[], mountAllLimit = MCP_MOUNT_ALL_LIMIT): McpScope {
   const text = texts.filter(Boolean).join("\n");
   const mcpTools = tools.filter(t => mcpSeg(t.name) !== undefined);
   const segs = [...new Set(mcpTools.map(t => mcpSeg(t.name)!))];
   const named = new Set(servers.filter(s => mentionsServer(text, s.name)).map(s => safe(s.name)));
-  const all = mcpTools.length <= MCP_MOUNT_ALL_LIMIT;
+  const all = mcpTools.length <= mountAllLimit;
   const keepSeg = new Set(all ? segs : segs.filter(s => named.has(s)));
   const unavailable: McpScope["unavailable"] = [];
   for (const s of servers) {

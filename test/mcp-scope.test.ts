@@ -27,6 +27,13 @@ describe("外部 Agent 的 MCP 工具", () => {
     expect(scopeMcpTools(tools, servers, ["聊聊"]).keep).toEqual([]);
   });
 
+  it("模型限额更严：超过 12 个就不闲聊全挂", () => {
+    const tools = Array.from({ length: 15 }, (_, i) => t(`mcp__s${i}__t`));
+    const servers = tools.map((_, i) => server(`s${i}`, "ready", ["t"]));
+    expect(scopeMcpTools(tools, servers, ["聊聊"], 12).keep).toEqual([]);
+    expect(scopeMcpTools(tools, servers, ["用 s3"], 12).keep.map(x => x.name)).toEqual(["mcp__s3__t"]);
+  });
+
   it("点名的服务没连上 / 停用 / 工具都被关：说明原因", () => {
     const servers = [server("wk-create-data-mcp", "error", [], "spawn npx ENOENT\nstack"), server("off", "disabled"), server("quiet", "ready", ["q"])];
     const r = scopeMcpTools([], servers, ["使用 wk-create-data-mcp 和 off 和 quiet"]);

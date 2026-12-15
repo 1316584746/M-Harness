@@ -16,7 +16,7 @@ import { builtinTools } from "./tools/builtin";
 import { dingtalkProjectTools } from "./tools/dingtalk-project";
 import { feishuProjectTools } from "./tools/feishu-project";
 import { McpManager } from "./mcp/manager";
-import { findToolHostTool, mcpNote, scopeMcpTools } from "./prompt/mcp-scope";
+import { findToolHostTool, mcpNote, MCP_MOUNT_MODEL_LIMIT, scopeMcpTools } from "./prompt/mcp-scope";
 import { customOfficePrompt } from "./prompt/office";
 import { buildRulesSection } from "./prompt/rules";
 import { scanSkills, skillTool, skillsPrompt, type Skill } from "./prompt/skills";
@@ -181,9 +181,11 @@ export class Runtime {
     const pluginScope = req.pluginTexts ? scopePluginTools(allPluginTools, scopeTexts) : undefined;
     const pluginTools = pluginScope ? pluginScope.keep : allPluginTools;
 
-    // 模型走 API tools；外部 Agent 走 hostTools。两边 MCP 都按限额 / 点名挂载
+    // 模型走 API tools；外部 Agent 走 hostTools。两边 MCP 都按限额 / 点名挂载（模型限额更严）
     const wantMcp = !req.guest && (provider.kind === "model" || (provider.kind === "agent" && !req.noPlugins));
-    const mcpScope = wantMcp ? scopeMcpTools(allMcpTools, this.mcp.status(), scopeTexts) : undefined;
+    const mcpScope = wantMcp
+      ? scopeMcpTools(allMcpTools, this.mcp.status(), scopeTexts, provider.kind === "model" ? MCP_MOUNT_MODEL_LIMIT : undefined)
+      : undefined;
 
     const baseTools =
       provider.kind === "model"

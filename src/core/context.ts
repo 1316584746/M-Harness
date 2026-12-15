@@ -27,6 +27,20 @@ export function trimReasoning(s: string | undefined, max = MAX_HISTORY_REASONING
   return `…[思考已截断 ${t.length - max} 字]…\n` + t.slice(-max);
 }
 
+/** 落盘 / 回传给下一轮的历史：压短 assistant.reasoning，避免会话越聊越慢 */
+export function slimMessagesForHistory(msgs: Msg[], maxReasoning = 1500): Msg[] {
+  return msgs.map(m => {
+    if (m.role !== "assistant" || !m.reasoning) return m;
+    const reasoning = trimReasoning(m.reasoning, maxReasoning);
+    if (!reasoning) {
+      const { reasoning: _drop, ...rest } = m;
+      return rest;
+    }
+    if (reasoning === m.reasoning) return m;
+    return { ...m, reasoning };
+  });
+}
+
 export function truncate(s: string, max: number): string {
   if (s.length <= max) return s;
   const head = Math.floor(max * 0.7);

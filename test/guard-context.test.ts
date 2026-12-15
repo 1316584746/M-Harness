@@ -2,7 +2,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { describe, expect, it } from "vitest";
-import { ContextManager, estimateTokens, messagesTokens } from "../src/core/context";
+import { ContextManager, estimateTokens, messagesTokens, slimMessagesForHistory } from "../src/core/context";
 import { Guardrails } from "../src/core/guardrails";
 import type { Msg } from "../src/core/types";
 import { httpRequest, runCommand } from "../src/tools/builtin";
@@ -111,5 +111,15 @@ describe("上下文管理", () => {
     expect(messagesTokens(out)).toBeLessThanOrEqual(2000);
     const withR = out.filter(m => m.role === "assistant" && m.reasoning);
     expect(withR.every(m => (m.reasoning?.length ?? 0) < 2000)).toBe(true);
+  });
+
+  it("slimMessagesForHistory 压短落盘用的思考链", () => {
+    const msgs: Msg[] = [
+      { role: "user", content: "q" },
+      { role: "assistant", content: "a", reasoning: "长思考".repeat(800) },
+    ];
+    const slim = slimMessagesForHistory(msgs, 100);
+    expect(slim[1]!.reasoning!.length).toBeLessThan(200);
+    expect(slim[1]!.content).toBe("a");
   });
 });

@@ -1,10 +1,11 @@
-import { ContextManager, truncate } from "./context";
+import { ContextManager, slimMessagesForHistory, truncate } from "./context";
 import { Guardrails, denyAll, type Approver } from "./guardrails";
 import type { Asker, Emit, HostTool, ModelAdapter, Msg, Provider, RunResult, Tool } from "./types";
 import { newRunId } from "./trace";
 import { ToolOutputStore } from "../tools/tool-output";
 import type { PausableDeadline } from "./deadline";
 import { AGENT_EFFICIENCY, AGENT_GUARDS } from "../prompt/agent-safety";
+import { coalesceProgress } from "./progress";
 import { displayText, materializeAssistantMessage } from "../models/reply-text";
 
 export interface RunOptions {
@@ -94,7 +95,7 @@ export async function runAgent(
 
   const finish = (reason: RunResult["reason"], text = "", error?: string): RunResult => {
     emit({ type: "done", reason, text, error });
-    return { reason, text, steps, tokens, error, messages: messages.slice(1) };
+    return { reason, text, steps, tokens, error, messages: slimMessagesForHistory(messages.slice(1)) };
   };
 
   for (let step = 1; unlimited || step <= maxSteps; step++) {
@@ -106,14 +107,17 @@ export async function runAgent(
 
     const t0 = Date.now();
     let reply;
+    const prog = coalesceProgress(emit);
     try {
       reply = await model.chat(messages, tools, signal, (line, kind) => {
-        if (!signal.aborted) emit({ type: "agent_progress", line, ...(kind ? { kind } : {}) });
+        if (!signal.aborted) prog.push(line, kind);
       });
     } catch (e: any) {
+      prog.flush();
       if (signal.aborted) return finish("aborted", "", abortReason(signal));
       return finish("error", "", `模型调用失败：${e?.message ?? e}`);
     }
+    prog.flush();
     const used = reply.usage?.total ?? 0;
     tokens += used;
     // 终局才把思考结论提升进 content；中途要调工具只拆 think 标签
@@ -184,9 +188,15 @@ export async function runAgent(
       messages = context.fit(messages);
       emit({ type: "model_call", step: steps + 1, messages });
       const t0 = Date.now();
-      const reply = await model.chat(messages, tools, signal, (line, kind) => {
-        if (!signal.aborted) emit({ type: "agent_progress", line, ...(kind ? { kind } : {}) });
-      });
+      const prog = coalesceProgress(emit);
+      let reply;
+      try {
+        reply = await model.chat(messages, tools, signal, (line, kind) => {
+          if (!signal.aborted) prog.push(line, kind);
+        });
+      } finally {
+        prog.flush();
+      }
       const used = reply.usage?.total ?? 0;
       tokens += used;
       const finalized = {
@@ -243,6 +253,7 @@ export async function runDelegate(
     onAbort = fail;
     signal.addEventListener("abort", fail, { once: true });
   });
+  const prog = coalesceProgress(emit);
   try {
     // 续接旧 Agent 时它已经有系统要求和此前的对话，只发这一轮的任务
     const resumePrompt = [`【当前任务】\n${opts.input}`, opts.images?.length && `【附带图片（本机文件，可直接查看）】\n${opts.images.join("\n")}`, AGENT_EFFICIENCY, AGENT_GUARDS].filter(Boolean).join("\n\n");
@@ -255,10 +266,13 @@ export async function runDelegate(
       images: opts.images,
       cwd: opts.root,
       signal,
-      onProgress: (line, kind) => !signal.aborted && emit({ type: "agent_progress", line, ...(kind ? { kind } : {}) }),
+      onProgress: (line, kind) => {
+        if (!signal.aborted) prog.push(line, kind);
+      },
     });
     running.catch(() => {}); // 赛跑输了之后它再失败也不算未处理异常
     const r = await Promise.race([running, aborted$]);
+    prog.flush();
     emit({ type: "done", reason: "final", text: r.text });
     return {
       reason: "final",
@@ -268,6 +282,7 @@ export async function runDelegate(
       messages: [...base, { role: "assistant", content: r.text }],
     };
   } catch (e: any) {
+    prog.flush();
     const aborted = signal.aborted;
     const error = aborted ? abortReason(signal) : `外部 Agent 失败：${e?.message ?? e}`;
     emit({ type: "done", reason: aborted ? "aborted" : "error", error });

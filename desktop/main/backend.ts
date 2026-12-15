@@ -99,6 +99,21 @@ export interface Host {
   clipboard?: { readText(): string | Promise<string>; writeText(text: string): void | Promise<void> };
 }
 
+/** IPC 给渲染进程的精简事件：完整内容已在 trace；别把整份 messages / 超长思考塞过通道 */
+function slimEventForUi(e: HarnessEvent): HarnessEvent {
+  if (e.type === "model_call") return { ...e, messages: [] };
+  if (e.type === "model_reply") {
+    const reasoning = e.reply.message.reasoning;
+    if (reasoning && reasoning.length > 8000) {
+      return { ...e, reply: { ...e.reply, message: { ...e.reply.message, reasoning: reasoning.slice(0, 8000) } } };
+    }
+  }
+  if (e.type === "tool_result" && e.output.length > 24_000) {
+    return { ...e, output: e.output.slice(0, 24_000) + "\n…[界面已截断，完整输出见回放]" };
+  }
+  return e;
+}
+
 export const DEFAULT_CONFIG_TEXT = `{
   "defaultProvider": "deepseek",
   "workspace": ".",
@@ -1590,9 +1605,9 @@ export class Backend {
     };
     const mir = req.mirror && typeof req.mirror.question === "string" ? { title: String(req.mirror.title ?? ""), question: req.mirror.question } : undefined;
     if (mir) this.mirror().question(mir.title, mir.question, Array.isArray(req.images) ? req.images.length : 0);
-    // 运行前给工作区拍个快照，结束后再拍一次，两次一比就知道这一轮改了哪些文件（界面上「已编辑 N 个文件」）；不是 git 仓库就没有
+    // 工作区快照与模型请求并行：以前先等 git add -A 再调模型，大仓库会白白拖长首包
     const changeRoot = req.workspace ? path.resolve(req.workspace) : this.rt.workspace;
-    const before = await Promise.race([snapshotWorkTree(changeRoot).catch(() => undefined), new Promise<undefined>(res => setTimeout(() => res(undefined), 8000))]);
+    const beforeP = Promise.race([snapshotWorkTree(changeRoot).catch(() => undefined), new Promise<undefined>(res => setTimeout(() => res(undefined), 8000))]);
     try {
       const r = await this.rt.runTask({
         input: req.input,
@@ -1614,7 +1629,8 @@ export class Backend {
         // schedule 只给界面里的对话（飞书群里没有「发回同一个对话」的去处）；wait 谁都能用
         hostTools: { wait: waitTool(ac.signal), ...(g ? {} : { advance_next: advanceNextTool(r => this.host.send("run:advance", { runKey: req.runKey, ...r })), ...(req.sessionKey ? { schedule: scheduleTool(this.schedules, req.sessionKey) } : {}) }) },
         emit: (e: HarnessEvent) => {
-          this.host.send("run:event", { runKey: req.runKey, event: e });
+          // trace 已落盘完整事件；IPC 只给界面看精简版（model_call.messages 可达数万字）
+          this.host.send("run:event", { runKey: req.runKey, event: slimEventForUi(e) });
           const t = prog?.feed(e);
           if (prog) stream?.setMeta?.(prog.meta());
           if (t) stream?.update(t);
@@ -1622,6 +1638,7 @@ export class Backend {
       });
       if (mir) this.mirror().answer(mir.title, { reason: r.reason, text: r.text, error: r.error });
       await finishGroup(r);
+      const before = await beforeP;
       const changes = before ? await this.collectChanges(before, r.runId) : undefined;
       return {
         reason: r.reason,
