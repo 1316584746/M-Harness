@@ -18,6 +18,7 @@ export function isolationNote(items: Array<{ name: string; path: string; branch?
   return [
     "⚠️ 任务隔离工作区（git worktree）：下面这些目录是系统为本任务专门检出的，不是用户在 IDEA 里打开的原仓库目录，改动互不影响：",
     ...items.map(i => `  - ${i.name}：${i.path}${i.branch ? `（任务分支 ${i.branch}）` : ""}`),
+    "  - 改代码、跑 git、读文件一律用上面这些 path；git_repos 返回的 path 也是这里。不要用设置里登记的 IDEA 原路径（例如 E:\\IDEA\\…），那是另一份目录；",
     "  - 任务分支已经检出好：不要自己 checkout / switch 到别的分支，也不要 cd 到原仓库目录去改代码；",
     "  - git 的 status / diff / add / commit / push 在这里照常用；但它和原仓库共用同一份分支，所以绝不能在这里创建、重置、移动本地基线分支（git checkout -B / git branch -f / git reset 到基线分支）——会连原仓库的同名分支一起改掉；要基线的内容用 origin/<基线分支>；",
     "  - 已被原仓库或别的任务检出的分支无法直接 checkout；要基于某个分支 / 提交工作，用 git checkout -b <新分支名> <起点>；",

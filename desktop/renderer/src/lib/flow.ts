@@ -68,6 +68,11 @@ export function itemsSummary(items: FlowItem[]): string {
   return parts.join(" · ");
 }
 
+/** 事件流里是否已经有一段「正文说明」（ft-say）；没有则 UI 可用 turn.text 兜底 */
+export function flowHasSay(events: HarnessEvent[]): boolean {
+  return buildFlow(events, undefined).some(s => !!s.say?.trim());
+}
+
 /** 把一轮的事件按时间整理成「说明 + 工作过程」的段落；times 与 events 一一对应（缺失时用 fallback 时间） */
 export function buildFlow(events: HarnessEvent[], times: number[] | undefined, fallbackAt = 0): FlowSeg[] {
   const segs: FlowSeg[] = [];

@@ -26,10 +26,10 @@ describe("各协议正文抽取（不按厂商特判）", () => {
     expect(displayText(m)).toBe("应改三个邮件变量");
   });
 
-  it("OpenAI 兼容：reasoning 字段；纯规划草稿抽不出结论 → display 为空", () => {
+  it("OpenAI 兼容：reasoning 字段；纯规划草稿抽不出结论 → 提示去看工作过程", () => {
     const m = assistantFromOpenAIMessage({ content: null, reasoning: "So I need to fetch the wiki again." });
     expect(m.content).toBe("");
-    expect(displayText(m)).toBe("");
+    expect(displayText(m)).toContain("只有思考过程");
   });
 
   it("OpenAI 兼容：content 与 reasoning_content 都有 → 界面只用 content", () => {

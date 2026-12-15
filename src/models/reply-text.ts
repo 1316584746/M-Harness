@@ -95,7 +95,10 @@ function withParts(raw: string, reasoning: string): Msg {
 export function displayText(m: Pick<Msg, "content" | "reasoning">): string {
   const raw = (m.content ?? "").trim();
   if (raw) return raw;
-  return extractAnswerFromReasoning(m.reasoning ?? "");
+  const extracted = extractAnswerFromReasoning(m.reasoning ?? "");
+  if (extracted) return extracted;
+  if ((m.reasoning ?? "").trim()) return "（本轮只有思考过程、没有正式结论。请展开上方「工作过程」里的「思考」查看。）";
+  return "";
 }
 
 /** 从思考草稿末尾抠「像结论」的一小段；抠不到返回空（不要整篇 CoT） */

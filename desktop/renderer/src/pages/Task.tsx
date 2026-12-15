@@ -32,7 +32,7 @@ import { verifyAdvance } from "../lib/advance";
 import { ChangesCard } from "../components/ChangesCard";
 import { parseCfg } from "../lib/configEdit";
 import { buildRunView, fmtMs, fmtTokens } from "../lib/steps";
-import { progressDigest } from "../lib/flow";
+import { flowHasSay, progressDigest } from "../lib/flow";
 import { upstreamBlock } from "../lib/upstream";
 import { isolationNote, taskDirs } from "../lib/taskDirs";
 import { docKind, PHASE_TEXT, taskPhase, taskUrl, type Task, type TaskPhase, type TaskStore } from "../lib/taskStore";
@@ -821,6 +821,12 @@ export function TaskPage({
                   {r.ai && (
                     <div className="flow-proc" data-testid="flow-proc">
                       <FlowTranscript events={r.ai.events} times={r.ai.times?.length === r.ai.events.length ? r.ai.times : undefined} startedAt={r.ai.startedAt} running={st === "running"} brief={!!r.user.step} />
+                      {/* 自由对话：事件流若没抽出正文（模型只回了思考），用这一轮落盘的 text 兜底，避免「已回复」却一片空白 */}
+                      {!r.user.step && st === "done" && r.ai.text?.trim() && !flowHasSay(r.ai.events) && (
+                        <div className="ft-say" data-testid="flow-say-fallback">
+                          <Markdown text={repairFlatMarkdown(r.ai.text)} />
+                        </div>
+                      )}
                       {!!r.ai.changes?.length && <ChangesCard runId={r.ai.runId} changes={r.ai.changes} />}
                       {(st === "error" || st === "aborted") && <RunFailure text={r.ai.text ?? ""} aborted={st === "aborted"} onRetry={!running && r.n === lastRound?.n ? () => retry(r) : undefined} />}
                     </div>

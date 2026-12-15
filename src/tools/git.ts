@@ -124,19 +124,74 @@ export function buildGitArgs(kind: "read" | "write", command: string, args: stri
   return [cmd, ...args];
 }
 
+/** 登记名 → 安全目录名（与 backend.taskWorktreeDir 一致） */
+export function safeRepoDirName(s: string): string {
+  return s.replace(/[^\w.-]+/g, "_").slice(0, 80) || "x";
+}
+
+/** 两个目录是否同一 git 仓库（主目录或 worktree；比的是 common dir） */
+export function sameGitRepo(a: string, b: string): boolean {
+  const ga = gitCommonDir(a);
+  const gb = gitCommonDir(b);
+  if (!ga || !gb) return false;
+  const norm = (p: string) => path.resolve(p).replace(/[\\/]+$/, "").toLowerCase();
+  return norm(ga) === norm(gb);
+}
+
+/** 读出 git common dir（支持普通 .git 目录与 worktree 的 gitfile） */
+export function gitCommonDir(dir: string): string | undefined {
+  try {
+    const g = path.join(dir, ".git");
+    if (!fs.existsSync(g)) return undefined;
+    if (fs.statSync(g).isDirectory()) {
+      const cd = path.join(g, "commondir");
+      if (fs.existsSync(cd)) return path.resolve(g, fs.readFileSync(cd, "utf8").trim());
+      return g;
+    }
+    const m = /^gitdir:\s*(.+)\s*$/m.exec(fs.readFileSync(g, "utf8"));
+    if (!m) return undefined;
+    const gitdir = path.resolve(dir, m[1].trim());
+    const marker = `${path.sep}worktrees${path.sep}`;
+    const lower = gitdir.toLowerCase();
+    const i = lower.lastIndexOf(marker.toLowerCase());
+    if (i > 0) return gitdir.slice(0, i);
+    const cd = path.join(gitdir, "commondir");
+    if (fs.existsSync(cd)) return path.resolve(gitdir, fs.readFileSync(cd, "utf8").trim());
+    return gitdir;
+  } catch {
+    return undefined;
+  }
+}
+
+/**
+ * 解析要操作的仓库目录。
+ * 任务隔离工作区下：优先用当前会话 worktree（及同任务兄弟仓目录），
+ * 避免模型传了仓库名后落到 IDEA 里登记的原路径上改错地方。
+ */
 export function resolveRepoDir(root: string, repos: Record<string, RepoConfig>, repo?: string): string {
   if (!repo) return root;
   const r = repos[repo];
   if (!r) throw new Error(`未知仓库：${repo}。已登记：${Object.keys(repos).join("、") || "（无）"}`);
-  if (!fs.existsSync(r.path)) throw new Error(`仓库目录不存在：${r.path}`);
-  return path.resolve(r.path);
+  const registered = path.resolve(r.path);
+  if (!fs.existsSync(registered)) throw new Error(`仓库目录不存在：${r.path}`);
+
+  const rootAbs = path.resolve(root);
+  const parent = path.dirname(rootAbs);
+  for (const name of [safeRepoDirName(repo), repo]) {
+    const cand = path.join(parent, name);
+    if (fs.existsSync(cand) && sameGitRepo(cand, registered)) return path.resolve(cand);
+  }
+  if (sameGitRepo(rootAbs, registered)) return rootAbs;
+  return registered;
 }
 
-/** 这个目录属于哪个登记过的仓库（按路径，忽略大小写和末尾分隔符） */
+/** 这个目录属于哪个登记过的仓库（按路径或同一 git；忽略大小写和末尾分隔符） */
 export function repoByDir(repos: Record<string, RepoConfig>, dir: string): [string, RepoConfig] | undefined {
   const norm = (p: string) => path.resolve(p).replace(/[\\/]+$/, "").toLowerCase();
   const d = norm(dir);
-  return Object.entries(repos).find(([, r]) => norm(r.path) === d);
+  const hit = Object.entries(repos).find(([, r]) => norm(r.path) === d);
+  if (hit) return hit;
+  return Object.entries(repos).find(([, r]) => sameGitRepo(dir, r.path));
 }
 
 const ArgsField = z.array(z.string()).default([]).describe('git 参数数组，如 ["--oneline","-n","20"]');
@@ -162,8 +217,22 @@ export function gitTools(
       description: "列出已登记的代码仓库（名称、本地路径、远端地址、平台，以及约定的基线 / 提测 / 联调分支 branches.base / test / integration）。创建 feature 分支、提测、联调时按这些分支操作。另有：readOnly=只读仓库（不能改）、scriptRepo=脚本仓（不是业务代码仓）、installCmd=依赖初始化命令。",
       risk: "read",
       schema: z.object({}),
-      async run() {
-        return names.length ? JSON.stringify(Object.entries(repos).map(([name, r]) => ({ name, ...r })), null, 2) : "还没有登记任何仓库（在 设置 → 代码仓库 里添加）。";
+      async run(_args, ctx) {
+        if (!names.length) return "还没有登记任何仓库（在 设置 → 代码仓库 里添加）。";
+        // path 用当前会话实际目录（任务 worktree 优先），并标明登记原路径，避免改到 IDEA 原仓库
+        const list = Object.entries(repos).map(([name, r]) => {
+          const effective = resolveRepoDir(ctx.root, repos, name);
+          const registered = path.resolve(r.path);
+          return {
+            name,
+            ...r,
+            path: effective,
+            ...(effective.toLowerCase() !== registered.toLowerCase()
+              ? { registeredPath: registered, note: "当前会话在任务隔离工作区；改代码 / git 请用 path，不要用 registeredPath（那是 IDEA 原目录）" }
+              : {}),
+          };
+        });
+        return JSON.stringify(list, null, 2);
       },
     },
     {
