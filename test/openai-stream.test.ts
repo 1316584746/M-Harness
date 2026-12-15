@@ -59,14 +59,23 @@ describe("thinkingFormat 探测", () => {
     expect(oc.skipAutoThinkingRequest).toBe(true);
   });
 
-  it("思考模型才补请求字段；extraBody 已有的不覆盖；OpenCode 不擅自开 thinking", () => {
+  it("只有明确思考档才补请求字段；普通 glm/deepseek-v 不强开；OpenCode 不擅自开", () => {
     const body: Record<string, unknown> = { thinking: { type: "disabled" } };
-    applyThinkingRequest(body, detectOpenAICompat("https://open.bigmodel.cn/api/paas/v4"), "glm-4.6");
+    applyThinkingRequest(body, detectOpenAICompat("https://open.bigmodel.cn/api/paas/v4"), "glm-4.6-thinking");
     expect(body.thinking).toEqual({ type: "disabled" });
 
-    const body2: Record<string, unknown> = {};
-    applyThinkingRequest(body2, detectOpenAICompat("https://open.bigmodel.cn/api/paas/v4"), "glm-4.6");
-    expect(body2.thinking).toEqual({ type: "enabled", clear_thinking: false });
+    // 普通对话型号：不要强开 thinking（否则首包前空转很久）
+    const bodyChat: Record<string, unknown> = {};
+    applyThinkingRequest(bodyChat, detectOpenAICompat("https://open.bigmodel.cn/api/paas/v4"), "glm-4.6");
+    expect(bodyChat.thinking).toBeUndefined();
+
+    const bodyV: Record<string, unknown> = {};
+    applyThinkingRequest(bodyV, detectOpenAICompat("https://api.deepseek.com"), "deepseek-v3");
+    expect(bodyV.thinking).toBeUndefined();
+
+    const bodyR: Record<string, unknown> = {};
+    applyThinkingRequest(bodyR, detectOpenAICompat("https://api.deepseek.com"), "deepseek-reasoner");
+    expect(bodyR.thinking).toEqual({ type: "enabled" });
 
     const body3: Record<string, unknown> = {};
     applyThinkingRequest(body3, detectOpenAICompat("https://api.deepseek.com"), "deepseek-chat");

@@ -45,7 +45,11 @@ export function detectOpenAICompat(baseURL: string, model = ""): OpenAICompatPro
   };
 }
 
-/** 模型名看起来会出思考链时，按格式补请求字段（已有的不改） */
+/**
+ * 模型名明确是「思考版」时才往请求里塞开启思考的字段。
+ * 普通 chat / flash / glm-4.x 默认对话模型不要强开：强开会让首 token 前空转很久，还容易刷出大段无用草稿。
+ * 用户要开思考，在 extraBody 里自己写（或换 reasoner / thinking 型号）。
+ */
 export function applyThinkingRequest(
   body: Record<string, unknown>,
   profile: OpenAICompatProfile,
@@ -64,6 +68,7 @@ export function applyThinkingRequest(
   // openrouter / openai：各模型字段差异大，只靠用户 extraBody，不在这里猜
 }
 
+/** 只有名字里明确带思考/推理档的型号才自动开；deepseek-v / glm-4.6 / kimi-k 这类默认可对话型号不硬开 */
 function modelLooksReasoning(model: string): boolean {
-  return /reasoner|r1\b|thinking|glm-4\.[56]|glm-5|glm-z1|\bo[1-4]\b|o3-|o4-|deepseek-v|kimi-k/i.test(model);
+  return /reasoner|r1\b|thinking|glm-z1|\bo[1-4](-|$)|o3-|o4-/i.test(model);
 }

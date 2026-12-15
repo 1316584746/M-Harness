@@ -11,9 +11,20 @@ export function estimateTokens(text: string): number {
 export function messagesTokens(msgs: Msg[]): number {
   return msgs.reduce((n, m) => {
     let t = estimateTokens(m.content) + 4;
+    if (m.reasoning) t += estimateTokens(m.reasoning);
     if (m.toolCalls) t += estimateTokens(JSON.stringify(m.toolCalls));
     return n + t;
   }, 0);
+}
+
+/** 多轮回传时思考链太长会拖慢每一步；保留末尾一段够 DeepSeek 等「保留式思考」续写 */
+export const MAX_HISTORY_REASONING = 2500;
+
+export function trimReasoning(s: string | undefined, max = MAX_HISTORY_REASONING): string | undefined {
+  if (!s) return undefined;
+  const t = s.trim();
+  if (t.length <= max) return t;
+  return `…[思考已截断 ${t.length - max} 字]…\n` + t.slice(-max);
 }
 
 export function truncate(s: string, max: number): string {
@@ -63,6 +74,10 @@ export class ContextManager {
     }
 
     let kept = turns.flat();
+    // 先压思考链：它往往比正文长几倍，但不算「工具结果」
+    if (messagesTokens([...system, ...kept]) > budget) {
+      kept = kept.map(m => (m.role === "assistant" && m.reasoning ? { ...m, reasoning: trimReasoning(m.reasoning, 800) } : m));
+    }
     if (messagesTokens([...system, ...kept]) > budget) {
       kept = kept.map(m => (m.role === "tool" ? { ...m, content: truncate(m.content, 1500) } : m));
     }

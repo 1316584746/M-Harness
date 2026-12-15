@@ -97,4 +97,19 @@ describe("上下文管理", () => {
     const out = new ContextManager({ maxTokens: 3000 }).fit(msgs);
     expect(out.find(m => m.role === "tool")!.content.length).toBeLessThan(2000);
   });
+
+  it("思考链计入 token，超预算时先截断 reasoning", () => {
+    const msgs: Msg[] = [
+      { role: "system", content: "sys" },
+      { role: "user", content: "问" },
+      { role: "assistant", content: "答", reasoning: "想".repeat(8000) },
+      { role: "user", content: "再问" },
+      { role: "assistant", content: "再答", reasoning: "又想".repeat(4000) },
+    ];
+    expect(messagesTokens(msgs)).toBeGreaterThan(5000);
+    const out = new ContextManager({ maxTokens: 2000 }).fit(msgs);
+    expect(messagesTokens(out)).toBeLessThanOrEqual(2000);
+    const withR = out.filter(m => m.role === "assistant" && m.reasoning);
+    expect(withR.every(m => (m.reasoning?.length ?? 0) < 2000)).toBe(true);
+  });
 });

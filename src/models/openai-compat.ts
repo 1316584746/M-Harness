@@ -1,4 +1,5 @@
 import type { ModelAdapter, ModelReply, Msg, ProgressKind, ToolCall, ToolSpec } from "../core/types";
+import { trimReasoning } from "../core/context";
 import { postJson, postJsonStream, safeParseArgs, streamNotSupported, toJsonSchema } from "./http";
 import { loadImages } from "./images";
 import { assistantFromOpenAIMessage, contentIsReasoningFallback, peelThinkTags } from "./reply-text";
@@ -149,7 +150,9 @@ function toWire(m: Msg, profile: OpenAICompatProfile): Record<string, unknown> {
       role: "assistant",
       content: contentIsReasoningFallback(m) ? null : m.content || null,
     };
-    if (m.reasoning) out.reasoning_content = m.reasoning;
+    // 历史里的思考链只回传截断后的尾部：整段 CoT 每步都塞回去，会显著拖慢后续思考
+    const reasoning = trimReasoning(m.reasoning);
+    if (reasoning) out.reasoning_content = reasoning;
     else if (profile.requiresReasoningContentOnAssistantMessages) out.reasoning_content = "";
     if (m.toolCalls?.length) {
       out.tool_calls = m.toolCalls.map(c => ({

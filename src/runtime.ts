@@ -8,7 +8,7 @@ import { createJsonlTrace, fanout, newRunId } from "./core/trace";
 import type { Asker, Emit, HostTool, Msg, RunResult, Tool } from "./core/types";
 import { askUserTool } from "./tools/ask-user";
 import { toHostTools } from "./tools/host-tools";
-import { agentSafetyPrompt } from "./prompt/agent-safety";
+import { AGENT_EFFICIENCY, agentSafetyPrompt } from "./prompt/agent-safety";
 import { scopePluginTools } from "./prompt/plugin-scope";
 import { askGuidePrompt } from "./prompt/ask-guide";
 import { incidentPrompt, looksLikeIncident } from "./prompt/incident";
@@ -58,9 +58,12 @@ export interface TaskRequest {
   model?: string;
   /** 本次不提供给模型的工具名 */
   disabledTools?: string[];
-  /** 不给外部 Agent 挂插件工具（插件中心里启用的 GitLab / SSH / xxl-job 等）：用不到它们的步骤别让几十个工具说明拖慢每一步 */
+  /** 不挂插件工具（插件中心里启用的 GitLab / SSH / xxl-job 等）：用不到它们的步骤别让几十个工具说明拖慢每一步 */
   noPlugins?: boolean;
-  /** 插件工具按需挂载：给了就只挂这几段话里提到的插件（话里没提到的这一轮不挂）；不给就全挂 */
+  /**
+   * 插件工具按需挂载：给了就只挂这几段话里提到的插件（话里没提到的这一轮不挂）；不给就全挂。
+   * 对「模型」和「外部 Agent」都生效——以前只挂给 Agent，模型对话仍把全部插件塞进 tools，挑选本身就会拖长思考。
+   */
   pluginTexts?: string[];
   /** 外部 Agent 的会话标识（任务 / 对话 id）：同一个值会续接同一个 Agent，不用每一步从头探索 */
   sessionKey?: string;
@@ -158,10 +161,46 @@ export class Runtime {
     await this.prepare();
     const skills = provider.kind === "model" ? this.allSkills(root).filter(s => s.enabled) : [];
     const localRead = mode === "local" && !req.guest ? (this.extra?.readTools?.() ?? []) : [];
-    const baseTools = [...this.tools, ...(provider.kind === "model" ? localRead : []), ...(skills.length ? [skillTool(skills)] : []), ...(req.ask && provider.kind === "model" ? [askUserTool] : [])];
+    const off = new Set(req.disabledTools ?? []);
+    const take = (t: Tool) => !off.has(t.name);
+
+    // 内置 / git / 项目工具单独一组；MCP 与插件要按需挂——整包塞进 tools 时，模型每步都在上百个说明里挑，思考会空转很久
+    const fp = this.config.integrations.feishuProject;
+    const dp = fp ? undefined : this.config.integrations.dingtalkProject;
+    const repos = Object.fromEntries(Object.entries(this.config.repos).map(([k, r]) => [k, { ...r, path: path.resolve(r.path) }]));
+    const coreTools = [
+      ...builtinTools,
+      ...gitTools(repos, u => authEnvFor(u, this.config.gitHosts), (u, r) => createMergeRequest(u, r, this.config.gitHosts)),
+      ...(fp ? feishuProjectTools(fp) : []),
+      ...(dp ? dingtalkProjectTools({ ...dp, bin: this.config.integrations.dingtalk?.bin ?? "dws" }) : []),
+    ].filter(take);
+
+    const scopeTexts = [req.input, ...(req.pluginTexts ?? [])];
+    const allPluginTools = !req.noPlugins ? (this.extra?.tools() ?? []).filter(take) : [];
+    const allMcpTools = this.mcp.tools().filter(take);
+    const pluginScope = req.pluginTexts ? scopePluginTools(allPluginTools, scopeTexts) : undefined;
+    const pluginTools = pluginScope ? pluginScope.keep : allPluginTools;
+
+    // 模型走 API tools；外部 Agent 走 hostTools。两边 MCP 都按限额 / 点名挂载
+    const wantMcp = !req.guest && (provider.kind === "model" || (provider.kind === "agent" && !req.noPlugins));
+    const mcpScope = wantMcp ? scopeMcpTools(allMcpTools, this.mcp.status(), scopeTexts) : undefined;
+
+    const baseTools =
+      provider.kind === "model"
+        ? [
+            ...coreTools,
+            ...(mcpScope?.keep ?? []),
+            ...pluginTools,
+            ...localRead.filter(take),
+            ...(skills.length ? [skillTool(skills)] : []),
+            ...(req.ask ? [askUserTool] : []),
+          ]
+        : coreTools;
+
     // 外部 Agent 用自己的终端和文件工具、不受路径沙箱约束：用提示词划好操作边界（有人可问时让它用 ask_user 问）
     const safety = provider.kind === "agent" ? agentSafetyPrompt(root, !!req.ask) : undefined;
-    // 外部 Agent 自己没有「插件中心」里的工具：把用户允许 AI 用的插件工具作为自定义工具挂给它（走本软件护栏：写操作要批准）
+    // 模型同样需要效率约束：否则容易对着一堆工具反复试探
+    const modelEfficiency = provider.kind === "model" ? AGENT_EFFICIENCY : undefined;
     const guard = this.guardFor(mode, req.guest);
     const signal = req.signal ?? new AbortController().signal;
     // 整次运行的超时：AI 等操作人回答问题 / 批准写操作的时间不算（否则人离开一会儿回来就是「运行超时」）
@@ -169,14 +208,11 @@ export class Runtime {
     const deadline = new PausableDeadline(timeoutMs);
     const approve: Approver = deadline.wrap(approveRaw);
     const ask: Asker | undefined = req.ask && deadline.wrap(req.ask);
-    const allPluginTools = provider.kind === "agent" && !req.noPlugins ? (this.extra?.tools() ?? []).filter(t => !req.disabledTools?.includes(t.name)) : [];
-    const scope = req.pluginTexts ? scopePluginTools(allPluginTools, req.pluginTexts) : undefined;
-    const pluginTools = scope ? scope.keep : allPluginTools;
-    // 外部 Agent 自己有终端能跑 git，但它没法读仓库的分支约定、也没有托管平台令牌：把 git_repos（读）和 git_mr（建合并请求）挂给它，直接执行（建 MR 不改代码，推送前用户已确认过）
+
+    // 外部 Agent 自己有终端能跑 git，但它没法读仓库的分支约定、也没有托管平台令牌：把 git_repos（读）和 git_mr（建合并请求）挂给它
     const gitHost: Record<string, HostTool> = {};
     if (provider.kind === "agent" && mode === "local" && !req.guest) {
-      for (const t of [...this.tools.filter(x => x.name === "git_repos" || x.name === "git_mr"), ...localRead]) {
-        if (req.disabledTools?.includes(t.name)) continue;
+      for (const t of [...coreTools.filter(x => x.name === "git_repos" || x.name === "git_mr"), ...localRead.filter(take)]) {
         gitHost[t.name] = {
           description: t.description,
           inputSchema: (t.jsonSchema ?? { type: "object", properties: {} }) as Record<string, unknown>,
@@ -188,27 +224,55 @@ export class Runtime {
         };
       }
     }
-    // 外部 Agent 同样看不到本软件里配置的 MCP：把已连接的 MCP 工具挂给它（走同一套护栏），并给一个 find_tool 在整个软件里找工具；
-    // 用户点名的 MCP 服务没连上 / 被停用时，把原因告诉它，别让它回答「调不到」就算了
-    const mcpOn = provider.kind === "agent" && !req.guest && !req.noPlugins;
-    const mcpScope = mcpOn ? scopeMcpTools(this.mcp.tools().filter(t => !req.disabledTools?.includes(t.name)), this.mcp.status(), [req.input, ...(req.pluginTexts ?? [])]) : undefined;
-    const mcpHost: Record<string, HostTool> = mcpScope
-      ? {
-          ...toHostTools(mcpScope.keep, { guard, approve, root, signal, ask, emit }),
-          find_tool: findToolHostTool({ servers: () => this.mcp.status(), tools: () => this.tools, skills: () => this.allSkills(root).filter(s => s.enabled), mounted: () => [...mcpScope.keep, ...pluginTools].map(t => t.name) }),
-        }
-      : {};
-    const mcpPrompt = mcpScope && (mcpScope.keep.length || mcpScope.dropped.length || mcpScope.unavailable.length || this.mcp.status().length) ? mcpNote(mcpScope, mcpScope.keep) : undefined;
-    const hostTools = provider.kind === "agent" ? { ...toHostTools(pluginTools, { guard, approve, root, signal, ask, emit }), ...mcpHost, ...gitHost, ...(req.hostTools ?? {}) } : undefined;
+    // 外部 Agent：插件 + MCP 挂 hostTools；模型已经把同批工具放进 baseTools
+    const agentPlugins = provider.kind === "agent" ? pluginTools : [];
+    const mcpHost: Record<string, HostTool> =
+      provider.kind === "agent" && mcpScope
+        ? {
+            ...toHostTools(mcpScope.keep, { guard, approve, root, signal, ask, emit }),
+            find_tool: findToolHostTool({
+              servers: () => this.mcp.status(),
+              tools: () => this.tools,
+              skills: () => this.allSkills(root).filter(s => s.enabled),
+              mounted: () => [...mcpScope.keep, ...agentPlugins].map(t => t.name),
+            }),
+          }
+        : {};
+    const mcpPrompt =
+      mcpScope && (mcpScope.keep.length || mcpScope.dropped.length || mcpScope.unavailable.length || this.mcp.status().length)
+        ? mcpNote(mcpScope, mcpScope.keep)
+        : undefined;
+    const hostTools =
+      provider.kind === "agent"
+        ? { ...toHostTools(agentPlugins, { guard, approve, root, signal, ask, emit }), ...mcpHost, ...gitHost, ...(req.hostTools ?? {}) }
+        : undefined;
     // 按需挂载时没挂上的插件：告诉它有这些能力但这一轮没挂，别自己去装客户端 / 另找办法；真需要就请用户点名
-    const droppedNote = scope?.dropped.length ? `【未挂载的插件】为了少占上下文，这一轮没有挂上这些插件的工具：${scope.dropped.join("、")}。用户的话里没提到它们；如果任务确实需要，请在回复里告诉用户“需要用 xxx 插件，请在话里点名”，不要自己去装客户端或另找办法。` : undefined;
-    const pluginNote = pluginTools.length ? `【插件工具】你可以直接调用名字以 plugin__ 开头的工具，它们是用户在「插件中心」里允许你用的插件能力（${[...new Set(pluginTools.map(t => t.name.split("__")[1]))].join("、")}）。用户让你操作这些插件对应的东西（查数据库、发 HTTP 请求、连服务器等）时，优先用它们，不要自己去装客户端或另找办法；写操作会弹窗让用户批准。` : undefined;
-    const system = [req.system ?? this.config.system, buildRulesSection(this.config.rules, root), skillsPrompt(skills), customOfficePrompt(this.config.office), safety, req.ask ? askGuidePrompt() : undefined, pluginNote, mcpPrompt, mode === "local" && looksLikeIncident(req.input, ...(req.pluginTexts ?? [])) ? incidentPrompt() : undefined].filter(Boolean).join("\n\n");
+    const droppedNote = pluginScope?.dropped.length
+      ? `【未挂载的插件】为了少占上下文，这一轮没有挂上这些插件的工具：${pluginScope.dropped.join("、")}。用户的话里没提到它们；如果任务确实需要，请在回复里告诉用户“需要用 xxx 插件，请在话里点名”，不要自己去装客户端或另找办法。`
+      : undefined;
+    const mountedPlugins = provider.kind === "model" ? pluginTools : agentPlugins;
+    const pluginNote = mountedPlugins.length
+      ? `【插件工具】你可以直接调用名字以 plugin__ 开头的工具，它们是用户在「插件中心」里允许你用的插件能力（${[...new Set(mountedPlugins.map(t => t.name.split("__")[1]))].join("、")}）。用户让你操作这些插件对应的东西（查数据库、发 HTTP 请求、连服务器等）时，优先用它们，不要自己去装客户端或另找办法；写操作会弹窗让用户批准。`
+      : undefined;
+    const system = [
+      req.system ?? this.config.system,
+      buildRulesSection(this.config.rules, root),
+      skillsPrompt(skills),
+      customOfficePrompt(this.config.office),
+      safety,
+      modelEfficiency,
+      req.ask ? askGuidePrompt() : undefined,
+      pluginNote,
+      mcpPrompt,
+      mode === "local" && looksLikeIncident(req.input, ...(req.pluginTexts ?? [])) ? incidentPrompt() : undefined,
+    ]
+      .filter(Boolean)
+      .join("\n\n");
 
     const result = await run({
       deadline,
       provider,
-      tools: req.disabledTools?.length ? baseTools.filter(t => !req.disabledTools!.includes(t.name)) : baseTools,
+      tools: baseTools,
       system,
       input: droppedNote ? `${req.input}\n\n${droppedNote}` : req.input,
       images: req.images,

@@ -84,4 +84,45 @@ describe("Runtime：规则 / 技能 / MCP 进入模型请求", () => {
     expect(last.messages[0].content).not.toContain("review：代码审查");
     expect(last.tools.map((t: any) => t.function.name)).not.toContain("use_skill");
   });
+
+  it("模型对话：pluginTexts 按需挂载，闲聊不塞无关插件工具", async () => {
+    const plugin = (name: string) => ({
+      name,
+      description: name,
+      risk: "read" as const,
+      schema: { safeParse: (v: unknown) => ({ success: true, data: v ?? {} }) } as any,
+      jsonSchema: { type: "object", properties: {} },
+      run: async () => "ok",
+    });
+    const rt = new Runtime(
+      parseConfig({
+        defaultProvider: "fake",
+        workspace: dir,
+        traceDir: path.join(dir, "traces"),
+        providers: { fake: { type: "openai-compat", baseURL: `http://127.0.0.1:${port}`, apiKey: "k", model: "m" } },
+        skills: { disabled: [], scanUserDirs: false },
+      }),
+      {
+        home: path.join(dir, "home"),
+        extra: {
+          tools: () => [plugin("plugin__io_dbx_ssh__ssh_exec"), plugin("plugin__io_github_nixing178_gitlab__gitlab_list_pipelines")],
+          prepare: async () => {},
+        },
+      },
+    );
+    try {
+      await rt.runTask({ input: "你好，随便聊聊", pluginTexts: ["你好，随便聊聊"] });
+      const names = last.tools.map((t: any) => t.function.name);
+      expect(names).not.toContain("plugin__io_dbx_ssh__ssh_exec");
+      expect(names).not.toContain("plugin__io_github_nixing178_gitlab__gitlab_list_pipelines");
+      expect(last.messages[0].content).toContain("【效率】");
+
+      await rt.runTask({ input: "看下服务器上的日志", pluginTexts: ["看下服务器上的日志"] });
+      const names2 = last.tools.map((t: any) => t.function.name);
+      expect(names2).toContain("plugin__io_dbx_ssh__ssh_exec");
+      expect(names2).not.toContain("plugin__io_github_nixing178_gitlab__gitlab_list_pipelines");
+    } finally {
+      await rt.dispose();
+    }
+  });
 });
