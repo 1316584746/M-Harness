@@ -19,7 +19,7 @@ import { ImageStrip, MsgImages } from "../components/ImageStrip";
 import { isImageFile, useImageAttach } from "../lib/useImageAttach";
 import { MsgPastes, PasteStrip } from "../components/PasteChips";
 import { type PasteRef, usePasteText } from "../lib/pasteText";
-import { RunSteps, ToolCard } from "../components/Steps";
+import { RunSteps } from "../components/Steps";
 import { isRunning, type ChatStore, type Turn } from "../lib/chatStore";
 import { buildRunView, fmtMs } from "../lib/steps";
 import { useStickBottom } from "../lib/useStickBottom";
@@ -320,17 +320,7 @@ export const AssistantMsg = memo(function AssistantMsg({ t, onRunSql }: { t: Tur
         {t.status === "error" && <span className="chip bad">失败</span>}
       </div>
 
-      {view.steps.map(s =>
-        s.tools.length ? (
-          <div key={s.n} className="inline-steps">
-            {s.text && <div className="inline-think">{s.text}</div>}
-            {s.tools.map((tool, i) => (
-              <ToolCard key={i} t={tool} />
-            ))}
-          </div>
-        ) : null,
-      )}
-
+      {/* 中间「先看文件 / 再搜一下」的旁白和工具调用不一一摊开，只留最后结论；过程点下面芯片展开 */}
       {running && !t.text && (
         <div className="activity">
           <span className="typing">

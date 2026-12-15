@@ -230,6 +230,55 @@ export function progressDigest(events: HarnessEvent[], times?: number[], maxChar
 }
 
 /**
+ * 中间过程里的旁白（每轮工具前那段「我先去看 xxx」）收进「工作过程」，外面只留最后结论。
+ * - 跑完：末尾那段只有文字、没有再跟工具的，当作结论展示；它前面的说明都折进过程。
+ * - 运行中：还在调工具时的旁白一律收进过程（底部 FlowLive 已有实时状态）；写出结论段后再露出来。
+ */
+export function conclusionSegs(segs: FlowSeg[], running: boolean): FlowSeg[] {
+  if (segs.length <= 1) return segs;
+
+  let keep = -1;
+  for (let i = segs.length - 1; i >= 0; i--) {
+    if (segs[i].say?.trim() && !segs[i].items.length) {
+      keep = i;
+      break;
+    }
+  }
+  // 跑完了但结论段也跟着工具（少见）：至少把最后一条有字的说明留在外面
+  if (keep < 0 && !running) {
+    for (let i = segs.length - 1; i >= 0; i--) {
+      if (segs[i].say?.trim()) {
+        keep = i;
+        break;
+      }
+    }
+  }
+
+  const out: FlowSeg[] = [];
+  let processAt = segs[0]?.at ?? 0;
+  let processItems: FlowItem[] = [];
+  const flushProcess = () => {
+    if (!processItems.length) return;
+    out.push({ at: processAt, items: processItems });
+    processItems = [];
+  };
+
+  segs.forEach((s, i) => {
+    if (i === keep) {
+      flushProcess();
+      out.push(s);
+      processAt = s.at;
+      return;
+    }
+    if (!processItems.length) processAt = s.at;
+    if (s.say?.trim()) processItems.push({ kind: "think", at: s.at, text: s.say.trim() });
+    for (const it of s.items) processItems.push(it);
+  });
+  flushProcess();
+  return out.length ? out : segs;
+}
+
+/**
  * 「推进动作」的事件流只留简短进度：AI 最后写出来的整份产物会显示在左边，这里不再重复贴一遍。
  * - 跑完后：最后那段只有说明、没有后续步骤的文字就是产物本身，去掉；
  * - 太长的说明（多半是在写产物）：运行中写成「正在撰写产物」，其余的截成一行。

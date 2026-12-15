@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { briefSegs, buildFlow, isAskTool, itemsSummary, segStats, toolArgLine, toolKind, type FlowItem, type FlowSeg, type ToolKind } from "../lib/flow";
+import { briefSegs, buildFlow, conclusionSegs, isAskTool, itemsSummary, segStats, toolArgLine, toolKind, type FlowItem, type FlowSeg, type ToolKind } from "../lib/flow";
 import type { HarnessEvent } from "../../../shared/api";
 import { fmtMs } from "../lib/steps";
 import { repairFlatMarkdown } from "../lib/flatMarkdown";
@@ -121,10 +121,10 @@ function Seg({ seg, endAt, live, i }: { seg: FlowSeg; endAt: number; live: boole
   );
 }
 
-/** 一轮 AI 的过程：每段「AI 说的话 + 可折叠的工作过程（思考 / 工具调用，一行一条）」 */
+/** 一轮 AI 的过程：外面只留最后结论；中间旁白 / 思考 / 工具进可折叠的「工作过程」 */
 export function FlowTranscript({ events, times, startedAt, endedAt, running, brief }: { events: HarnessEvent[]; times?: number[]; startedAt?: number; endedAt?: number; running: boolean; /** 推进动作：不重复贴整份产物，只留简短进度 */ brief?: boolean }) {
   const now = useNow(running);
-  const all = buildFlow(events, times, startedAt ?? 0);
+  const all = conclusionSegs(buildFlow(events, times, startedAt ?? 0), running);
   const segs = brief ? briefSegs(all, running) : all;
   if (!segs.length) return null;
   const end = (k: number) => (k + 1 < segs.length ? segs[k + 1].at : running ? now : endedAt ?? times?.at(-1) ?? segs[k].at);
