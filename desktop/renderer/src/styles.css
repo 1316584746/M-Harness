@@ -7778,6 +7778,8 @@ h3 {
 [data-theme="dark"] .sql-gutter { background: #1c1d22; }
 .sql-gutter div { height: 20px; }
 .sql-gutter div { position: relative; }
+.sql-gutter .sql-ln { cursor: pointer; border-radius: 3px; padding: 0 2px; }
+.sql-gutter .sql-ln:hover { color: var(--text); background: color-mix(in srgb, var(--accent, #4078f2) 16%, transparent); }
 .sql-gutter .sql-run { position: absolute; left: -18px; top: 3px; width: 14px; height: 14px; padding: 0; display: grid; place-items: center; border: 0; border-radius: 3px; background: transparent; color: var(--ok, #2aa05a); cursor: pointer; opacity: 0.75; }
 .sql-gutter .sql-run:hover { opacity: 1; background: color-mix(in srgb, var(--ok, #2aa05a) 18%, transparent); }
 .sql-run[data-tip]::after { top: 50%; left: calc(100% + 8px); transform: translateY(-50%); }

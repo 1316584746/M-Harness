@@ -1,12 +1,14 @@
-import { forwardRef, useEffect, useImperativeHandle, useMemo, useRef, useState } from "react";
+import { forwardRef, useEffect, useImperativeHandle, useMemo, useRef, useState, type ClipboardEvent } from "react";
 import { Icon, type IconName } from "../../components/Icon";
 import { applyItem, complete, type CompItem, type CompResult, type CompSource } from "../../lib/sqlComplete";
-import { statementMarks, toggleComment, tokenize } from "../../lib/sqlText";
+import { statementMarks, statementRangeAt, toggleComment, tokenize } from "../../lib/sqlText";
 
 /** 给外面的按钮用：改写全文并设置选区（格式化、注释）、取当前选区 */
 export interface SqlEditorHandle {
   replace: (value: string, a: number, b: number) => void;
   selection: () => [number, number];
+  /** 选中某段（复制整条语句前用） */
+  selectRange: (a: number, b: number) => void;
   focus: () => void;
 }
 
@@ -50,7 +52,7 @@ function caretXY(t: HTMLTextAreaElement, pos: number): { x: number; top: number;
 interface SqlEditorProps {
   value: string;
   onChange: (v: string) => void;
-  /** Ctrl + Enter：运行光标所在的语句（选中了就运行选中的） */
+  /** Ctrl + Enter：运行光标 / 选区覆盖的完整语句 */
   onRun: () => void;
   /** 行首的运行按钮：运行那一条语句 */
   onRunStatement?: (sql: string) => void;
@@ -67,7 +69,12 @@ export const SqlEditor = forwardRef<SqlEditorHandle, SqlEditorProps>(function Sq
   const ta = useRef<HTMLTextAreaElement>(null);
   const list = useRef<HTMLDivElement>(null);
   const toks = useMemo(() => tokenize(value), [value]);
-  const lines = value.split("\n").length;
+  const lineOffsets = useMemo(() => {
+    const offs = [0];
+    for (let i = 0; i < value.length; i++) if (value.charCodeAt(i) === 10) offs.push(i + 1);
+    return offs;
+  }, [value]);
+  const lines = lineOffsets.length;
   // 每条完整语句第一行的行首放一个运行按钮
   const marks = useMemo(() => new Map(statementMarks(value).map(m => [m.line, m])), [value]);
   const [pop, setPop] = useState<Pop | null>(null);
@@ -79,22 +86,45 @@ export const SqlEditor = forwardRef<SqlEditorHandle, SqlEditorProps>(function Sq
     if (t && onCaret) onCaret(t.selectionStart, t.selectionEnd);
   };
 
+  const setSel = (a: number, b: number) => {
+    const t = ta.current;
+    if (!t) return;
+    t.focus();
+    t.selectionStart = a;
+    t.selectionEnd = b;
+    caret();
+  };
+
   useImperativeHandle(ref, () => ({
     replace: (v, a, b) => {
       onChange(v);
       setPop(null);
-      requestAnimationFrame(() => {
-        const t = ta.current;
-        if (!t) return;
-        t.focus();
-        t.selectionStart = a;
-        t.selectionEnd = b;
-        caret();
-      });
+      requestAnimationFrame(() => setSel(a, b));
     },
     selection: () => [ta.current?.selectionStart ?? 0, ta.current?.selectionEnd ?? 0],
+    selectRange: (a, b) => setSel(a, b),
     focus: () => ta.current?.focus(),
   }));
+
+  /** 透明字的 textarea 在部分 Chromium 里剪贴板会空/残缺；自己写入选中原文 */
+  const onClipboard = (e: ClipboardEvent<HTMLTextAreaElement>, cut: boolean) => {
+    const t = e.currentTarget;
+    const a = t.selectionStart;
+    const b = t.selectionEnd;
+    if (b <= a) return;
+    e.preventDefault();
+    e.clipboardData.setData("text/plain", t.value.slice(a, b));
+    if (!cut) return;
+    const next = t.value.slice(0, a) + t.value.slice(b);
+    onChange(next);
+    requestAnimationFrame(() => setSel(a, a));
+  };
+
+  const selectStatementAt = (pos: number) => {
+    const m = statementRangeAt(value, pos);
+    if (!m) return;
+    setSel(m.start, m.end);
+  };
 
   /** 按光标现在的位置重新算候选；算不出来就收起 */
   const refresh = (explicit = false) => {
@@ -143,6 +173,8 @@ export const SqlEditor = forwardRef<SqlEditorHandle, SqlEditorProps>(function Sq
         <div className="sql-gutter">
           {Array.from({ length: Math.max(lines, 20) }, (_, i) => {
             const m = marks.get(i);
+            // 这一行属于哪条语句：点行号就能整条选中，方便复制
+            const lineStmt = i < lines ? statementRangeAt(value, Math.min(lineOffsets[i] ?? 0, value.length)) : null;
             return (
               <div key={i}>
                 {m && onRunStatement && (
@@ -158,7 +190,22 @@ export const SqlEditor = forwardRef<SqlEditorHandle, SqlEditorProps>(function Sq
                     <Icon name="playOutline" size={11} />
                   </button>
                 )}
-                <span aria-hidden>{i < lines ? i + 1 : ""}</span>
+                {i < lines ? (
+                  <span
+                    className={lineStmt ? "sql-ln" : undefined}
+                    title={lineStmt ? "选中整条语句（方便复制）" : undefined}
+                    data-testid={lineStmt ? "sql-ln" : undefined}
+                    onMouseDown={e => {
+                      if (!lineStmt) return;
+                      e.preventDefault();
+                      setSel(lineStmt.start, lineStmt.end);
+                    }}
+                  >
+                    {i + 1}
+                  </span>
+                ) : (
+                  <span aria-hidden />
+                )}
               </div>
             );
           })}
@@ -189,6 +236,8 @@ export const SqlEditor = forwardRef<SqlEditorHandle, SqlEditorProps>(function Sq
               if ((grew > 0 && grew <= 2 && /[\w$."`]/.test(ch)) || popRef.current) refresh();
             }}
             onSelect={caret}
+            onCopy={e => onClipboard(e, false)}
+            onCut={e => onClipboard(e, true)}
             onClick={() => {
               caret();
               setPop(null);
@@ -228,6 +277,11 @@ export const SqlEditor = forwardRef<SqlEditorHandle, SqlEditorProps>(function Sq
                 e.preventDefault();
                 return refresh(true);
               }
+              // Ctrl+L：选中光标所在的完整语句，方便复制
+              if ((e.key === "l" || e.key === "L") && (e.ctrlKey || e.metaKey) && !e.shiftKey && !e.altKey) {
+                e.preventDefault();
+                return selectStatementAt(e.currentTarget.selectionStart);
+              }
               if (e.key === "Enter" && (e.ctrlKey || e.metaKey)) {
                 e.preventDefault();
                 setPop(null);
@@ -238,21 +292,14 @@ export const SqlEditor = forwardRef<SqlEditorHandle, SqlEditorProps>(function Sq
                 const t = e.currentTarget;
                 const r = toggleComment(value, t.selectionStart, t.selectionEnd);
                 onChange(r.value);
-                requestAnimationFrame(() => {
-                  t.selectionStart = r.a;
-                  t.selectionEnd = r.b;
-                  caret();
-                });
+                requestAnimationFrame(() => setSel(r.a, r.b));
               } else if (e.key === "Tab" && !e.shiftKey) {
                 e.preventDefault();
                 const t = e.currentTarget;
                 const s = t.selectionStart;
                 const next = value.slice(0, s) + "  " + value.slice(t.selectionEnd);
                 onChange(next);
-                requestAnimationFrame(() => {
-                  t.selectionStart = t.selectionEnd = s + 2;
-                  caret();
-                });
+                requestAnimationFrame(() => setSel(s + 2, s + 2));
               }
             }}
           />

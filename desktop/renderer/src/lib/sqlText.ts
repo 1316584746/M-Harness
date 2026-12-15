@@ -57,12 +57,40 @@ export function splitStatements(sql: string): Array<{ start: number; end: number
   return out.filter(s => s.text.replace(/--[^\n]*|\/\*[\s\S]*?\*\/|[\s;]/g, "") !== "");
 }
 
-/** 光标所在的那条语句；光标在两条之间（空白里）时取前一条 */
+/** 光标所在的那条语句；半开区间 [start, end)，光标落在分号后 / 下一条开头时取下一条；夹在两条之间的空白里取前一条 */
 export function statementAt(sql: string, caret: number): string {
+  const hit = statementRangeAt(sql, caret);
+  return hit ? hit.text.trim() : "";
+}
+
+/** 同 statementAt，但带回起止位置（给「选中整条」用） */
+export function statementRangeAt(sql: string, caret: number): { start: number; end: number; text: string } | null {
   const list = splitStatements(sql);
-  if (!list.length) return "";
-  const hit = list.find(s => caret >= s.start && caret <= s.end) ?? [...list].reverse().find(s => s.end <= caret) ?? list[0];
-  return hit.text.trim();
+  if (!list.length) return null;
+  const c = Math.max(0, Math.min(caret, sql.length));
+  const hit =
+    list.find(s => c >= s.start && c < s.end) ??
+    (c === sql.length ? list[list.length - 1] : undefined) ??
+    [...list].reverse().find(s => s.end <= c) ??
+    list[0];
+  return hit;
+}
+
+/**
+ * 选区覆盖到的完整语句（与 [from,to) 相交即算）。
+ * 无选区时等同 statementAt；有选区时不会只跑半截——双击选中一个词再 Ctrl+Enter 也会扩成整条。
+ */
+export function statementsCovering(sql: string, from: number, to: number): Array<{ start: number; end: number; text: string }> {
+  const a = Math.max(0, Math.min(from, to, sql.length));
+  const b = Math.max(0, Math.min(Math.max(from, to), sql.length));
+  if (b <= a) {
+    const one = statementRangeAt(sql, a);
+    return one ? [one] : [];
+  }
+  const list = splitStatements(sql).filter(s => s.end > a && s.start < b);
+  if (list.length) return list;
+  const one = statementRangeAt(sql, a);
+  return one ? [one] : [];
 }
 
 export interface StmtMark {

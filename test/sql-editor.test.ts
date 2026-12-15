@@ -1,5 +1,31 @@
 import { describe, expect, it } from "vitest";
-import { formatSql, statementMarks, toggleComment } from "../desktop/renderer/src/lib/sqlText";
+import { formatSql, statementAt, statementMarks, statementRangeAt, statementsCovering, toggleComment } from "../desktop/renderer/src/lib/sqlText";
+
+describe("statementAt / statementsCovering：光标与选区取完整语句", () => {
+  const sql = "select 1;\n\nselect a,\n  b\nfrom t;\nselect 3";
+
+  it("光标在语句中间取整条；落在分号后取下一条", () => {
+    expect(statementAt(sql, 0)).toBe("select 1;");
+    expect(statementAt(sql, 5)).toBe("select 1;");
+    // 「select 1;」结束下标 = 9，半开区间下算下一条
+    expect(statementAt(sql, 9)).toBe("select a,\n  b\nfrom t;");
+    expect(statementAt(sql, 12)).toBe("select a,\n  b\nfrom t;");
+    expect(statementAt(sql, sql.length)).toBe("select 3");
+  });
+
+  it("半截选中一个词也扩成整条；跨多条则都带上", () => {
+    // 只选中了第二个语句里的 "select"
+    const second = statementRangeAt(sql, 12)!;
+    const wordFrom = second.start + second.text.indexOf("select");
+    expect(statementsCovering(sql, wordFrom, wordFrom + 6).map(s => s.text.trim())).toEqual(["select a,\n  b\nfrom t;"]);
+    // 从第一条末尾拖到第二条中间
+    expect(statementsCovering(sql, 0, 20).map(s => s.text.trim())).toEqual(["select 1;", "select a,\n  b\nfrom t;"]);
+  });
+
+  it("无选区时与 statementAt 一致", () => {
+    expect(statementsCovering(sql, 5, 5).map(s => s.text.trim())).toEqual([statementAt(sql, 5)]);
+  });
+});
 
 describe("statementMarks：每条完整语句的运行按钮位置", () => {
   it("一条没写分号的语句也有按钮，在它所在的行", () => {

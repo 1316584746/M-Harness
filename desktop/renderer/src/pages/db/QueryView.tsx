@@ -6,7 +6,7 @@ import { Icon } from "../../components/Icon";
 import { download } from "../../lib/download";
 import { toXlsx, XLSX_MIME } from "../../lib/xlsx";
 import { saveQuery, type SavedQuery } from "../../lib/savedQueries";
-import { cellText, formatSql, isLossy, isNull, isReadSql, splitStatements, statementAt, toCsv, toggleComment, toJson } from "../../lib/sqlText";
+import { cellText, formatSql, isLossy, isNull, isReadSql, splitStatements, statementsCovering, toCsv, toggleComment, toJson } from "../../lib/sqlText";
 import { editableSource } from "../../lib/queryEdit";
 import { DataGrid } from "./DataGrid";
 import { SqlEditor, type SqlEditorHandle } from "./SqlEditor";
@@ -24,7 +24,7 @@ export interface QueryInit {
   name?: string;
 }
 
-/** SQL 编辑器标签：写 SQL、Ctrl+Enter 运行光标所在的那条（选中了就运行选中的），结果在下面的表格里 */
+/** SQL 编辑器标签：写 SQL、Ctrl+Enter 运行光标所在的完整语句（有选中则扩到覆盖的完整语句），结果在下面的表格里 */
 export function QueryView({ conns, init, active, onSaved }: { conns: Connection[]; init: QueryInit; active: boolean; onSaved: (q: SavedQuery) => void }) {
   const [savedId, setSavedId] = useState(init.savedId);
   const [name, setName] = useState(init.name ?? "");
@@ -82,10 +82,10 @@ export function QueryView({ conns, init, active, onSaved }: { conns: Connection[
 
   const scope = () => ({ connectionId: conn!.id, database: dbName || undefined, schema: dialect === "postgresql" && schema ? schema : undefined, maxRows: 1000 });
 
-  /** 光标所在的那条；选中了就是选中的部分 */
-  const current = () => {
+  /** 光标 / 选区覆盖到的完整语句（半截选中也会扩成整条） */
+  const covering = () => {
     const [a, b] = editor.current?.selection() ?? [caret.current.a, caret.current.b];
-    return (b > a ? sql.slice(a, b).trim() : "") || statementAt(sql, a);
+    return statementsCovering(sql, a, b).map(s => s.text.trim()).filter(Boolean);
   };
 
   /** 运行一条语句（行首的按钮、Ctrl+Enter 都走这里） */
@@ -108,12 +108,17 @@ export function QueryView({ conns, init, active, onSaved }: { conns: Connection[
       setErr(r.error);
     }
   };
-  const run = () => runText(current());
+  /** Ctrl+Enter / 运行选中：扩到完整语句；盖住多条就依次跑 */
+  const run = () => {
+    const list = covering();
+    if (!list.length) return setErr("没有可运行的语句");
+    if (list.length === 1) return void runText(list[0]);
+    return void runList(list);
+  };
 
-  /** 依次运行编辑器里的全部语句，出错就停；表格里显示最后一条的结果 */
-  const runAll = async () => {
+  /** 依次跑多条，出错就停；表格里显示最后一条的结果 */
+  const runList = async (list: string[]) => {
     if (!conn || running) return;
-    const list = splitStatements(sql).map(s => s.text.trim());
     if (!list.length) return setErr("没有可运行的语句");
     if (list.some(s => !isReadSql(s)) && !window.confirm(`要在「${conn.name}」（${conn.env}）里依次执行这 ${list.length} 条语句吗？其中有会修改数据的语句。\n\n${list.map(s => s.replace(/\s+/g, " ").slice(0, 80)).slice(0, 8).join("\n")}${list.length > 8 ? "\n…" : ""}`)) return;
     setRunning(true);
@@ -137,6 +142,9 @@ export function QueryView({ conns, init, active, onSaved }: { conns: Connection[
     setGen(g => g + 1);
   };
 
+  /** 依次运行编辑器里的全部语句 */
+  const runAll = () => void runList(splitStatements(sql).map(s => s.text.trim()).filter(Boolean));
+
   // 从 AI 助手带过来的：打开就运行一次（一条就运行它，多条依次运行；会改数据的语句照样先确认）
   const autoRan = useRef(false);
   useEffect(() => {
@@ -147,9 +155,9 @@ export function QueryView({ conns, init, active, onSaved }: { conns: Connection[
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [conn?.id]);
 
-  /** 看执行计划：在语句前加 EXPLAIN（不会真的执行它） */
+  /** 看执行计划：在语句前加 EXPLAIN（不会真的执行它）；多条时只看第一条 */
   const explain = () => {
-    const text = current().replace(/;\s*$/, "");
+    const text = (covering()[0] ?? "").replace(/;\s*$/, "");
     if (!text) return setErr("没有可运行的语句");
     return runText(/^\s*explain\b/i.test(text) ? text : `EXPLAIN ${text}`, text);
   };
@@ -267,7 +275,7 @@ export function QueryView({ conns, init, active, onSaved }: { conns: Connection[
   return (
     <div className="qv" data-testid="db-query-view" hidden={!active} onKeyDown={onSaveKey}>
       <div className="qv-bar">
-        <button className="qv-ib run" data-testid="qv-run" disabled={running} onClick={() => void run()} data-tip="运行光标所在的语句，或选中的部分（Ctrl + Enter）" aria-label="运行">
+        <button className="qv-ib run" data-testid="qv-run" disabled={running} onClick={() => void run()} data-tip="运行光标所在的完整语句；有选中则扩成覆盖的完整语句（Ctrl + Enter）" aria-label="运行">
           <Icon name="play" size={14} />
         </button>
         <button className="qv-ib run" data-testid="qv-run-all" disabled={running} onClick={() => void runAll()} data-tip="依次运行全部语句，出错就停（Ctrl + Shift + Enter）" aria-label="运行全部">
@@ -275,7 +283,7 @@ export function QueryView({ conns, init, active, onSaved }: { conns: Connection[
         </button>
         {hasSel && (
           // 按下时不抢走输入框的焦点和选区
-          <button className="btn sm qv-run-sel" data-testid="qv-run-sel" disabled={running} onMouseDown={e => e.preventDefault()} onClick={() => void run()} title="只运行选中的这一段（Ctrl + Enter）">
+          <button className="btn sm qv-run-sel" data-testid="qv-run-sel" disabled={running} onMouseDown={e => e.preventDefault()} onClick={() => void run()} title="运行选中范围覆盖的完整语句（Ctrl + Enter）">
             <Icon name="play" size={12} /> 运行选中
           </button>
         )}
@@ -369,7 +377,7 @@ export function QueryView({ conns, init, active, onSaved }: { conns: Connection[
             setHasSel(sql.slice(a, b).trim() !== "");
           }}
           completion={completion}
-          placeholder="写 SQL，Ctrl + Enter 运行光标所在的那条语句；输入时有表名、字段、关键字提示，Ctrl + 空格手动唤起"
+          placeholder="写 SQL，Ctrl + Enter 运行完整语句；点行号可选中整条再复制；输入时有表名、字段提示，Ctrl + 空格手动唤起"
         />
       </div>
       <div className="qv-split" onPointerDown={splitDrag} title="拖动调整高度" />
