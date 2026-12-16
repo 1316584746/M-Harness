@@ -18,6 +18,7 @@ import { feishuProjectTools } from "./tools/feishu-project";
 import { McpManager } from "./mcp/manager";
 import { findToolHostTool, mcpNote, MCP_MOUNT_MODEL_LIMIT, scopeMcpTools } from "./prompt/mcp-scope";
 import { buildLoadToolsTool } from "./prompt/load-tools";
+import { buildFindResourcesTool } from "./prompt/resources";
 import { customOfficePrompt } from "./prompt/office";
 import { buildRulesSection } from "./prompt/rules";
 import { scanSkills, skillTool, skillsPrompt, type Skill } from "./prompt/skills";
@@ -30,6 +31,8 @@ export interface ExtraTools {
   prepare(): Promise<void>;
   /** 只读的本机工具（如日志查询）：不走插件中心的按需挂载；只在本机、非访客的运行里提供，外部 Agent 直接执行（不弹审批） */
   readTools?(): Tool[];
+  /** 软件「设置 → 连接」里已配好的连接（只给名字/类型/环境/是否启用，不含密码）：给模型 find_resources 找已有能力用 */
+  connections?(): Array<{ name: string; kind: string; env?: string; machine?: string; enabled?: boolean; note?: string }>;
 }
 
 export interface TaskRequest {
@@ -250,6 +253,14 @@ export class Runtime {
             ...optionalPlugins,
             // 按需挂载时没挂上的插件 / MCP 工具：给模型一个 load_tools，自己判断需要就按关键词挂上（不用等用户点名）
             ...(unmountedForLoad.length ? [buildLoadToolsTool(unmountedForLoad)] : []),
+            // 需要外部能力时先看软件里已经配了什么（连接 / 插件工具 / MCP / 技能），有就直接用，没有再报缺什么
+            buildFindResourcesTool({
+              connections: () => this.extra?.connections?.() ?? [],
+              servers: () => this.mcp.status(),
+              tools: () => this.tools,
+              skills: () => this.allSkills(root).filter(s => s.enabled),
+              mounted: () => [...optionalMcp, ...optionalPlugins].map(t => t.name),
+            }),
             ...localRead.filter(take),
             ...(skills.length ? [skillTool(skills)] : []),
             ...(req.ask ? [askUserTool] : []),
@@ -293,6 +304,7 @@ export class Runtime {
               servers: () => this.mcp.status(),
               tools: () => this.tools,
               skills: () => this.allSkills(root).filter(s => s.enabled),
+              connections: () => this.extra?.connections?.() ?? [],
               mounted: () => [...optionalMcp, ...agentPlugins].map(t => t.name),
             }),
           }

@@ -1,5 +1,6 @@
 import type { HostTool, Tool } from "../core/types";
 import type { McpServerStatus } from "../mcp/manager";
+import { KIND_LABEL } from "./resources";
 
 /**
  * 外部 Agent（Cursor）用的 MCP 工具挂载与「全软件找工具」。
@@ -87,6 +88,8 @@ export interface FindToolSources {
   /** 软件里能用的全部工具（MCP + 插件 + 内置） */
   tools: () => Tool[];
   skills: () => Array<{ name: string; description: string }>;
+  /** 软件「设置 → 连接」里已配好的连接（只给名字/类型/环境/是否启用） */
+  connections?: () => Array<{ name: string; kind: string; env?: string; machine?: string; enabled?: boolean; note?: string }>;
   /** 已经挂给 Agent 的自定义工具名 */
   mounted: () => string[];
 }
@@ -96,7 +99,7 @@ const ONE = (s: string, n = 100) => s.split(/\r?\n/)[0].slice(0, n);
 /** find_tool：在整个软件里按关键词找工具（MCP 服务和工具、插件工具、技能），连没连上、有没有挂上都会说明 */
 export function findToolHostTool(src: FindToolSources): HostTool {
   return {
-    description: "在本软件里搜索可用的工具：MCP 服务及其工具、插件工具、技能。用户说「用 XX mcp / XX 工具 / XX 技能」而你的工具列表里找不到时先调它；query 填服务名或关键词（空 = 列出全部 MCP 服务）。结果会写明每个服务是否已连接、工具有没有挂给你。",
+    description: "在本软件里搜索可用的工具与连接：MCP 服务及其工具、插件工具、技能、已配的连接（数据库 / Redis / 服务器 / SLS / XXL-JOB / GitLab / 终端）。需要某种能力（查库、连服务器、查日志、发消息等）而你的工具列表里找不到、或不确定软件里配没配时先调它；query 填服务名或关键词（空 = 列出全部 MCP 服务与连接）。结果会写明每个服务是否已连接、工具有没有挂给你、连接是否启用。",
     inputSchema: { type: "object", properties: { query: { type: "string", description: "关键词，如 mcp 服务名、工具名、功能" } } },
     execute: async args => {
       const q = String(args?.["query"] ?? "").trim();
@@ -113,11 +116,19 @@ export function findToolHostTool(src: FindToolSources): HostTool {
         out.push(`MCP 服务 ${s.name}（${state[s.state] ?? s.state}${s.error ? `：${ONE(s.error, 120)}` : ""}），共 ${own.length} 个工具：`);
         for (const t of (hit(s.name) ? own : match).slice(0, 30)) out.push(`  - ${t.full}${!t.enabled ? "（在设置里被关闭）" : mounted.has(t.full) ? "（已挂给你，可直接调用）" : "（本轮没挂载）"} ${ONE(t.description)}`);
       }
+      const conns = (src.connections?.() ?? []).filter(c => hit(c.name, c.kind, KIND_LABEL[c.kind] ?? "", c.env ?? "", c.machine ?? "", c.note ?? ""));
+      if (conns.length) {
+        out.push("已配的连接（设置 → 连接；插件工具需要连接时，参数填这里的名字）：");
+        for (const c of conns.slice(0, 30)) {
+          const meta = [c.env, c.machine].filter(Boolean).join(" / ");
+          out.push(`  - ${KIND_LABEL[c.kind] ?? c.kind} · ${c.name}${meta ? `（${meta}）` : ""}${c.enabled === false ? "（已停用）" : "（启用中）"}${c.note ? ` ${ONE(c.note, 60)}` : ""}`);
+        }
+      }
       const plugin = tools.filter(t => t.name.startsWith("plugin__") && hit(t.name, t.description));
       if (plugin.length) out.push("插件工具：", ...plugin.slice(0, 30).map(t => `  - ${t.name}${mounted.has(t.name) ? "（已挂给你）" : "（本轮没挂载，需要请让用户在话里点名这个插件）"} ${ONE(t.description)}`));
       const skills = src.skills().filter(s => q && hit(s.name, s.description));
       if (skills.length) out.push("技能：", ...skills.slice(0, 20).map(s => `  - ${s.name}：${ONE(s.description)}`));
-      return out.length ? out.join("\n") : `没有找到和「${q}」相关的 MCP 服务、插件工具或技能。可以不带 query 再调一次，列出全部 MCP 服务。`;
+      return out.length ? out.join("\n") : `没有找到和「${q}」相关的连接、MCP 服务、插件工具或技能。可以不带 query 再调一次，列出全部。确实没有就告诉用户缺什么、去哪配（连接 → 设置 → 连接；插件 → 设置 → 插件中心；MCP → 设置 → MCP）。`;
     },
   };
 }

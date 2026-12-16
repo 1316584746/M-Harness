@@ -77,12 +77,12 @@ export const listDir: Tool = {
 
 export const runCommand: Tool = {
   name: "run_command",
-  description: "在沙箱目录内执行一条 shell 命令（Windows 为 cmd，其他为 sh），默认 60 秒超时，最长 180 秒。长编译拆成可复跑的短命令，或让用户本机跑；不要把 timeoutSec 拉满去空等。",
+  description: "在沙箱目录内执行一条 shell 命令（Windows 为 cmd，其他为 sh），默认 60 秒超时，最长 600 秒。普通读命令 / 查询用默认；编译、单测这类确实慢的命令，先估耗时、一次把 timeoutSec 给够（如 300~600），被终止了不要用短超时反复重试（换大超时重跑一次，或后台写日志再查）。Windows 下不要把输出管到 `| more`（容易挂住）。",
   risk: "exec",
   schema: z.object({
     command: z.string().describe("要执行的命令"),
     cwd: z.string().optional().describe("工作目录，相对沙箱根目录"),
-    timeoutSec: z.number().int().min(1).max(180).optional(),
+    timeoutSec: z.number().int().min(1).max(600).optional(),
   }),
   run({ command, cwd, timeoutSec }, ctx) {
     const workdir = resolveInside(ctx.root, cwd ?? ".");

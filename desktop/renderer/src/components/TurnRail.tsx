@@ -6,7 +6,7 @@ import { activeIndex, railItems } from "../lib/turnRail";
  * 对话右侧的「提问导航」：每个提问一根短横线，当前所在的那根更长更亮；
  * 鼠标放上去显示这一问和回答的摘要，点一下跳到那一问。提问不到 2 个不显示。
  */
-export const TurnRail = memo(function TurnRail({ scroller, turns }: { scroller: RefObject<HTMLElement | null>; turns: Turn[] }) {
+export const TurnRail = memo(function TurnRail({ scroller, turns, onReveal }: { scroller: RefObject<HTMLElement | null>; turns: Turn[]; onReveal?: (id: string) => void }) {
   const items = useMemo(() => railItems(turns), [turns]);
   const [cur, setCur] = useState(0);
   const raf = useRef(0);
@@ -41,7 +41,12 @@ export const TurnRail = memo(function TurnRail({ scroller, turns }: { scroller: 
   }, [scroller, measure]);
 
   if (n < 2) return null;
-  const go = (id: string) => scroller.current?.querySelector<HTMLElement>(`[data-turn="${CSS.escape(id)}"]`)?.scrollIntoView({ block: "start", behavior: "smooth" });
+  const go = (id: string) => {
+    const node = scroller.current?.querySelector<HTMLElement>(`[data-turn="${CSS.escape(id)}"]`);
+    if (node) node.scrollIntoView({ block: "start", behavior: "smooth" });
+    // 任务页只挂最近几轮：点到更早的一问先让列表把它加载出来（由页面把那一轮展开再滚过去）
+    else onReveal?.(id);
+  };
 
   return (
     <nav className="turn-rail" aria-label="提问导航" data-testid="turn-rail">

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { __flowBuildsForTest, buildFlow, itemsSummary, liveStatus, toolArgLine, toolKind } from "../desktop/renderer/src/lib/flow";
+import { __flowBuildsForTest, buildFlow, conclusionSegs, itemsSummary, liveStatus, toolArgLine, toolKind } from "../desktop/renderer/src/lib/flow";
 
 const p = (line: string, kind?: string) => ({ type: "agent_progress", line, ...(kind ? { kind } : {}) }) as any;
 
@@ -134,6 +134,25 @@ describe("buildFlow 缓存：两种调用（带 times / 不带）轮流走时不
     buildFlow(ev, times, 999); // 下一帧再来一次
     buildFlow(ev, undefined, 0);
     expect(__flowBuildsForTest() - before).toBe(2); // 只算两次（各一份），不是每次调用都重算
+  });
+});
+
+describe("事件流不重复显示思考（运行中撕开后）", () => {
+  it("模型只有 reasoning（content 空）：不把思考再当正文贴一遍→运行中不出两行相同的「思考」", () => {
+    const reasoning = "Now I need to query the database for crm_track_trial_course to see whether course_id is null. I need DB connection details.";
+    const ev = [
+      p("Now I need to query the database for crm_track_trial_course ", "thinking"),
+      p("to see whether course_id is null. I need DB connection details.", "thinking"),
+      { type: "model_reply", step: 1, ms: 1, tokens: 1, reply: { message: { role: "assistant", content: "", reasoning } } },
+      p('🔧 plugin__io_dbx_ssh__ssh_list_connections {"connection":"悟空测试"}', "tool"),
+    ] as any[];
+    const segs = buildFlow(ev, [1, 2, 3, 4]);
+    // 以前：content 空 → displayText 从 reasoning 兑底当「正文」→ 另起一段 say；运行中 conclusionSegs 又把 say 转成 think → 两行重复
+    expect(segs.map(s => s.say).filter(Boolean)).toEqual([]);
+    const live = conclusionSegs(segs, true);
+    const thinks = live.flatMap(s => s.items.filter(i => i.kind === "think"));
+    expect(thinks).toHaveLength(1);
+    expect(thinks[0]).toMatchObject({ text: expect.stringContaining("Now I need to query") });
   });
 });
 

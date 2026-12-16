@@ -1363,6 +1363,15 @@ export class Backend {
     tools: () => this.pluginAi.tools(),
     prepare: () => this.pluginAi.prepare(),
     readTools: () => this.sls.tools(),
+    connections: () =>
+      this.connections.list().map(c => ({
+        name: c.name,
+        kind: c.kind,
+        ...(c.env ? { env: c.env } : {}),
+        ...(c.machine ? { machine: c.machine } : {}),
+        enabled: c.enabled,
+        ...(c.note ? { note: c.note } : {}),
+      })),
   };
 
   pluginAiList(): Promise<import("../shared/pluginhost").PluginAiInfo[]> {

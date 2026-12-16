@@ -14,6 +14,7 @@ import { ConvoAi, ConvoUser } from "../components/Convo";
 import { AdvanceDialog, type AdvanceOptions } from "../components/AdvanceDialog";
 import { CommitConfirmDialog, type CommitDraft } from "../components/CommitConfirmDialog";
 import { ContextDialog } from "../components/ContextDialog";
+import { TurnRail } from "../components/TurnRail";
 
 import { GroupDialog } from "../components/GroupDialog";
 import { InfoDialog } from "../components/InfoDialog";
@@ -180,6 +181,23 @@ export function TaskPage({
     }
     return out;
   }, [turns]);
+  // 右侧「提问导航」（和对话页同一套）：每一问一根短线，悬停看摘要、点击跳过去；步骤轮显示「执行 / 继续」而不是整段提示词
+  const railTurns = useMemo(() => {
+    const out: Turn[] = [];
+    for (const r of rounds) {
+      const grp = parseGroupTag(r.user.text);
+      let ask = short(grp ? grp.text : r.user.text, 80);
+      if (r.user.step) {
+        const prev = rounds[r.n - 2];
+        const again = !!prev && prev.user.step?.id === r.user.step.id && prev.user.text === r.user.text && prev.ai?.status !== "done";
+        ask = `${again ? "继续" : "执行"}「${r.user.step.name}」`;
+      }
+      out.push({ ...r.user, role: "user", text: ask });
+      const a: Turn = r.ai ?? { id: `${r.user.id}-a`, role: "assistant", text: "", events: [] };
+      out.push({ ...a, role: "assistant", text: r.ai?.text ?? "", status: r.ai?.status });
+    }
+    return out;
+  }, [rounds]);
   // 产物按「步骤」分开放：业务分析、方案设计、进行开发……（自定义动作也一样）各一份，互不覆盖；
   // 同一步骤跑了多次，显示最新一次。推进动作、以及绑到该步的右侧追问，都会更新对应产物。
   // 同名的动作（比如内置「方案设计」和自己建的「方案设计」）算同一份产物：后跑的覆盖前面的，不另开标签
@@ -808,6 +826,17 @@ export function TaskPage({
   // 每次打字都会整页重排（实测 112 轮 / 6 万节点时 10ms+/键），只挂最近 15 轮、要看更早的点一下再加
   const [showRounds, setShowRounds] = useState(15);
   const hiddenRounds = Math.max(0, rounds.length - showRounds);
+  // 提问导航点到还没加载出来的早期轮次：先把列表展开到包含它，再滚过去
+  const revealTurn = useCallback(
+    (id: string) => {
+      const idx = rounds.findIndex(r => r.user.id === id);
+      if (idx < 0) return;
+      setShowRounds(n => Math.max(n, rounds.length - idx + 2));
+      const jump = () => flow.current?.querySelector<HTMLElement>(`[data-turn="${CSS.escape(id)}"]`)?.scrollIntoView({ block: "start", behavior: "smooth" });
+      requestAnimationFrame(() => requestAnimationFrame(jump));
+    },
+    [rounds],
+  );
   const visibleRounds = useMemo(() => (hiddenRounds ? rounds.slice(-showRounds) : rounds), [rounds, hiddenRounds, showRounds]);
   const roundsView = useMemo(
     () =>
@@ -816,7 +845,7 @@ export function TaskPage({
         const st = r.ai?.status;
         const grp = parseGroupTag(r.user.text); // 飞书群里 @ 机器人问的：标出是谁问的
         return (
-          <div key={r.n} className="flow-round" data-testid="flow-round">
+          <div key={r.n} className="flow-round" data-testid="flow-round" data-turn={r.user.id}>
             <ConvoUser
               who={grp ? `群 · ${grp.who}` : "我"}
               at={r.ai?.startedAt}
@@ -1203,14 +1232,17 @@ export function TaskPage({
             <b>对话</b>
             <span className="muted">{rounds.length} 轮</span>
           </div>
-          <div className="flow-list" ref={flow} data-testid="task-flow">
-            {!rounds.length && <div className="flow-empty">还没有对话，发出第一条指令后会记录在这里</div>}
-            {hiddenRounds > 0 && (
-              <button type="button" className="flow-more" data-testid="flow-more" onClick={() => setShowRounds(n => n + 30)}>
-                显示更早的 {Math.min(30, hiddenRounds)} 轮（还有 {hiddenRounds} 轮）
-              </button>
-            )}
-            {roundsView}
+          <div className="flow-wrap">
+            <TurnRail scroller={flow} turns={railTurns} onReveal={revealTurn} />
+            <div className="flow-list" ref={flow} data-testid="task-flow">
+              {!rounds.length && <div className="flow-empty">还没有对话，发出第一条指令后会记录在这里</div>}
+              {hiddenRounds > 0 && (
+                <button type="button" className="flow-more" data-testid="flow-more" onClick={() => setShowRounds(n => n + 30)}>
+                  显示更早的 {Math.min(30, hiddenRounds)} 轮（还有 {hiddenRounds} 轮）
+                </button>
+              )}
+              {roundsView}
+            </div>
           </div>
 
           <div className="flow-composer">

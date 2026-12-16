@@ -11,6 +11,7 @@
 ## 🔒 铁律
 
 - **绝不把联调分支（master）的内容弄到 feature 分支上**：不许 `merge` / `rebase` / `pull` master 到 feature，不许强推。feature 永远保持干净，只单向往 master 送。
+- **有冲突时绝不动我的开发分支（feature）**：冲突只在 `origin/<联调分支>` 的游离 HEAD 上解；不许为了解冲突把联调分支 `merge` / `rebase` / `cherry-pick` 进 feature，也不许在 feature 上解冲突、`commit` / `amend` / `reset` / 强推——feature 的提交在联调前后必须一模一样。解不了或用户选自己解：`merge --abort` 后原样切回 feature，把冲突文件清单交给用户。
 - 合并（feature → master）只发生在 `origin/<联调分支>` 的**游离 HEAD** 上，不碰 feature 本体。
 - **不要在本地创建 / 重置 / 移动本地的联调分支**（不要 `checkout -B master`、`checkout -b master`、`branch -f`、`reset`）。要 master 的内容一律用 `origin/<联调分支>` 或游离 HEAD，否则会把本地同名分支改掉，弄丢还没推的东西。
 - 工具不允许强推，也不要想办法绕开；push 被拒就停下来。
@@ -23,6 +24,8 @@
 - 有改动可送：工作区有未提交改动，或 feature 相对 `origin/<联调分支>` 有提交。没有就写「无改动，跳过」。
 
 ## 执行步骤
+
+> 联调不跑编译 / 单测（沿用「进行开发」那一步的结果，没收过就写未跑）：不要自己加校验命令拖时间，联调就是提交确认 → 推 feature → 建 MR → 游离 HEAD 上合入联调分支并推送。
 
 ### 1. 摸清现状，先让用户验证要提交的改动，一次问完
 
@@ -61,8 +64,10 @@
 
 解冲突的原则：用只读命令拿冲突文件清单（`diff --name-only --diff-filter=U`）→ 逐个读文件 → 按 `<<<<<<<` / `=======` / `>>>>>>>` 合并，**保留 feature 这次任务的业务意图，同时纳入联调分支在冲突处的改动**（一般两边都要，不是二选一）→ 拿不准（语义冲突、两边逻辑互斥、一边删一边改）就停下来，把这一处贴给用户问怎么取舍。
 
-- **AI 解**：此刻已经在 `origin/<联调分支>` 游离 HEAD 的合并冲突态，就地解：确认无残留标记（`diff --check`）→ `add` → `commit --no-edit` → `push origin HEAD:refs/heads/<联调分支>` → `checkout <feature>`。push 被拒同上，回 feature、让用户重跑。
-- **用户选自己解**：先 `merge --abort`，再 `checkout <feature>` 回到 feature（两步分开执行）；产物里写清楚哪个仓冲突，等用户解完回复后重跑联调。
+⚠️ **解冲突只在游离 HEAD 上做，绝不动 feature**：不要切到 feature 去解冲突，不要在 feature 上 `merge` / `rebase` / `commit` / `reset`；开始前记下 `git rev-parse <feature>`，收尾时核对它没变。
+
+- **AI 解**：此刻已经在 `origin/<联调分支>` 游离 HEAD 的合并冲突态，就地解：确认无残留标记（`diff --check`）→ `add` → `commit --no-edit` → `push origin HEAD:refs/heads/<联调分支>` → `checkout <feature>`（只是回去，不改 feature）。push 被拒同上，回 feature、让用户重跑。
+- **用户选自己解**：先 `merge --abort`，再 `checkout <feature>` 回到 feature（两步分开执行；feature 原样不动）；产物里写清楚哪个仓冲突、冲突文件清单，等用户解完回复后重跑联调。
 
 ### 4. 收尾自检并写产物
 
@@ -98,6 +103,7 @@
 ## 反例（违反就重来）
 
 - ❌ 把 master `merge` / `rebase` / `pull` 进 feature。
+- ❌ 有冲突时动 feature：在 feature 上解冲突 / merge / rebase / commit / reset / 强推（feature 的提交前后必须一致）。
 - ❌ 强推任何分支，或者 push 被拒时想办法绕开。
 - ❌ 工作区有未提交改动，不问用户就直接 commit（或直接把它推出去）。
 - ❌ 用户还没确认提交内容就往下推（提交确认只问一次，不代表可以跳过）。

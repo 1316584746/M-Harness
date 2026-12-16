@@ -80,6 +80,14 @@ export function flowHasSay(events: HarnessEvent[]): boolean {
 // 以前只存一份，两个调用轮流把它覆盖掉，结果每敲一个字所有轮都要重算两遍（输入框又变卡了）。
 const FLOW_CACHE = new WeakMap<HarnessEvent[], Array<{ times?: number[]; at: number; segs: FlowSeg[] }>>();
 const FLOW_CACHE_MAX = 4;
+/** 两段思考是不是同一段内容（忽略空白；互相包含也算）：模型回复的 reasoning 重贴 / 推导的 body 雷同于思考时去重 */
+const normThought = (s: string) => s.replace(/\s+/g, " ").trim();
+const sameThought = (a: string, b: string): boolean => {
+  const x = normThought(a);
+  const y = normThought(b);
+  if (!x || !y) return false;
+  return x === y || x.includes(y) || y.includes(x);
+};
 /** 单测用：真的算了几次（缓存命中不算） */
 let flowBuilds = 0;
 export const __flowBuildsForTest = (): number => flowBuilds;
@@ -159,8 +167,8 @@ function buildFlowUncached(events: HarnessEvent[], times: number[] | undefined, 
         // 正式正文 → 对话主文；思考链 → 折叠「思考」。流式已通过 agent_progress 推过的，用终稿对齐，不重复整段再贴
         const content = e.reply.message.content?.trim();
         const reasoning = e.reply.message.reasoning?.trim();
+        let think: Extract<FlowItem, { kind: "think" }> | undefined;
         if (reasoning) {
-          let think: Extract<FlowItem, { kind: "think" }> | undefined;
           for (let k = segs.length - 1; k >= 0 && !think; k--) {
             const items = segs[k].items;
             for (let j = items.length - 1; j >= 0; j--) {
@@ -176,7 +184,9 @@ function buildFlowUncached(events: HarnessEvent[], times: number[] | undefined, 
         }
         // 正文空但思考里能抽出结论时，也要写进主回复（否则只见「工作过程」、对话区空白）
         const shown = (content || displayText(e.reply.message)).trim();
-        if (shown && !shown.startsWith("（本轮只有思考过程")) {
+        // 只是把思考本身当正文（displayText 从 reasoning 兑底、且几乎是整段思考）时：不另起一段 say——否则运行中撕开事件流时，同一段思考会先以 say 转 think 再跟真 think 重复两行；从思考里抽出来的短结论不算（那是真要显示的）
+        const dupThink = !content && !!think && sameThought(think.text, shown) && normThought(shown).length >= normThought(think.text).length * 0.8;
+        if (shown && !shown.startsWith("（本轮只有思考过程") && !dupThink) {
           let target: FlowSeg | undefined;
           for (let k = segs.length - 1; k >= 0; k--) {
             if (segs[k].say != null && segs[k].say !== "") {
@@ -280,7 +290,20 @@ export function conclusionSegs(segs: FlowSeg[], running: boolean): FlowSeg[] {
   let processItems: FlowItem[] = [];
   const flushProcess = () => {
     if (!processItems.length) return;
-    out.push({ at: processAt, items: processItems });
+    // 相邻两条思考重复（几乎同长且内容互相包含）的只留一条（say 转成的 think 与紧跟的真 think 撞车）；短结论不算
+    const items: FlowItem[] = [];
+    for (const it of processItems) {
+      if (it.kind === "think") {
+        const prev = items[items.length - 1];
+        if (prev?.kind === "think" && sameThought(prev.text, it.text)) {
+          const a = normThought(prev.text).length;
+          const b = normThought(it.text).length;
+          if (Math.min(a, b) >= Math.max(a, b) * 0.8) continue;
+        }
+      }
+      items.push(it);
+    }
+    out.push({ at: processAt, items });
     processItems = [];
   };
 

@@ -1,0 +1,33 @@
+import fs from "node:fs";
+import path from "node:path";
+import { describe, expect, it } from "vitest";
+import { AGENT_EFFICIENCY } from "../src/prompt/agent-safety";
+import { runCommand } from "../src/tools/builtin";
+
+const prompt = (name: string) => fs.readFileSync(path.resolve(process.cwd(), "desktop/renderer/src/prompts", name), "utf8");
+
+describe("提测校验不提速的老坑：180s 上限 + 反复重试 + 干等", () => {
+  it("run_command 的 timeoutSec 上限提到 600（慢编译一次跑完，不用撞超时反复重试）", () => {
+    const schema = runCommand.schema as any;
+    expect(schema.safeParse({ command: "echo hi", timeoutSec: 600 }).success).toBe(true);
+    expect(schema.safeParse({ command: "echo hi", timeoutSec: 601 }).success).toBe(false);
+    expect(runCommand.description).toContain("最长 600 秒");
+  });
+
+  it("提测（ship）校验步骤：给足 timeoutSec、超时别原地重试、别用 more 管道 / Invoke-WebRequest", () => {
+    const s = prompt("action-ship.md");
+    expect(s).toContain("timeoutSec: 300~600");
+    expect(s).toContain("被超时就换办法，别原地重试");
+    expect(s).toContain("Start-Sleep 120");
+    expect(s).toContain("`| more`");
+    expect(s).toContain("curl -s --max-time 20");
+  });
+
+  it("联调（dev）不跑编译 / 单测（只沿用进行开发的结果），不会像提测那样卡在编译上", () => {
+    const s = prompt("action-dev.md");
+    expect(s).toContain("联调不跑编译 / 单测（沿用「进行开发」那一步的结果");
+    expect(s).not.toContain("mvn compile -pl");
+    expect(AGENT_EFFICIENCY).toContain("timeoutSec` 一次给足（最长 600 秒）");
+    expect(AGENT_EFFICIENCY).toContain("别 `Start-Sleep 120` 干等");
+  });
+});
