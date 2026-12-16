@@ -92,11 +92,14 @@ describe("agent loop", () => {
     expect(result.steps).toBe(3);
   });
 
-  it("步数用完：再让模型不调工具总结进展（不算一步），历史以总结收尾，回复「继续」能接着做", async () => {
+  it("步数用完：再让模型不调工具总结进展（不算一步），历史以总结收尾且不留「用完」提示（否则下轮模型以为自己没工具），回复「继续」能接着做", async () => {
     const loop = [...Array.from({ length: 3 }, (_, i) => call("list_dir", { path: "." }, `c${i}`)), say("已查了目录，还差改配置，建议下一步改 a.yml")];
     const { result, events } = await go(loop, { maxSteps: 3 });
     expect(result).toMatchObject({ reason: "max_steps", steps: 3, text: "已查了目录，还差改配置，建议下一步改 a.yml", error: "超过最大步数 3" });
-    expect(result.messages.at(-2)).toMatchObject({ role: "user", content: expect.stringContaining("步数已用完") });
+    // 控制提示只给收尾那一轮用（model_call 里看得到），不进会话历史
+    const wrapCall = events.filter(e => e.type === "model_call").at(-1) as any;
+    expect(JSON.stringify(wrapCall.messages)).toContain("步数已用完");
+    expect(result.messages.some(m => typeof m.content === "string" && m.content.includes("步数已用完"))).toBe(false);
     expect(result.messages.at(-1)).toMatchObject({ role: "assistant", content: "已查了目录，还差改配置，建议下一步改 a.yml" });
     expect(events.filter(e => e.type === "model_call").map(e => (e as any).step)).toEqual([1, 2, 3, 4]);
   });
@@ -124,7 +127,8 @@ describe("agent loop", () => {
     expect(result.error).toContain("重复 15 次");
     expect(result.error).toContain("list_dir");
     expect(result.text).toContain("卡住了");
-    expect(result.messages.at(-2)).toMatchObject({ role: "user", content: expect.stringContaining("你在重复同样的调用") });
+    expect(result.messages.some(m => typeof m.content === "string" && m.content.includes("你在重复同样的调用"))).toBe(false);
+    expect(result.messages.at(-1)).toMatchObject({ role: "assistant", content: "卡住了，我已经查了很多遍同一个目录" });
   });
 
   it("参数不同的调用不算重复", async () => {

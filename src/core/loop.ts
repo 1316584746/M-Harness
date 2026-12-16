@@ -1,4 +1,4 @@
-import { ContextManager, slimMessagesForHistory, truncate } from "./context";
+import { ContextManager, dropControlHints, slimMessagesForHistory, truncate } from "./context";
 import { Guardrails, denyAll, type Approver } from "./guardrails";
 import type { Asker, Emit, HostTool, ModelAdapter, Msg, Provider, RunResult, Tool } from "./types";
 import { newRunId } from "./trace";
@@ -90,10 +90,19 @@ export async function runAgent(
   let budgetHit = false;
   let usedTools = 0;
   const byName = new Map(tools.map(t => [t.name, t]));
+  // 动态挂载：模型自己调 load_tools 把本轮没挂上的插件 / MCP 工具挂进来，下一步就能直接调
+  const addTools = (list: Tool[]) => {
+    for (const t of list) {
+      if (byName.has(t.name)) continue;
+      tools.push(t);
+      byName.set(t.name, t);
+    }
+  };
 
   let messages: Msg[] = [
     { role: "system", content: opts.system },
-    ...(opts.history ?? []),
+    // 历史里蒙混进来的控制提示（旧版本存进去的「不能再调工具」）一律丢掉，否则模型会以为自己没工具
+    ...dropControlHints(opts.history),
     userMsg(opts),
   ];
   let steps = 0;
@@ -101,7 +110,7 @@ export async function runAgent(
 
   const finish = (reason: RunResult["reason"], text = "", error?: string): RunResult => {
     emit({ type: "done", reason, text, error });
-    return { reason, text, steps, tokens, error, messages: slimMessagesForHistory(messages.slice(1)) };
+    return { reason, text, steps, tokens, error, messages: dropControlHints(slimMessagesForHistory(messages.slice(1))) };
   };
 
   for (let step = 1; unlimited || step <= maxSteps; step++) {
@@ -193,7 +202,7 @@ export async function runAgent(
     const elapsed = new Map<string, number>();
     if (canParallel) {
       const t0 = Date.now();
-      const results = await Promise.all(runnable.map(p => p.tool.run(p.args, { signal, root, ask: opts.ask }).catch(e => `工具异常：${e?.message ?? e}`)));
+      const results = await Promise.all(runnable.map(p => p.tool.run(p.args, { signal, root, ask: opts.ask, addTools }).catch(e => `工具异常：${e?.message ?? e}`)));
       runnable.forEach((p, i) => {
         outputs.set(p.id, results[i]!);
         elapsed.set(p.id, Date.now() - t0);
@@ -201,7 +210,7 @@ export async function runAgent(
     } else {
       for (const p of runnable) {
         const t1 = Date.now();
-        outputs.set(p.id, await p.tool.run(p.args, { signal, root, ask: opts.ask }).catch(e => `工具异常：${e?.message ?? e}`));
+        outputs.set(p.id, await p.tool.run(p.args, { signal, root, ask: opts.ask, addTools }).catch(e => `工具异常：${e?.message ?? e}`));
         elapsed.set(p.id, Date.now() - t1);
       }
     }
@@ -267,7 +276,7 @@ export async function runAgent(
     } catch {
       /* 总结不出来就算了，照旧按步数用完处理 */
     }
-    if (!summary) messages = messages.filter(m => m !== hint); // 没总结成：别把这条提示留在历史里（历史要以工具结果结尾才合法）
+    // 收尾提示只用于这一轮，不进历史（finish 还会统一滤一遍）：不然存进会话后，后面每轮模型都以为自己没工具
   }
   // 探索预算到了且写出了结论：按正常完成交给 UI（产物能进左侧），别显示成「出错」
   if (budgetHit && summary) return finish("final", summary);

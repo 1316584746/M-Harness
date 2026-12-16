@@ -1183,7 +1183,9 @@ pre.mini {
   resize: none;
   background: transparent;
   line-height: 1.5;
-  max-height: 200px;
+  /* 随内容自增高（Chromium 123+）：以前靠 JS 每敲一个字先 height=auto 再读 scrollHeight，会强制整页重排，长对话下输入就卡 */
+  field-sizing: content;
+  max-height: max(96px, 45vh);
   padding: 4px 0;
 }
 .composer textarea::placeholder {
@@ -6106,6 +6108,7 @@ span.px-pill {
   box-sizing: border-box;
   padding: 14px 16px 8px;
   min-height: 60px;
+  field-sizing: content;
   resize: none;
 }
 /* 栏窄放不下时：两个选择框（Agent / 模型）始终在同一行，换行的是右边的操作按钮（靠右） */
@@ -9435,3 +9438,42 @@ button.ft-row.tool:not(.can):hover{background:none}
 .cc-files { max-height: 148px; overflow: auto; margin: 4px 0 6px; padding: 6px 8px; list-style: none; border: 1px solid var(--border); border-radius: 8px; background: var(--surface-2); font-family: var(--mono); font-size: 11.5px; color: var(--text-2); }
 .cc-files li { padding: 1px 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .cc-status { display: inline-block; min-width: 18px; color: var(--accent); }
+
+/* 步骤轮在对话里直接显示的完整产物正文（左侧栏里也有一份） */
+.step-summary-note { margin-top: 4px; font-size: 12px; }
+.step-summary-note .link { cursor: pointer; color: var(--accent); }
+
+.step-product { margin-top: 8px; }
+
+/* 长对话打字不卡：屏幕外的 Markdown 块 / 对话轮次不参与每帧布局（Chromium content-visibility）。
+   实测 112 轮对话 / 113 个 Markdown 块（6 万 DOM 节点）：每次按键整页重排从 8~14ms 降到 2~3ms。 */
+.md {
+  content-visibility: auto;
+  contain-intrinsic-size: auto 400px;
+}
+.flow-round {
+  content-visibility: auto;
+  contain-intrinsic-size: auto 120px;
+}
+.ft-say {
+  content-visibility: auto;
+  contain-intrinsic-size: auto 200px;
+}
+
+/* 对话只挂最近 N 轮时的「显示更早的」按钮（简化版虚拟列表） */
+.flow-more {
+  display: block;
+  width: 100%;
+  margin: 0 0 10px;
+  padding: 6px 10px;
+  border: 1px dashed var(--border-strong);
+  border-radius: 8px;
+  background: transparent;
+  color: var(--text-2);
+  font-size: 12px;
+  cursor: pointer;
+}
+.flow-more:hover {
+  border-color: var(--accent);
+  color: var(--text);
+}

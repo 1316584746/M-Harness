@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { AdvanceRequestDTO, AppState, McpServerDTO, RepoInfo, RepoSyncDTO, StartBranchDTO, WorkChatDTO, WorktreeDTO } from "../../../shared/api";
 import { md, startOfDay } from "../../../shared/schedule";
 import { api } from "../api";
@@ -381,15 +381,27 @@ export function TaskPage({
   // ───── 输入 ─────
   const [input, setInput] = useState(() => (turns.length === 0 ? taskPrompt(task) : ""));
   const area = useRef<HTMLTextAreaElement>(null);
+  // 打字卡顿探针：记录一次按键的「渲染+布局」与首帧耗时，慢了就记到数据目录 perf.log（下次卡了直接看数值定位）
+  const typeAt = useRef(0);
+  const onType = (v: string) => {
+    typeAt.current = performance.now();
+    setInput(v);
+  };
+  useLayoutEffect(() => {
+    const t0 = typeAt.current;
+    if (!t0) return;
+    const ms = performance.now() - t0;
+    typeAt.current = 0;
+    requestAnimationFrame(() => {
+      const raf = performance.now() - t0;
+      if (ms > 16 || raf > 40) void api.perfLog("task-input", Math.round(ms), { raf: Math.round(raf), rounds: rounds.length, chars: input.length }).catch(() => {});
+    });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [input]);
   // 输入 / 弹出动作、技能、MCP 菜单（和对话页同一个）
   const slashActions = useMemo(() => ((parseCfg(state.configText)?.actions ?? []) as Array<{ id: string; name: string; prompt: string; hidden?: boolean; skill?: string; output?: string }>).filter(a => !a.hidden), [state.configText]);
   const slash = useSlashMenu({ input, setInput, area, actions: slashActions });
-  useEffect(() => {
-    const el = area.current;
-    if (!el) return;
-    el.style.height = "auto";
-    el.style.height = Math.min(Math.max(el.scrollHeight, 64), 220) + "px";
-  }, [input]);
+  // 输入框自动长高改由 CSS field-sizing: content（styles.css）；不再每敲一个字 height=auto 再读 scrollHeight 强制整页重排
   const pics = useImageAttach();
   const pasted = usePasteText();
   const send = (override?: string, o?: { fresh?: boolean; step?: StepRef; extra?: string; revise?: boolean; rework?: boolean; resume?: boolean }) => {
@@ -660,9 +672,14 @@ export function TaskPage({
   retryRef.current = retry;
   const answerAskRef = useRef(chat.answerAsk);
   answerAskRef.current = chat.answerAsk;
+  // 对话列表只挂最近这么多轮（Flowship 用虚拟列表；我们做简化版）：历史多了全挂在 DOM 里，
+  // 每次打字都会整页重排（实测 112 轮 / 6 万节点时 10ms+/键），只挂最近 15 轮、要看更早的点一下再加
+  const [showRounds, setShowRounds] = useState(15);
+  const hiddenRounds = Math.max(0, rounds.length - showRounds);
+  const visibleRounds = useMemo(() => (hiddenRounds ? rounds.slice(-showRounds) : rounds), [rounds, hiddenRounds, showRounds]);
   const roundsView = useMemo(
     () =>
-      rounds.map(r => {
+      visibleRounds.map(r => {
         const v = r.ai ? buildRunView(r.ai.events, r.ai.times?.length === r.ai.events.length ? r.ai.times : undefined) : null;
         const st = r.ai?.status;
         const grp = parseGroupTag(r.user.text); // 飞书群里 @ 机器人问的：标出是谁问的
@@ -702,6 +719,17 @@ export function TaskPage({
               >
                 <div className="flow-proc" data-testid="flow-proc">
                   <FlowTranscript events={r.ai.events} times={r.ai.times?.length === r.ai.events.length ? r.ai.times : undefined} startedAt={r.ai.startedAt} running={st === "running"} brief={!!r.user.step} />
+                  {/* 步骤轮（方案设计 / 进行开发…）：完整正文除了左侧产物栏，对话里也直接贴出来（以前不贴，用户以为没产出） */}
+                  {r.user.step && st === "done" && r.ai.text?.trim() && (
+                    <div className="ft-say step-product" data-testid="flow-step-product">
+                      <Markdown text={repairFlatMarkdown(r.ai.text)} />
+                      <div className="step-summary-note">
+                        <a className="link" onClick={() => (setSel(r.n), setTabKey(null))}>
+                          在左侧「{r.user.step.name}」产物栏查看 →
+                        </a>
+                      </div>
+                    </div>
+                  )}
                   {/* 自由对话（无 step）：事件流若仍没有主文，用落盘 text 兜底。追问同步产物走 brief，正文在左侧，这里不重复贴 */}
                   {!r.user.step && st === "done" && r.ai.text?.trim() && !flowHasSay(r.ai.events) && (
                     <div className="ft-say" data-testid="flow-say-fallback">
@@ -734,7 +762,7 @@ export function TaskPage({
         );
       }),
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [rounds, provider, running, chat.asks, lastRound?.n],
+    [visibleRounds, provider, running, chat.asks, lastRound?.n],
   );
   // 左侧产物 Markdown 也在输入时不重算（产物往往很长）
   const shownMd = useMemo(() => (shown?.ai?.text ? repairFlatMarkdown(shown.ai.text) : ""), [shown?.ai?.text]);
@@ -1042,6 +1070,11 @@ export function TaskPage({
           </div>
           <div className="flow-list" ref={flow} data-testid="task-flow">
             {!rounds.length && <div className="flow-empty">还没有对话，发出第一条指令后会记录在这里</div>}
+            {hiddenRounds > 0 && (
+              <button type="button" className="flow-more" data-testid="flow-more" onClick={() => setShowRounds(n => n + 30)}>
+                显示更早的 {Math.min(30, hiddenRounds)} 轮（还有 {hiddenRounds} 轮）
+              </button>
+            )}
             {roundsView}
           </div>
 
@@ -1059,7 +1092,7 @@ export function TaskPage({
                 ref={area}
                 data-testid="task-input"
                 rows={2}
-                style={{ height: taH, maxHeight: "45vh" }}
+                style={{ minHeight: taH, maxHeight: "45vh" }}
                 value={input}
                 placeholder={
                   running
@@ -1072,7 +1105,7 @@ export function TaskPage({
                         ? `问「${activeProductStep.name}」或说「把…改成/补上…」——只有改产物才会同步左侧`
                         : "想改、想问、输入 / 选动作或技能，也可拖入文件或粘贴图片（Enter 发送，Shift+Enter 换行）"
                 }
-                onChange={e => setInput(e.target.value)}
+                onChange={e => onType(e.target.value)}
                 onPaste={e => {
                   pasted.onPaste(e);
                   if (!e.defaultPrevented) pics.onPaste(e);

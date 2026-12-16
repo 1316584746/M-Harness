@@ -17,6 +17,7 @@ import { dingtalkProjectTools } from "./tools/dingtalk-project";
 import { feishuProjectTools } from "./tools/feishu-project";
 import { McpManager } from "./mcp/manager";
 import { findToolHostTool, mcpNote, MCP_MOUNT_MODEL_LIMIT, scopeMcpTools } from "./prompt/mcp-scope";
+import { buildLoadToolsTool } from "./prompt/load-tools";
 import { customOfficePrompt } from "./prompt/office";
 import { buildRulesSection } from "./prompt/rules";
 import { scanSkills, skillTool, skillsPrompt, type Skill } from "./prompt/skills";
@@ -237,12 +238,18 @@ export class Runtime {
     const optionalPlugins = capPlugin.kept;
     const pluginDropped = [...new Set([...(pluginScope?.dropped ?? []), ...capPlugin.droppedGroups])];
 
+    // 按需挂载时没挂上的插件 / MCP 工具（给模型 load_tools 自己按需挂）
+    const mountedNames = new Set([...optionalMcp, ...optionalPlugins].map(t => t.name));
+    const unmountedForLoad = [...allMcpTools, ...allPluginTools].filter(t => !mountedNames.has(t.name) && take(t));
+
     const baseTools =
       provider.kind === "model"
         ? [
             ...coreTools,
             ...optionalMcp,
             ...optionalPlugins,
+            // 按需挂载时没挂上的插件 / MCP 工具：给模型一个 load_tools，自己判断需要就按关键词挂上（不用等用户点名）
+            ...(unmountedForLoad.length ? [buildLoadToolsTool(unmountedForLoad)] : []),
             ...localRead.filter(take),
             ...(skills.length ? [skillTool(skills)] : []),
             ...(req.ask ? [askUserTool] : []),
@@ -298,9 +305,12 @@ export class Runtime {
       provider.kind === "agent"
         ? { ...toHostTools(agentPlugins, { guard, approve, root, signal, ask, emit }), ...mcpHost, ...gitHost, ...(req.hostTools ?? {}) }
         : undefined;
-    // 按需挂载时没挂上的插件：告诉它有这些能力但这一轮没挂，别自己去装客户端 / 另找办法；真需要就请用户点名
+
+    // 按需挂载时没挂上的插件：模型自己调 load_tools 按需挂；外部 Agent 只能查（find_tool）后请用户点名
     const droppedNote = pluginDropped.length
-      ? `【未挂载的插件】为了少占上下文，这一轮没有挂上这些插件的工具：${pluginDropped.join("、")}。用户的话里没提到它们；如果任务确实需要，请在回复里告诉用户“需要用 xxx 插件，请在话里点名”，不要自己去装客户端或另找办法。`
+      ? provider.kind === "model"
+        ? `【未挂载的插件】为了少占上下文，这一轮先没挂这些插件的工具：${pluginDropped.join("、")}。需要时**自己调 load_tools（关键词 / 插件名）把它们挂上用**，不用等用户点名；确实没有（没装 / 没配）再告诉用户。`
+        : `【未挂载的插件】为了少占上下文，这一轮没有挂上这些插件的工具：${pluginDropped.join("、")}。用户的话里没提到它们；如果任务确实需要，先调 find_tool 看能不能用，能用的请在回复里告诉用户“需要用 xxx 插件，请在话里点名”，不要自己去装客户端或另找办法。`
       : undefined;
     const mountedPlugins = provider.kind === "model" ? optionalPlugins : agentPlugins;
     const pluginNote = mountedPlugins.length

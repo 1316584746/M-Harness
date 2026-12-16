@@ -583,6 +583,8 @@ export interface HarnessApi {
   repoSync(name: string): Promise<RepoSyncDTO>;
   /** 「进行开发」开始前：给每个仓库基于基线分支新建 feature-需求名称-日期 分支并切过去 */
   repoStartBranch(names: string[], title: string, dirs?: Record<string, string>): Promise<StartBranchDTO[]>;
+  /** 输入卡顿探针：把一次输入后的渲染耗时记到数据目录的 perf.log（慢了才记） */
+  perfLog(label: string, ms: number, extra?: Record<string, unknown>): Promise<void>;
   /** 联调 / 提测开始前：看各仓工作区有没有未提交的改动（应用内「确认提交」弹框用） */
   repoPendingChanges(dirs: Record<string, string>): Promise<PendingRepoDTO[]>;
   /** 弹框里点确认后由应用直接提交（只 add 列出的文件，不动其他文件） */

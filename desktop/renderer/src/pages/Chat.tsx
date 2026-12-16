@@ -1,4 +1,4 @@
-import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { AppState, AskRequest } from "../../../shared/api";
 import { api } from "../api";
 import { AskForm } from "../components/AskCard";
@@ -42,6 +42,23 @@ const SUGGESTIONS = [
 export function Chat({ state, store, onChanged, prefill }: { state: AppState; store: ChatStore; onChanged: () => void; prefill?: { text: string; n: number } | null }) {
   const { active, provider, workspace } = store;
   const [input, setInput] = useState("");
+  // 打字卡顿探针：记录一次按键的「渲染+布局」与首帧耗时，慢了就记到数据目录 perf.log
+  const typeAt = useRef(0);
+  const onType = (v: string) => {
+    typeAt.current = performance.now();
+    setInput(v);
+  };
+  useLayoutEffect(() => {
+    const t0 = typeAt.current;
+    if (!t0) return;
+    const ms = performance.now() - t0;
+    typeAt.current = 0;
+    requestAnimationFrame(() => {
+      const raf = performance.now() - t0;
+      if (ms > 16 || raf > 40) void api.perfLog("chat-input", Math.round(ms), { raf: Math.round(raf), turns: turns.length, chars: input.length }).catch(() => {});
+    });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [input]);
   const [ctxOpen, setCtxOpen] = useState(false);
   const [minH, setMinH] = useState(96);
   const bottom = useRef<HTMLDivElement>(null);
@@ -70,9 +87,10 @@ export function Chat({ state, store, onChanged, prefill }: { state: AppState; st
   useEffect(() => {
     const el = area.current;
     if (!el) return;
-    el.style.height = "auto";
-    el.style.height = Math.min(Math.max(el.scrollHeight, minH), maxInputH()) + "px";
-  }, [input, minH]);
+    // 只调整输入框最小高度（拖拽把手 / 改了最小高）：自动长高靠 CSS field-sizing: content，
+    // 不再每敲一个字就 height=auto 再读 scrollHeight（那会强制整页重排，长对话下打字会卡）
+    if (el.style.height) el.style.height = "";
+  }, [minH]);
 
   // 每个对话各自保留还没发出去的输入：切走时存起来，切回来时还原（新对话是空的）
   const inputRef = useRef(input);
@@ -259,7 +277,7 @@ export function Chat({ state, store, onChanged, prefill }: { state: AppState; st
               value={input}
               style={{ minHeight: minH }}
               placeholder={running ? (ask ? "AI 在等你回答上面的问题：在卡片里选 / 填，或点跳过；这里输入的口令 / 补充会直接当回答发过去" : "运行中…回车排队，这一轮结束后自动发送；也可点右下角停止") : slash.hasPick ? "补充这次的具体指令，然后发送（Enter）" : "给 Agent 一个任务、输入 / 选动作或技能，也可拖入文件或粘贴图片（Enter 发送，Shift+Enter 换行）"}
-              onChange={e => setInput(e.target.value)}
+              onChange={e => onType(e.target.value)}
               onPaste={e => {
                 pasted.onPaste(e);
                 if (!e.defaultPrevented) pics.onPaste(e);
@@ -315,9 +333,18 @@ const ChatTurns = memo(function ChatTurns({
   onRetry?: () => void;
 }) {
   const lastId = turns.at(-1)?.id;
+  // 同样只挂最近 20 条（简化的窗口化）：对话很长时不用把上百条消息全挂在 DOM 里跟每次输入一起重排
+  const [show, setShow] = useState(20);
+  const hidden = Math.max(0, turns.length - show);
+  const list = hidden ? turns.slice(-show) : turns;
   return (
     <>
-      {turns.map(t =>
+      {hidden > 0 && (
+        <button type="button" className="flow-more" data-testid="chat-more" onClick={() => setShow(n => n + 20)}>
+          显示更早的 {Math.min(20, hidden)} 条（还有 {hidden} 条）
+        </button>
+      )}
+      {list.map(t =>
         t.role === "user" ? (
           <UserMsg key={t.id} id={t.id} text={t.text} images={t.images} pastes={t.pastes} />
         ) : (

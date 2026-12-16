@@ -59,6 +59,17 @@ export function slimMessagesForHistory(msgs: Msg[], maxReasoning = 1500): Msg[] 
 }
 
 /**
+ * 工作过程里系统注入的「控制指令」（预算 / 步数用完时的收尾提示）：只用于当时那一轮，不属于对话内容。
+ * 绝不能进会话历史——一旦存进去，后面每轮模型都会看到「这次不能再调用任何工具了」，以为自己没工具、动不了手（2026-12-16 实际踩到）。
+ */
+const CONTROL_HINT = /^【(?:探索预算已用完|步数已用完|你在重复同样的调用)/;
+
+export function dropControlHints(msgs: Msg[] | undefined): Msg[] {
+  if (!msgs?.length) return msgs ?? [];
+  return msgs.filter(m => !(m.role === "user" && CONTROL_HINT.test(String(m.content ?? ""))));
+}
+
+/**
  * 去掉末尾「assistant 已发起 toolCalls、但 tool 结果还不齐」的半截。
  * 中断时偶发，若原样进历史，下一轮 API 会拒收整段对话。
  */
@@ -217,7 +228,7 @@ export function shouldPersistRunHistory(reason: string, messages: Msg[]): boolea
 export function historyAfterRun(reason: string, messages: Msg[] | undefined, prev: Msg[]): Msg[] {
   const msgs = messages ?? [];
   if (!shouldPersistRunHistory(reason, msgs)) return prev;
-  return sanitizeIncompleteToolPairs(compactHistory(slimMessagesForHistory(msgs)));
+  return sanitizeIncompleteToolPairs(compactHistory(dropControlHints(slimMessagesForHistory(msgs))));
 }
 
 export function truncate(s: string, max: number): string {

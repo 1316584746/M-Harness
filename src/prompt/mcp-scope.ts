@@ -77,7 +77,7 @@ export function mcpNote(scope: McpScope, mounted: Tool[]): string {
     "【MCP 与工具】用户在本软件里配置了 MCP 服务，它们的工具以 mcp__<服务>__<工具> 的名字挂在你的自定义工具里" + (segs.length ? `（已挂载：${segs.join("、")}）` : "（这一轮没有可用的）") + "。",
     "用户说「用 XX mcp / XX 工具」时：先在你的工具列表里按服务名、工具名、说明找；没有就调 find_tool 在整个软件（MCP 服务、插件、技能）里搜；找到就直接用，不要因为眼前列表里没有就回答「没有」，更不要让用户去别处配置。",
   ];
-  if (scope.dropped.length) lines.push(`这一轮没挂的 MCP 服务（工具定义占地方 / 用户没点名）：${scope.dropped.join("、")}。需要时在回复里请用户点名。`);
+  if (scope.dropped.length) lines.push(`这一轮没挂的 MCP 服务（工具定义占地方 / 用户没点名）：${scope.dropped.join("、")}。需要时自己调 load_tools（关键词）挂上用；没有 load_tools 就先用 find_tool 查、再请用户点名。`);
   for (const u of scope.unavailable) lines.push(`用户点名的 MCP 服务「${u.server}」现在不能用：${u.why}。如实告诉用户原因和该怎么处理（设置 → MCP 里重连 / 启用），不要编造它的结果。`);
   return lines.join("\n");
 }

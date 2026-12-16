@@ -248,6 +248,16 @@ function registerIpc() {
   ipcMain.handle("defects:transition", (_e, key: string, tid: string) => backend.defectTransition(String(key), String(tid)));
   ipcMain.handle("automation:running", () => backend.automation.list().filter(a => backend.automation.isRunning(a.id)).map(a => a.id));
   ipcMain.handle("repo:sync", (_e, name: string) => backend.repoSync(String(name)));
+  ipcMain.handle("perf:log", (_e, label: unknown, ms: unknown, extra: unknown) => {
+    try {
+      const file = path.join(home, "perf.log");
+      if (fs.existsSync(file) && fs.statSync(file).size > 512 * 1024) fs.renameSync(file, `${file}.1`);
+      const rec = { at: new Date().toISOString(), label: String(label ?? ""), ms: Number(ms) || 0, ...(extra && typeof extra === "object" ? { extra } : {}) };
+      fs.appendFileSync(file, JSON.stringify(rec) + "\n");
+    } catch {
+      /* 计不上也不影响使用 */
+    }
+  });
   ipcMain.handle("repo:start-branch", (_e, names: string[], title: string, dirs: unknown) => backend.repoStartBranch(Array.isArray(names) ? names.map(String) : [], String(title ?? ""), dirMap(dirs)));
   ipcMain.handle("repo:pending-changes", (_e, dirs: unknown) => backend.repoPendingChanges(dirMap(dirs) ?? {}));
   ipcMain.handle("repo:commit-pending", (_e, items: unknown) =>

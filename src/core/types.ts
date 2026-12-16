@@ -84,6 +84,8 @@ export interface ToolCtx {
   root: string;
   /** 向操作人提问（只有桌面端的对话提供；没有就不能问） */
   ask?: Asker;
+  /** 把新工具挂进这一轮的可用工具里（模型自己调 load_tools 挂插件 / MCP 工具后，下一步就能直接调） */
+  addTools?: (tools: Tool[]) => void;
 }
 
 export interface Tool extends ToolSpec {
