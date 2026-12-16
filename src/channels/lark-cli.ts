@@ -165,29 +165,43 @@ export class LarkCliChannel {
 
   async handleEvent(ev: any, onMessage: (m: IncomingMessage) => void): Promise<void> {
     if (ev.type && ev.type !== EVENT_KEY) return;
-    if (ev.sender_type === "bot") return; // 忽略机器人自己和其他机器人的消息，防回环
     const messageId: string | undefined = ev.message_id ?? ev.id;
     if (!messageId || this.isDuplicate(messageId)) return;
-    this.lastInboundAt = Date.now(); // 收到过真人消息（测试机器人时用来判断「收」是不是通的）
 
     const sender: string = ev.sender_id ?? "unknown";
+    const isGroup = ev.chat_type === "group";
+    const mentions: Array<{ id?: string; key?: string; name?: string }> = ev.mentions ?? [];
+    const botId = await this.getBotOpenId();
+    // 机器人（智能体）发的消息：默认忽略（防回环），但「群里明确 @ 到本机器人」时放行
+    // （别的 harness 机器人找我们确认口径 / 交接任务，如江耳的Flowship @M-码上到），带严格限流防两机器人互聊。
+    // 配置 botMentions=false 则一律忽略机器人消息。
+    const isBotSender = ev.sender_type === "bot" || ev.sender_type === "app";
+    if (isBotSender) {
+      if (this.cfg.botMentions === false) return;
+      if (!isGroup || !botId) return; // 单聊里的机器人消息不接
+      if (sender === botId) return; // 自己（防回环）
+      if (!mentions.some(m => m.id === botId)) return; // 必须明确 @ 到本机器人
+      if (!this.botMentionAllowed(`${ev.chat_id ?? ""}:${sender}`)) {
+        this.log(`[feishu-cli] 机器人 ${sender} 短时间内 @ 太多次，已忽略（防互聊循环）`);
+        return;
+      }
+    }
+    this.lastInboundAt = Date.now(); // 收到过真人消息（测试机器人时用来判断「收」是不是通的）
+
     if (this.cfg.allowChats.length && !this.cfg.allowChats.includes(ev.chat_id)) return;
     const isOwner = !this.cfg.allowUsers.length || this.cfg.allowUsers.includes(sender);
-    const isGroup = ev.chat_type === "group";
     // 访客：不在「允许的用户」里、但在群里 @ 了机器人的群成员（单聊里的陌生人仍然一律忽略）
     const guest = !isOwner;
     if (guest && (!isGroup || this.cfg.groupOpen === false)) return;
 
-    const mentions: Array<{ id?: string; key?: string; name?: string }> = ev.mentions ?? [];
-    const botId = await this.getBotOpenId();
     if (isGroup && (this.cfg.groupRequireMention || guest)) {
       // 访客必须明确 @ 到机器人本身；拿不到机器人 id 时宁可不响应，也不能「任何 @ 都响应」
       const hit = botId ? mentions.some(m => m.id === botId) : !guest && mentions.length > 0;
       if (!hit) return;
     }
 
-    // 群里的回复都 @ 提问人（单聊不用）
-    const at = asAt(sender, isGroup);
+    // 群里的回复都 @ 提问人（单聊不用）；机器人发的就不 @ 回去，免得两个机器人你 @ 我我 @ 你转圈
+    const at = isBotSender ? undefined : asAt(sender, isGroup);
     const reply = (text: string) => this.reply(messageId, text, at);
     if (guest && !this.guestAllowed(sender)) {
       await reply("提问太频繁了，请稍等一会儿再问。").catch(() => {});
@@ -368,6 +382,23 @@ export class LarkCliChannel {
   }
 
   private guestHits = new Map<string, number[]>();
+  /** 机器人发送者被 @ 的限流（防两个机器人互相 @ 无限循环）：同一个机器人 10 分钟最多回 3 条、同一个群 10 分钟最多回 6 条 */
+  private botHits = new Map<string, number[]>();
+  private botMentionAllowed(key: string): boolean {
+    const now = Date.now();
+    const win = 10 * 60_000;
+    const chat = key.split(":")[0] ?? "";
+    const fresh = (k: string) => (this.botHits.get(k) ?? []).filter(t => now - t < win);
+    const mine = fresh(key);
+    const all = [...this.botHits.entries()].filter(([k]) => k.startsWith(`${chat}:`)).flatMap(([, v]) => v.filter(t => now - t < win));
+    if (mine.length >= 3 || all.length >= 6) {
+      this.botHits.set(key, mine);
+      return false;
+    }
+    mine.push(now);
+    this.botHits.set(key, mine);
+    return true;
+  }
   /** 访客限流：每人每分钟最多 guestRatePerMin 条（默认 6） */
   private guestAllowed(sender: string): boolean {
     const now = Date.now();

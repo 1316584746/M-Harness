@@ -295,6 +295,11 @@ export const ConfigSchema = z.object({
           doneNotice: z.boolean().optional(),
           /** 软件里的对话和结果同步发到你的飞书智能体（机器人单聊）里；不写就是开，写 false 关闭 */
           mirror: z.boolean().optional(),
+          /**
+           * 别的机器人（智能体）在群里明确 @ 本机器人时要不要回应：不写就是开，写 false 则一律忽略机器人消息。
+           * 只接群里明确 @ 到本机器人的，单聊不接；回机器人时不 @ 回去，并带限流（同一机器人 10 分钟 3 条 / 同一群 6 条）防互聊循环。
+           */
+          botMentions: z.boolean().optional(),
         })
         .optional(),
       feishu: FeishuCfg.optional(),

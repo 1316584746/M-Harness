@@ -163,6 +163,54 @@ describe("飞书 CLI 通道（lark-cli 长连接）", () => {
     });
   });
 
+  describe("别的机器人（智能体）在群里 @ 本机器人", () => {
+    const botExec = async (args: string[]) => ({ code: 0, stdout: args.includes("api") ? JSON.stringify({ data: { open_id: "ou_bot" } }) : "", stderr: "" });
+    // 江耳的Flowship 这样的智能体发出的：sender_type=app（也兼容 bot），带 @ 本机器人的 mention
+    const botAt = (over: any = {}) =>
+      ev({
+        chat_type: "group",
+        sender_id: "ou_other_bot",
+        sender_type: "app",
+        content: "@M-码上到 还有 4 个前端联调要用、麻烦确认的口径",
+        mentions: [{ id: "ou_bot", key: "@_user_1", name: "M-码上到" }],
+        ...over,
+      });
+    const run = async (c: LarkCliCfg, events: any[]) => {
+      const got: Array<{ text: string; guest?: boolean }> = [];
+      const ch = new LarkCliChannel(c, () => {}, botExec);
+      for (const e of events) await ch.handleEvent(e, m => got.push({ text: m.text, guest: m.guest }));
+      return got;
+    };
+
+    it("明确 @ 到本机器人 → 当成访客（只读）回应", async () => {
+      const got = await run(cfg({ allowUsers: ["ou_owner"] }), [botAt()]);
+      expect(got).toHaveLength(1);
+      expect(got[0]).toMatchObject({ guest: true });
+      expect(got[0]!.text).toContain("4 个前端联调要用");
+    });
+    it("没 @ 本机器人 / 单聊 / 自己 / botMentions=false → 一律不接", async () => {
+      const c = cfg({ allowUsers: ["ou_owner"] });
+      expect(await run(c, [botAt({ mentions: [] }), botAt({ chat_type: "p2p" }), botAt({ sender_id: "ou_bot" })])).toEqual([]);
+      expect(await run(cfg({ allowUsers: ["ou_owner"], botMentions: false }), [botAt()])).toEqual([]);
+    });
+    it("回机器人时不 @ 回去（防两个机器人互 @ 转圈）", async () => {
+      const sent: string[] = [];
+      const ch = new LarkCliChannel(cfg({ allowUsers: ["ou_owner"] }), () => {}, async (args, stdin) => {
+        if (args.includes("+messages-reply")) sent.push(stdin ?? "");
+        return botExec(args);
+      });
+      await ch.handleEvent(botAt(), m => void m.reply("结论如下"));
+      expect(sent.join("")).toContain("结论如下");
+      expect(sent.join("")).not.toContain("<at user_id");
+    });
+    it("同一个机器人连着 @ 有上限（10 分钟 3 条）", async () => {
+      const got: string[] = [];
+      const ch = new LarkCliChannel(cfg({ allowUsers: ["ou_owner"] }), () => {}, botExec);
+      for (let i = 0; i < 5; i++) await ch.handleEvent(botAt(), m => got.push(m.text));
+      expect(got).toHaveLength(3);
+    });
+  });
+
   it("访客在群里提问：强制只读（即使 toolPolicy 放开 / 自动批准）", () => {
     const rt = new Runtime(parseConfig({ channels: { toolPolicy: "inherit", autoApprove: true } as any }));
     const deny = (g: any) => (g as any).cfg?.policy ?? (g as any).policy;

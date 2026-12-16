@@ -7,10 +7,10 @@ import { isScratchPath, sweepScratch } from "../src/tools/scratch";
 
 describe("仓库里的临时产物（抓文档 / diff 转存 / 解析脚本 / 画图 spec）", () => {
   it("识别：像临时产物的才认", () => {
-    for (const p of ["01.json", "06.json", "_ch31.txt", "_diff_as.txt", "_diff_srs.txt", "_flow.ps1", "_full.xml", "_full.xml.json", "_larkhelp.txt", "_measure.ps1", "_outline.json", "_tmp_enc_test.ps1", "_extract.js", "_pretty.js", ".tmp-fix-skill.ps1", "n", "`n", "_specs/01.json", "_specs/06.json", "_tmp/a.json", "tmp_xml/b311.xml", "patch-tmp/old1.txt", ".mhtmp/x.txt", "tmp/x.txt", "temp/a.json"]) {
+    for (const p of ["01.json", "06.json", "_ch31.txt", "_diff_as.txt", "_diff_srs.txt", "_flow.ps1", "_full.xml", "_full.xml.json", "_larkhelp.txt", "_measure.ps1", "_outline.json", "_tmp_enc_test.ps1", "_extract.js", "_pretty.js", ".tmp-fix-skill.ps1", "n", "`n", "_specs/01.json", "_specs/06.json", "_tmp/a.json", "tmp_xml/b311.xml", "patch-tmp/old1.txt", "patch_unify.ps1", "patch_resolve.ps1", ".mhtmp/x.txt", "tmp/x.txt", "temp/a.json"]) {
       expect(isScratchPath(p), p).toBe(true);
     }
-    for (const p of ["src/main/java/A.java", "package.json", "README.md", "pom.xml", "src/main/resources/mapper/a.xml", "docs/design.md", "feature.json", "app/main.ts", "spec/foo_spec.rb", "_specs/legit/src/foo.ts"]) {
+    for (const p of ["src/main/java/A.java", "package.json", "README.md", "pom.xml", "src/main/resources/mapper/a.xml", "docs/design.md", "feature.json", "app/main.ts", "spec/foo_spec.rb", "_specs/legit/src/foo.ts", "patch/Scheduler.java"]) {
       // 临时目录里的源码也不动：只看路径像临时、且是文本 / 脚本类文件
       if (p.startsWith("_specs/")) continue;
       expect(isScratchPath(p), p).toBe(false);

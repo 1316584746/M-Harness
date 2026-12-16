@@ -211,7 +211,7 @@ describe("HomeService", () => {
     mode.pic = "Q-next";
     const again = await make(new Date(2026, 0, 1 + QUOTES.length, 9)).daily();
     expect(QUOTES.some(q => q.text === again.quote.text)).toBe(true);
-  });
+  }, 30_000); // 要遍历整个句库（每天两次 daily 调文件 / 拉图），并行跑全量时 5s 默认超时会不够
 
   it("优先下载 4K 原图；没有 4K 时退回 1080p，且不会反复重试", async () => {
     const d = await make().daily();

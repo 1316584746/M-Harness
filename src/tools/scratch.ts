@@ -13,7 +13,7 @@ const SCRATCH_DIRS = new Set(["_specs", "_spec", "_tmp", "specs_tmp", "patch-tmp
 /** 临时目录名：tmp、tmp_xml、_tmp_patch、patch-tmp、.mhxxx 这类；不包含常见的 spec/ 等源码目录 */
 const SCRATCH_DIR_RE = /^(?:tmp|temp|scratch|tmp[._-][\w.-]*|temp[._-][\w.-]*|_tmp[\w.-]*|_specs?|patch[-_.]?tmp|\.mh[\w.-]*)$/i;
 const SCRATCH_EXT = new Set(["", ".txt", ".json", ".xml", ".ps1", ".log", ".diff", ".patch", ".tmp", ".bak", ".out", ".err", ".js", ".mjs", ".cjs", ".sh", ".py", ".bat", ".cmd"]);
-const SCRATCH_NAME = /^(?:\d+|_|\.|~|`|tmp|temp|out|diff|bak|outline|measure|flow|full|spec|ch\d|lark)/i;
+const SCRATCH_NAME = /^(?:\d+|_|\.|~|`|tmp|temp|out|diff|bak|outline|measure|flow|full|spec|ch\d|lark|patch)/i;
 
 const isScratchDir = (s: string): boolean => SCRATCH_DIRS.has(s.toLowerCase()) || SCRATCH_DIR_RE.test(s);
 

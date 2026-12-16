@@ -57,14 +57,19 @@ export interface RunView {
 }
 
 /** 把扁平的事件流整理成"步骤 → 工具调用"的结构，供界面展示 */
-const VIEW_CACHE = new WeakMap<HarnessEvent[], { times?: number[]; view: RunView }>();
+const VIEW_CACHE = new WeakMap<HarnessEvent[], Array<{ times?: number[]; view: RunView }>>();
+const VIEW_CACHE_MAX = 3;
 
 export function buildRunView(events: HarnessEvent[], timestamps?: number[]): RunView {
-  // 同一批事件 + 同一组时间戳只算一次（长任务重渲染很多，没必要每次重算）
-  const hit = VIEW_CACHE.get(events);
-  if (hit && hit.times === timestamps) return hit.view;
+  // 同一批事件 + 同一组时间戳只算一次（长任务重渲染很多，没必要每次重算）；
+  // 不同调用传的时间戳数组不一样（有的带 startedAt），所以按调用存多份，不互相覆盖
+  const list = VIEW_CACHE.get(events) ?? [];
+  const hit = list.find(e => e.times === timestamps);
+  if (hit) return hit.view;
   const view = buildRunViewUncached(events, timestamps);
-  VIEW_CACHE.set(events, { times: timestamps, view });
+  list.unshift({ times: timestamps, view });
+  if (list.length > VIEW_CACHE_MAX) list.length = VIEW_CACHE_MAX;
+  VIEW_CACHE.set(events, list);
   return view;
 }
 

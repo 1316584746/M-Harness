@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { buildFlow, itemsSummary, toolArgLine, toolKind } from "../desktop/renderer/src/lib/flow";
+import { __flowBuildsForTest, buildFlow, itemsSummary, toolArgLine, toolKind } from "../desktop/renderer/src/lib/flow";
 
 const p = (line: string, kind?: string) => ({ type: "agent_progress", line, ...(kind ? { kind } : {}) }) as any;
 
@@ -121,5 +121,18 @@ describe("同一个事件数组重复整理：直接复用结果（长任务重�
     const ev = [p("先看日志", "text")] as any[];
     const t = [1000];
     expect(buildFlow(ev, t, 0)).toBe(buildFlow(ev, t, 0));
+  });
+});
+
+describe("buildFlow 缓存：两种调用（带 times / 不带）轮流走时不互相覆盖", () => {
+  it("FlowTranscript 传 times 后 flowHasSay 不传 times，再回来还能命中（否则每敲一个字所有轮都要重算两遍）", () => {
+    const ev = [p("先看日志", "text"), p("🔧 shell {}", "tool"), p("   ✓ shell → ok", "tool")];
+    const times = [1000, 2000, 3000];
+    const before = __flowBuildsForTest();
+    buildFlow(ev, times, 999); // FlowTranscript：带 times + startedAt
+    buildFlow(ev, undefined, 0); // flowHasSay：不带 times
+    buildFlow(ev, times, 999); // 下一帧再来一次
+    buildFlow(ev, undefined, 0);
+    expect(__flowBuildsForTest() - before).toBe(2); // 只算两次（各一份），不是每次调用都重算
   });
 });

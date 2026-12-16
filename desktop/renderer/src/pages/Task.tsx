@@ -86,7 +86,12 @@ export function preamble(t: Task, repos: Array<{ name: string; path: string; sta
   if (t.source === "feishu" && t.projectKey && /^[\w.-]+$/.test(t.projectKey) && /^\d+$/.test(t.itemId)) {
     lines.push(`读飞书的现成命令（直接用，不要先跑 --help）：\n- 工作项详情：meegle workitem get --project-key ${t.projectKey} --work-item-id ${t.itemId} --fields _all --page-size 200\n- 评论：meegle comment list --project-key ${t.projectKey} --work-item-id ${t.itemId}\n- 飞书文档：lark-cli docs +fetch --doc <文档链接> --doc-format markdown（文档很长时先加 --scope outline 看目录）`);
   }
-  if (rs.length) lines.push(`关联仓库（需要看代码 / 改代码时就用这些）：\n${rs.map(r => `- ${r.name}：${r.path}${r.status?.branch ? `（当前分支 ${r.status.branch}）` : ""}`).join("\n")}`);
+  if (rs.length)
+    lines.push(
+      `关联仓库（需要看代码 / 改代码时就用这些）：\n${rs.map(r => `- ${r.name}：${r.path}${r.status?.branch ? `（当前分支 ${r.status.branch}）` : ""}`).join("\n")}${
+        rs.length > 1 ? `\n（任务关联了 ${rs.length} 个仓库：改代码前先逐个判断这次改动会不会牵动其它仓库——接口 / DTO 字段、枚举、调用方 / 消费方、配置；涉及的都要一起改，别只改一个。）` : ""
+      }`,
+    );
   const iso = isolationNote(rs.filter(r => t.worktrees?.[r.name]?.path).map(r => ({ name: r.name, path: r.path, branch: r.status?.branch ?? t.worktrees?.[r.name]?.branch })));
   if (iso) lines.push(iso);
   if (t.context.trim()) lines.push(`任务上下文：\n${t.context.trim()}`);
@@ -650,6 +655,90 @@ export function TaskPage({
   const stepVars = { taskTitle: task.title, taskId: task.id, repoPath: picked.find(r => r.path)?.path ?? "未关联仓库" };
   const free = repos.filter(r => !task.repos.includes(r.name));
 
+  // 右侧「对话」整列 memo 起来：输入框每敲一个字本页都会重渲染，历史一多，老的轮次（步骤行 / Markdown / 工具）没必要跟着重算
+  const retryRef = useRef(retry);
+  retryRef.current = retry;
+  const answerAskRef = useRef(chat.answerAsk);
+  answerAskRef.current = chat.answerAsk;
+  const roundsView = useMemo(
+    () =>
+      rounds.map(r => {
+        const v = r.ai ? buildRunView(r.ai.events, r.ai.times?.length === r.ai.events.length ? r.ai.times : undefined) : null;
+        const st = r.ai?.status;
+        const grp = parseGroupTag(r.user.text); // 飞书群里 @ 机器人问的：标出是谁问的
+        return (
+          <div key={r.n} className="flow-round" data-testid="flow-round">
+            <ConvoUser
+              who={grp ? `群 · ${grp.who}` : "我"}
+              at={r.ai?.startedAt}
+              tag={r.user.step ? r.user.step.name : undefined}
+              title={r.user.step ? "点一下，左边产物区看这一轮的结果" : undefined}
+              onClick={r.user.step ? () => (setSel(r.n), setTabKey(null)) : undefined}
+              images={r.user.images}
+              pastes={r.user.pastes}
+            >
+              {r.user.step && !r.user.revise
+                ? (() => {
+                    // 推进动作发出去的是一大段提示词，事件流里不贴原文，只写做什么；上一轮没跑完又原样发一次的就是「继续」
+                    const prev = rounds[r.n - 2];
+                    const again = !!prev && prev.user.step?.id === r.user.step!.id && prev.user.text === r.user.text && prev.ai?.status !== "done";
+                    return `${again ? "继续" : "执行"}「${r.user.step!.name}」`;
+                  })()
+                : short(grp ? grp.text : r.user.text, 160)}
+            </ConvoUser>
+            {r.ai && (
+              <ConvoAi
+                name={r.ai.provider ?? v?.provider ?? provider}
+                status={
+                  st === "running"
+                    ? { text: "运行中", tone: "run" as const }
+                    : st === "done"
+                      ? {
+                          text: `#${r.n} ${r.user.step ? "已完成，产出已更新" : "已回复"}${v?.totalMs ? ` · ${fmtMs(v.totalMs)}` : ""}${r.ai.tokens ? ` · ${fmtTokens(r.ai.tokens)} tokens` : ""}`,
+                          tone: "ok" as const,
+                        }
+                      : { text: st === "aborted" ? "已中断" : "失败", tone: "bad" as const }
+                }
+              >
+                <div className="flow-proc" data-testid="flow-proc">
+                  <FlowTranscript events={r.ai.events} times={r.ai.times?.length === r.ai.events.length ? r.ai.times : undefined} startedAt={r.ai.startedAt} running={st === "running"} brief={!!r.user.step} />
+                  {/* 自由对话（无 step）：事件流若仍没有主文，用落盘 text 兜底。追问同步产物走 brief，正文在左侧，这里不重复贴 */}
+                  {!r.user.step && st === "done" && r.ai.text?.trim() && !flowHasSay(r.ai.events) && (
+                    <div className="ft-say" data-testid="flow-say-fallback">
+                      <Markdown text={repairFlatMarkdown(r.ai.text)} />
+                    </div>
+                  )}
+                  {!!r.ai.changes?.length && <ChangesCard runId={r.ai.runId} changes={r.ai.changes} />}
+                  {!!r.ai.cleaned?.length && (
+                    <div className="cleaned-note" title={r.ai.cleaned.join("\n")}>
+                      已自动清理本轮产生的 {r.ai.cleaned.length} 个临时文件：{r.ai.cleaned.slice(0, 6).join("、")}{r.ai.cleaned.length > 6 ? " 等" : ""}
+                    </div>
+                  )}
+                  {(st === "error" || st === "aborted") && <RunFailure text={r.ai.text ?? ""} aborted={st === "aborted"} onRetry={!running && r.n === lastRound?.n ? () => retryRef.current(r) : undefined} />}
+                </div>
+                {st === "running" && (
+                  <div className="activity">
+                    <FlowLive events={r.ai.events} times={r.ai.times?.length === r.ai.events.length ? r.ai.times : undefined} startedAt={r.ai.startedAt} />
+                  </div>
+                )}
+                {st === "running" &&
+                  (() => {
+                    // AI 要问的问题统一在这里（右侧对话区）作答，左边产物区不再显示
+                    const ask = chat.asks.find(a => a.runKey === r.ai!.id);
+                    return ask ? <AskForm key={ask.id} req={ask} onSubmit={a => void answerAskRef.current(ask.id, a)} /> : null;
+                  })()}
+                {st === "running" && <ApprovalInline runKey={r.ai.id} />}
+              </ConvoAi>
+            )}
+          </div>
+        );
+      }),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [rounds, provider, running, chat.asks, lastRound?.n],
+  );
+  // 左侧产物 Markdown 也在输入时不重算（产物往往很长）
+  const shownMd = useMemo(() => (shown?.ai?.text ? repairFlatMarkdown(shown.ai.text) : ""), [shown?.ai?.text]);
+
   return (
     <section className="task" data-testid="task-page" data-phase={phase}>
       <header className="task-head">
@@ -887,7 +976,7 @@ export function TaskPage({
               {/* 左边只放阶段产物（比如方案设计生成后的内容）；思考、工具调用这些过程在右侧事件流里 */}
               <div className="out-body" data-testid="out-body">
                 {shown?.ai?.text && (shown.ai.status === "done" || updating) ? (
-                  <Markdown text={repairFlatMarkdown(shown.ai.text)} />
+                  <Markdown text={shownMd} />
                 ) : cur.ai && (cur.ai.status === "error" || cur.ai.status === "aborted") ? (
                   // 失败 / 中断且没有可回退的旧产物：提示见右侧；有旧产物时上面分支已显示
                   <div className="out-empty">这一轮没有产出，详情见右侧对话</div>
@@ -953,77 +1042,7 @@ export function TaskPage({
           </div>
           <div className="flow-list" ref={flow} data-testid="task-flow">
             {!rounds.length && <div className="flow-empty">还没有对话，发出第一条指令后会记录在这里</div>}
-            {rounds.map(r => {
-              const v = r.ai ? buildRunView(r.ai.events, r.ai.times?.length === r.ai.events.length ? r.ai.times : undefined) : null;
-              const st = r.ai?.status;
-              const grp = parseGroupTag(r.user.text); // 飞书群里 @ 机器人问的：标出是谁问的
-              return (
-                <div key={r.n} className="flow-round" data-testid="flow-round">
-                  <ConvoUser
-                    who={grp ? `群 · ${grp.who}` : "我"}
-                    at={r.ai?.startedAt}
-                    tag={r.user.step ? r.user.step.name : undefined}
-                    title={r.user.step ? "点一下，左边产物区看这一轮的结果" : undefined}
-                    onClick={r.user.step ? () => (setSel(r.n), setTabKey(null)) : undefined}
-                    images={r.user.images}
-                    pastes={r.user.pastes}
-                  >
-                    {r.user.step && !r.user.revise
-                      ? (() => {
-                          // 推进动作发出去的是一大段提示词，事件流里不贴原文，只写做什么；上一轮没跑完又原样发一次的就是「继续」
-                          const prev = rounds[r.n - 2];
-                          const again = !!prev && prev.user.step?.id === r.user.step!.id && prev.user.text === r.user.text && prev.ai?.status !== "done";
-                          return `${again ? "继续" : "执行"}「${r.user.step!.name}」`;
-                        })()
-                      : short(grp ? grp.text : r.user.text, 160)}
-                  </ConvoUser>
-                  {r.ai && (
-                    <ConvoAi
-                      name={r.ai.provider ?? v?.provider ?? provider}
-                      status={
-                        st === "running"
-                          ? { text: "运行中", tone: "run" as const }
-                          : st === "done"
-                            ? {
-                                text: `#${r.n} ${r.user.step ? "已完成，产出已更新" : "已回复"}${v?.totalMs ? ` · ${fmtMs(v.totalMs)}` : ""}${r.ai.tokens ? ` · ${fmtTokens(r.ai.tokens)} tokens` : ""}`,
-                                tone: "ok" as const,
-                              }
-                            : { text: st === "aborted" ? "已中断" : "失败", tone: "bad" as const }
-                      }
-                    >
-                      <div className="flow-proc" data-testid="flow-proc">
-                        <FlowTranscript events={r.ai.events} times={r.ai.times?.length === r.ai.events.length ? r.ai.times : undefined} startedAt={r.ai.startedAt} running={st === "running"} brief={!!r.user.step} />
-                        {/* 自由对话（无 step）：事件流若仍没有主文，用落盘 text 兜底。追问同步产物走 brief，正文在左侧，这里不重复贴 */}
-                        {!r.user.step && st === "done" && r.ai.text?.trim() && !flowHasSay(r.ai.events) && (
-                          <div className="ft-say" data-testid="flow-say-fallback">
-                            <Markdown text={repairFlatMarkdown(r.ai.text)} />
-                          </div>
-                        )}
-                        {!!r.ai.changes?.length && <ChangesCard runId={r.ai.runId} changes={r.ai.changes} />}
-                        {!!r.ai.cleaned?.length && (
-                          <div className="cleaned-note" title={r.ai.cleaned.join("\n")}>
-                            已自动清理本轮产生的 {r.ai.cleaned.length} 个临时文件：{r.ai.cleaned.slice(0, 6).join("、")}{r.ai.cleaned.length > 6 ? " 等" : ""}
-                          </div>
-                        )}
-                        {(st === "error" || st === "aborted") && <RunFailure text={r.ai.text ?? ""} aborted={st === "aborted"} onRetry={!running && r.n === lastRound?.n ? () => retry(r) : undefined} />}
-                      </div>
-                      {st === "running" && (
-                        <div className="activity">
-                          <FlowLive events={r.ai.events} times={r.ai.times?.length === r.ai.events.length ? r.ai.times : undefined} startedAt={r.ai.startedAt} />
-                        </div>
-                      )}
-                      {st === "running" &&
-                        (() => {
-                          // AI 要问的问题统一在这里（右侧对话区）作答，左边产物区不再显示
-                          const ask = chat.asks.find(a => a.runKey === r.ai!.id);
-                          return ask ? <AskForm key={ask.id} req={ask} onSubmit={a => void chat.answerAsk(ask.id, a)} /> : null;
-                        })()}
-                      {st === "running" && <ApprovalInline runKey={r.ai.id} />}
-                    </ConvoAi>
-                  )}
-                </div>
-              );
-            })}
+            {roundsView}
           </div>
 
           <div className="flow-composer">

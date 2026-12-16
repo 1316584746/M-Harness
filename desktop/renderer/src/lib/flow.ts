@@ -75,15 +75,24 @@ export function flowHasSay(events: HarnessEvent[]): boolean {
 }
 
 /** 把一轮的事件按时间整理成「说明 + 工作过程」的段落；times 与 events 一一对应（缺失时用 fallback 时间） */
-const FLOW_CACHE = new WeakMap<HarnessEvent[], { times?: number[]; at: number; segs: FlowSeg[] }>();
+// 同一批事件反复 build（每次按键重渲染都会走一遍）直接复用结果，否则长任务 + 几十轮历史时，输入框每敲一个字都要把所有轮的工具行重算一遍。
+// 缓存要能同时存多个（times + fallbackAt 不同的调用）：FlowTranscript / ProcessSteps 传了 times，flowHasSay 不传——
+// 以前只存一份，两个调用轮流把它覆盖掉，结果每敲一个字所有轮都要重算两遍（输入框又变卡了）。
+const FLOW_CACHE = new WeakMap<HarnessEvent[], Array<{ times?: number[]; at: number; segs: FlowSeg[] }>>();
+const FLOW_CACHE_MAX = 4;
+/** 单测用：真的算了几次（缓存命中不算） */
+let flowBuilds = 0;
+export const __flowBuildsForTest = (): number => flowBuilds;
 
 export function buildFlow(events: HarnessEvent[], times: number[] | undefined, fallbackAt = 0): FlowSeg[] {
-  // 事件数组是不可变的（有新事件就换一个新数组）：同一批事件反复 build（每次按键重渲染都会走一遍）直接复用结果，
-  // 否则长任务 + 几十轮历史时，输入框每敲一个字都要把所有轮的工具行重算一遍。
-  const hit = FLOW_CACHE.get(events);
-  if (hit && hit.times === times && hit.at === fallbackAt) return hit.segs;
+  const list = FLOW_CACHE.get(events) ?? [];
+  const hit = list.find(e => e.times === times && e.at === fallbackAt);
+  if (hit) return hit.segs;
   const segs = buildFlowUncached(events, times, fallbackAt);
-  FLOW_CACHE.set(events, { times, at: fallbackAt, segs });
+  flowBuilds++;
+  list.unshift({ times, at: fallbackAt, segs });
+  if (list.length > FLOW_CACHE_MAX) list.length = FLOW_CACHE_MAX;
+  FLOW_CACHE.set(events, list);
   return segs;
 }
 
