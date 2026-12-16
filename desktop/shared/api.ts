@@ -707,7 +707,7 @@ export interface HarnessApi {
   /** 用（可能尚未保存的）Key 向服务商校验、取模型列表，并尽可能取回 Key 所属账号信息 */
   listModels(req: { type: string; baseURL?: string; apiKey?: string }): Promise<KeyProbeDTO>;
   /** 真发一次很小的对话请求，验证地址 / 协议 / Key / 模型名都对得上 */
-  testModel(req: { type: string; baseURL?: string; apiKey?: string; model?: string }): Promise<ModelTestDTO>;
+  testModel(req: { type: string; baseURL?: string; apiKey?: string; model?: string; effort?: string }): Promise<ModelTestDTO>;
   /** 用（可能尚未保存的）令牌向代码托管平台查询所属账号 */
   /** 当前可提供给模型的全部工具（对话框里「工具」下拉用） */
   listTools(): Promise<ToolInfo[]>;

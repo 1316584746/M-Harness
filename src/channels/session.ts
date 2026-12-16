@@ -3,7 +3,7 @@ import type { AskQuestion, Msg } from "../core/types";
 import type { IncomingMessage } from "./types";
 import type { CardAction } from "./cards";
 import { ApprovalGate, approvalPrompt, groupSystem, replyBody, replyModeOf, type GroupResolver, type TaskGroupBinding } from "./group-task";
-import { unboundGroupRules } from "../prompt/group";
+import { channelSendGuide, unboundGroupRules } from "../prompt/group";
 import { historyAfterRun } from "../core/context";
 import { continuePrompt, parseContinue, toolLinesFromMessages, type LastRun } from "../prompt/continue";
 import { AskGate } from "./ask-gate";
@@ -378,10 +378,19 @@ export class SessionManager {
         ...(msg.images?.length ? { images: msg.images } : {}),
         provider,
         history: s.history,
-        // 主人在绑定了需求的群里：按配置里的护栏走（写 / 执行要问），问就在群里问；其余一律办公通道的只读
-        mode: ownerInTaskGroup ? "local" : "channel",
-        ...(ownerInTaskGroup ? { approve: (q: { tool: { name: string }; args: unknown; reason: string }) => this.gate.ask(msg.conversationId, msg.userId, approvalPrompt(q), t => msg.reply(t), msg.approvalCard) } : {}),
-        ...(bind ? { system: groupSystem(bind, !!msg.guest, this.rt.config.system, memberWrite), ...(repoPath ? { workspace: repoPath } : {}) } : msg.isGroup ? { system: [this.rt.config.system, unboundGroupRules(!!msg.guest)].filter(Boolean).join("\n\n") } : {}),
+        // 主人（任何群 / 单聊）和开了写权限的绑定群成员：按配置里的护栏走（写 / 执行要问），问就在会话里问；其余一律办公通道的只读
+        mode: canWrite ? "local" : "channel",
+        ...(canWrite ? { approve: (q: { tool: { name: string }; args: unknown; reason: string }) => this.gate.ask(msg.conversationId, msg.userId, approvalPrompt(q), t => msg.reply(t), msg.approvalCard) } : {}),
+        // 群聊：绑定需求的用任务提示，没绑定的用通用提示；能动手时再给「怎么给别人 / 别的机器人发消息」的现成命令
+        system: (() => {
+          const base = bind
+            ? groupSystem(bind, !!msg.guest, this.rt.config.system, memberWrite)
+            : msg.isGroup
+              ? [this.rt.config.system, unboundGroupRules(!!msg.guest)].join("\n\n")
+              : this.rt.config.system;
+          return canWrite ? `${base}\n\n${channelSendGuide(msg.chatId)}` : base;
+        })(),
+        ...(repoPath ? { workspace: repoPath } : {}),
         guest: msg.guest && !memberWrite,
         // 主人在场（访客不能决定事情）：AI 遇到要拍板的事可以在这里问，主人点按钮或回复
         ...(!msg.guest ? { ask: (qs: AskQuestion[], signal: AbortSignal) => this.asks.ask(msg.conversationId, msg.userId, qs, { send: t => msg.reply(t), ...(msg.askCard ? { card: msg.askCard } : {}) }, signal) } : {}),

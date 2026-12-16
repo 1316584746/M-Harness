@@ -13,6 +13,8 @@ export interface OpenAICompatOptions {
   apiKey: string;
   model: string;
   temperature?: number;
+  /** 思考强度（Thinking）：发给 OpenAI 兼容接口的 reasoning_effort（low / medium / high / max）；不填 = 模型默认 */
+  effort?: string;
   extraHeaders?: Record<string, string>;
   /** 额外请求体字段（如 reasoning_effort、thinking 等厂商私有参数） */
   extraBody?: Record<string, unknown>;
@@ -60,6 +62,7 @@ function buildBody(
     messages: messages.map(m => toWire(m, profile)),
     stream: true,
     ...(o.temperature !== undefined ? { temperature: o.temperature } : {}),
+    ...(o.effort ? { reasoning_effort: o.effort } : {}),
     ...o.extraBody,
   };
   // extraBody 可能盖掉 stream；强制流式（回退路径会再删）

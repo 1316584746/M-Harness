@@ -1,76 +1,55 @@
 import { useId } from "react";
 
 /**
- * 应用图标：深色圆底 + 圆角胶囊立柱 / 软 V（青绿能量渐变 / 光晕 / 刻度环）。
- * 造型与 build/icon.svg、build/icon.png 一致。
+ * 应用图标：深色圆角方形底板（squircle）+ 折角几何 M（青绿渐变 / 内发光 / 细描边）。
+ * 造型与 build/icon.svg、build/icon.png 一致（不再是整圆，任务栏里不显“圆点”）。
  */
 export function Logo({ size = 20, className }: { size?: number; className?: string }) {
   const uid = useId().replace(/:/g, "");
-  const gM = `${uid}-m`;
-  const gRing = `${uid}-ring`;
+  const gBg = `${uid}-bg`;
+  const gEdge = `${uid}-edge`;
   const gGlow = `${uid}-glow`;
-  const gArc = `${uid}-arc`;
+  const gM = `${uid}-m`;
+  const gTop = `${uid}-top`;
+  const clip = `${uid}-clip`;
   return (
     <svg width={size} height={size} viewBox="0 0 24 24" className={className} aria-label="M-Harness" role="img">
       <defs>
-        <linearGradient id={gM} x1="6" y1="5" x2="18" y2="18" gradientUnits="userSpaceOnUse">
-          <stop offset="0%" stopColor="#f2fffc" />
-          <stop offset="40%" stopColor="#55edd9" />
-          <stop offset="100%" stopColor="#0a7f95" />
+        <linearGradient id={gBg} x1="12" y1="1" x2="12" y2="23" gradientUnits="userSpaceOnUse">
+          <stop offset="0%" stopColor="#18293b" />
+          <stop offset="55%" stopColor="#0e1624" />
+          <stop offset="100%" stopColor="#080f18" />
         </linearGradient>
-        <linearGradient id={gRing} x1="2.5" y1="2.5" x2="21.5" y2="21.5" gradientUnits="userSpaceOnUse">
-          <stop offset="0%" stopColor="#7af5e6" stopOpacity="0.95" />
-          <stop offset="50%" stopColor="#1f6b78" stopOpacity="0.4" />
-          <stop offset="100%" stopColor="#9afbf0" stopOpacity="0.85" />
+        <linearGradient id={gEdge} x1="12" y1="1" x2="12" y2="23" gradientUnits="userSpaceOnUse">
+          <stop offset="0%" stopColor="#3d6f7c" stopOpacity="0.9" />
+          <stop offset="45%" stopColor="#1a3340" stopOpacity="0.55" />
+          <stop offset="100%" stopColor="#0a1620" stopOpacity="0.9" />
         </linearGradient>
-        <radialGradient id={gGlow} cx="12" cy="11.2" r="9.4" gradientUnits="userSpaceOnUse">
-          <stop offset="0%" stopColor="#3ce8d4" stopOpacity="0.48" />
-          <stop offset="55%" stopColor="#148a9c" stopOpacity="0.14" />
-          <stop offset="100%" stopColor="#080d14" stopOpacity="0" />
+        <radialGradient id={gGlow} cx="12" cy="9.8" r="10.5" gradientUnits="userSpaceOnUse">
+          <stop offset="0%" stopColor="#2fe3cc" stopOpacity="0.28" />
+          <stop offset="55%" stopColor="#128a9c" stopOpacity="0.08" />
+          <stop offset="100%" stopColor="#081019" stopOpacity="0" />
         </radialGradient>
-        <linearGradient id={gArc} x1="12" y1="2" x2="22" y2="12" gradientUnits="userSpaceOnUse">
-          <stop offset="0%" stopColor="#dfffff" stopOpacity="1" />
-          <stop offset="100%" stopColor="#3ce8d4" stopOpacity="0.12" />
+        <linearGradient id={gTop} x1="12" y1="1" x2="12" y2="11" gradientUnits="userSpaceOnUse">
+          <stop offset="0%" stopColor="#ffffff" stopOpacity="0.08" />
+          <stop offset="100%" stopColor="#ffffff" stopOpacity="0" />
         </linearGradient>
+        <linearGradient id={gM} x1="5.25" y1="5.8" x2="18.75" y2="18" gradientUnits="userSpaceOnUse">
+          <stop offset="0%" stopColor="#f0fffc" />
+          <stop offset="38%" stopColor="#6cf0dc" />
+          <stop offset="100%" stopColor="#0f9fb6" />
+        </linearGradient>
+        <clipPath id={clip}>
+          <rect x="1.125" y="1.125" width="21.75" height="21.75" rx="4.6875" />
+        </clipPath>
       </defs>
-      <circle cx="12" cy="12" r="12" fill="#080d14" />
-      <circle cx="12" cy="12" r="10.5" fill={`url(#${gGlow})`} />
-      <circle
-        cx="12"
-        cy="12"
-        r="10.75"
-        fill="none"
-        stroke="#2a6874"
-        strokeWidth="0.55"
-        strokeDasharray="0.65 1.45"
-        strokeLinecap="round"
-      />
-      <circle cx="12" cy="12" r="9.45" fill="none" stroke={`url(#${gRing})`} strokeWidth="1" />
-      <path
-        d="M18.9 7.05 A8.85 8.85 0 0 0 14.35 3.65"
-        fill="none"
-        stroke={`url(#${gArc})`}
-        strokeWidth="1.2"
-        strokeLinecap="round"
-      />
-      {[
-        [12, 2.55],
-        [21.45, 12],
-        [12, 21.45],
-        [2.55, 12],
-      ].map(([x, y], i) => (
-        <circle key={i} cx={x} cy={y} r="0.55" fill="#6aeee0" opacity={i % 2 === 0 ? 0.9 : 0.55} />
-      ))}
-      <rect x="5.05" y="7.1" width="3.4" height="9.75" rx="1.7" fill={`url(#${gM})`} />
-      <rect x="15.55" y="7.1" width="3.4" height="9.75" rx="1.7" fill={`url(#${gM})`} />
-      <path
-        d="M6.75 8.45 L12 15.75 L17.25 8.45"
-        fill="none"
-        stroke={`url(#${gM})`}
-        strokeWidth="2.8"
-        strokeLinecap="round"
-        strokeLinejoin="round"
-      />
+      <rect x="1.125" y="1.125" width="21.75" height="21.75" rx="4.6875" fill={`url(#${gBg})`} />
+      <g clipPath={`url(#${clip})`}>
+        <rect x="1.125" y="1.125" width="21.75" height="21.75" fill={`url(#${gGlow})`} />
+        <rect x="1.125" y="1.125" width="21.75" height="11.25" fill={`url(#${gTop})`} />
+      </g>
+      <rect x="1.125" y="1.125" width="21.75" height="21.75" rx="4.6875" fill="none" stroke={`url(#${gEdge})`} strokeWidth="0.5625" />
+      <path d="M5.0625 17.8125 V6.1875 H8.0625 L12 11.625 L15.9375 6.1875 H18.9375 V17.8125 H16.125 V10.875 L12 16.5 L7.875 10.875 V17.8125 Z" fill={`url(#${gM})`} />
     </svg>
   );
 }

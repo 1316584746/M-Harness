@@ -253,16 +253,6 @@ function ModelPicker({
 /** 内置提供方（默认配置里自带的）；其余都算自定义 */
 export const BUILTIN = new Set(["deepseek", "openai", "claude", "codex", "cursor", "opencode"]);
 
-/** 常见 OpenAI 兼容 Base URL，一点就填（对齐各家文档 / Flowship） */
-const BASE_URL_PRESETS: Array<{ label: string; url: string }> = [
-  { label: "DeepSeek", url: "https://api.deepseek.com" },
-  { label: "OpenCode Zen", url: "https://opencode.ai/zen/v1" },
-  { label: "OpenCode Go", url: "https://opencode.ai/zen/go/v1" },
-  { label: "智谱", url: "https://open.bigmodel.cn/api/paas/v4" },
-  { label: "通义", url: "https://dashscope.aliyuncs.com/compatible-mode/v1" },
-  { label: "OpenAI", url: "https://api.openai.com/v1" },
-];
-
 export function ProviderCard({
   name,
   conf,
@@ -328,7 +318,7 @@ export function ProviderCard({
   const test = async () => {
     setTesting(true);
     setMsg(null);
-    const r = await api.testModel({ type, baseURL: d.baseURL, apiKey: d.apiKey, model: d.model });
+    const r = await api.testModel({ type, baseURL: d.baseURL, apiKey: d.apiKey, model: d.model, ...(type === "openai-compat" && d.effort ? { effort: d.effort } : {}) });
     setTesting(false);
     setMsg(r.ok ? { ok: true, text: `测试调用成功（${r.ms} ms）${r.notes?.length ? "；" + r.notes.join("；") : ""}` } : { ok: false, text: `测试调用没通过：${r.error}` });
   };
@@ -363,10 +353,13 @@ export function ProviderCard({
         else if (type === "cursor-sdk") delete p.model;
       }
       if (type === "cursor-sdk") {
-        if (d.effort) p.effort = d.effort;
-        else delete p.effort;
         if (d.fast) p.fast = d.fast === "1";
         else delete p.fast;
+      }
+      if (type === "openai-compat" || type === "cursor-sdk") {
+        // 思考强度（Thinking）：openai-compat 走 reasoning_effort；不填 = 模型默认
+        if (d.effort) p.effort = d.effort;
+        else delete p.effort;
       }
       if (type === "cli") {
         if (d.preset) p.preset = d.preset;
@@ -422,7 +415,7 @@ export function ProviderCard({
           hint={
             type === "anthropic"
               ? "留空使用官方地址"
-              : "OpenCode 用 Zen（/zen/v1），不要用 /inference/openai；可点下方快捷填入"
+              : "OpenCode 用 Zen（/zen/v1），不要用 /inference/openai"
           }
         >
           <input
@@ -432,27 +425,24 @@ export function ProviderCard({
             placeholder={type === "anthropic" ? "https://api.anthropic.com" : "https://opencode.ai/zen/v1"}
             onChange={e => set("baseURL", e.target.value)}
           />
-          {type === "openai-compat" && (
-            <div className="base-url-presets" style={{ display: "flex", flexWrap: "wrap", gap: 6, marginTop: 6 }}>
-              {BASE_URL_PRESETS.map(p => (
-                <button
-                  key={p.url}
-                  type="button"
-                  className="btn sm"
-                  title={p.url}
-                  onClick={() => set("baseURL", p.url)}
-                >
-                  {p.label}
-                </button>
-              ))}
-            </div>
-          )}
         </Field>
       )}
 
       {type !== "cli" && (
         <Field label="默认模型" required={modelRequired}>
           <ModelPicker value={d.model} onChange={v => set("model", v)} probe={probe} placeholder={type === "cursor-sdk" ? "composer-2.5" : "模型名称"} listId={name} reqKey="model" invalid={req.bad.includes("model")} />
+        </Field>
+      )}
+
+      {type === "openai-compat" && (
+        <Field label="Thinking（思考强度）" hint="模型思考多久再回答：不填 = 模型默认；按 OpenAI 兼容的 reasoning_effort 发送（OpenCode Zen 等支持的模型才有区别），级别越高想得越久、越慢。">
+          <select className="input" data-testid={`oai-effort-${name}`} value={d.effort} onChange={e => set("effort", e.target.value)}>
+            <option value="">默认（模型自己定）</option>
+            <option value="low">low（想得最少、最快）</option>
+            <option value="medium">medium</option>
+            <option value="high">high</option>
+            <option value="max">max（想得最多、最慢）</option>
+          </select>
         </Field>
       )}
 
@@ -626,15 +616,6 @@ export function AddProvider({
             placeholder={type === "anthropic" ? "https://api.anthropic.com" : "https://opencode.ai/zen/v1"}
             onChange={e => onBase(e.target.value)}
           />
-          {type === "openai-compat" && (
-            <div style={{ display: "flex", flexWrap: "wrap", gap: 6, marginTop: 6 }}>
-              {BASE_URL_PRESETS.map(p => (
-                <button key={p.url} type="button" className="btn sm" title={p.url} onClick={() => onBase(p.url)}>
-                  {p.label}
-                </button>
-              ))}
-            </div>
-          )}
           {note && <div className="field-hint">{note}，类型已自动切换</div>}
         </Field>
       )}

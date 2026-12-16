@@ -7,6 +7,8 @@ export interface PingRequest {
   baseURL?: string;
   apiKey?: string;
   model?: string;
+  /** 思考强度（openai-compat 的 reasoning_effort） */
+  effort?: string;
 }
 
 export interface PingResult {
@@ -35,7 +37,7 @@ export async function pingModel(req: PingRequest, timeoutMs = 25_000): Promise<P
   const adapter =
     n.type === "anthropic"
       ? anthropic({ id: "ping", apiKey: key, model, baseURL: n.baseURL || undefined, maxTokens: 16 })
-      : openaiCompat({ id: "ping", apiKey: key, model, baseURL: n.baseURL, extraBody: { max_tokens: 16 } });
+      : openaiCompat({ id: "ping", apiKey: key, model, baseURL: n.baseURL, ...(req.effort ? { effort: req.effort } : {}), extraBody: { max_tokens: 16 } });
   const ac = new AbortController();
   const timer = setTimeout(() => ac.abort(), timeoutMs);
   const t0 = Date.now();

@@ -15,6 +15,8 @@ const ProviderCfg = z.discriminatedUnion("type", [
     apiKey: z.string().default(""),
     model: z.string(),
     temperature: z.number().optional(),
+    /** 思考强度（Thinking）：low / medium / high / max，不填 = 模型默认。按 OpenAI 兼容的 reasoning_effort 发送；extraBody 里写了 reasoning_effort 以 extraBody 为准 */
+    effort: z.enum(["minimal", "low", "medium", "high", "max"]).optional(),
     extraBody: z.record(z.string(), z.unknown()).optional(),
   }),
   z.object({

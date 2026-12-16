@@ -24,3 +24,22 @@ export function unboundGroupRules(guest: boolean): string {
     .filter(Boolean)
     .join("\n");
 }
+
+/**
+ * 在飞书群里被使唤「给某人 / 另一个机器人发消息」时的现成做法（用 M-Harness 自己的机器人 profile）。
+ * 以前只有任务页的上下文里给了 lark-cli 命令，群里直接 @ 机器人时（尤其群没绑需求）完全不知道能不能发、怎么发。
+ */
+export function channelSendGuide(chatId?: string): string {
+  const g = chatId && /^oc_[\w-]+$/.test(chatId) ? chatId : "";
+  return [
+    "【要给别人 / 别的机器人发消息时】",
+    g
+      ? `- 当前群 ID：${g}。往本群发（可以 @ 人）：先把内容写进系统临时目录的文件（不要写进仓库），再 \`lark-cli --profile m-harness im +messages-send --chat-id ${g} --as bot --text @<临时文件>\`。`
+      : "- 单聊：直接回复就是回给对方；要发给别人 / 别的机器人用下面的命令。",
+    "- @ 谁（名字 → open_id）：先用用户身份看群消息里出现过的人（发过言的 + 被 @ 过的，带姓名和 open_id）：\`lark-cli --profile m-harness im +chat-messages-list --chat-id <群 ID> --as user --order desc --page-size 50 --no-reactions --format json\`；或按名字查：\`lark-cli --profile m-harness contact +search-user --queries \"张三\" --as user\`。",
+    "- @ 的写法：\`<at user_id=\"ou_xxx\">名字</at>\` 写在那个临时文件里，再用 \`--text @<文件>\` 发；不要把带 @ 的内容直接写在命令行 \`--text \"...\"\` 里（引号会被吐掉，群里只会显示原文、不会真的 @ 到人）。",
+    "- 私聊某人 / 机器人：\`im +messages-send --user-id ou_xxx --as bot --text @<文件>\`（对方要在机器人可见范围内；同一个群里直接 @ 更稳）。",
+    "- 要让另一个机器人回话（比如让它报时间）：优先在群里直接 @ 它提问（它在群里才会收到）；先找到它的 open_id 再 @；群消息 / 联系人里都找不到就如实说缺什么、问用户要。",
+    "- 发消息是对外动作：只在用户明确让你发时才发；发完看结果，没真 @ 到人就说清楚。",
+  ].join("\n");
+}

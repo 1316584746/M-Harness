@@ -1617,7 +1617,7 @@ export class Backend {
     return probeKey(req);
   }
 
-  testModel(req: { type?: string; baseURL?: string; apiKey?: string; model?: string }): Promise<ModelTestDTO> {
+  testModel(req: { type?: string; baseURL?: string; apiKey?: string; model?: string; effort?: string }): Promise<ModelTestDTO> {
     return pingModel(req);
   }
 
