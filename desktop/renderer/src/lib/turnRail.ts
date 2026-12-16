@@ -46,3 +46,16 @@ export function activeIndex(tops: number[], viewTop: number, slack = 80): number
   for (let i = 0; i < tops.length; i++) if (tops[i]! <= viewTop + slack) idx = i;
   return idx;
 }
+
+/**
+ * 导航只显示当前这一问附近的一小段（最多 max 条），更早 / 更晚的折叠起来，
+ * 不然上百轮时整列又长又密。窗口跟着当前问走；靠头 / 靠尾时贴边对齐。
+ */
+export function railWindow(active: number, total: number, max = 8): { start: number; end: number } {
+  const size = Math.max(1, Math.floor(max));
+  if (total <= size) return { start: 0, end: total };
+  const cur = Math.max(0, Math.min(total - 1, Math.floor(active)));
+  let start = Math.max(0, cur - Math.floor((size - 1) / 2));
+  if (start + size > total) start = total - size;
+  return { start, end: start + size };
+}

@@ -40,6 +40,98 @@ export function readTrace(file: string): TraceLine[] {
     .map(l => JSON.parse(l) as TraceLine);
 }
 
+/**
+ * 列表用：只读 trace 文件的首行（run_start）与末行（done），不整份读进来。
+ * 「历史运行」页以前把目录里几百个几 MB 的 trace 全读一遍（实测 500MB 同步 IO，还会卡住主进程），只要这两行就够了。
+ */
+export function readTraceEnds(file: string, maxBytes = 256 * 1024): { first?: TraceLine; last?: TraceLine } {
+  const parse = (s: string): TraceLine | undefined => {
+    try {
+      return JSON.parse(s) as TraceLine;
+    } catch {
+      return undefined;
+    }
+  };
+  let fd: number | undefined;
+  try {
+    fd = fs.openSync(file, "r");
+    const size = fs.fstatSync(fd).size;
+    if (size === 0) return {};
+    const readRange = (start: number, len: number) => {
+      const buf = Buffer.alloc(len);
+      fs.readSync(fd!, buf, 0, len, start);
+      return buf.toString("utf8");
+    };
+    const readAll = () => fs.readFileSync(file, "utf8").split("\n").map(l => l.trim()).filter(Boolean);
+
+    // 头部：取第一个非空行；行比 maxBytes 还长（极少数超长 input）就回退全文件读
+    let first: TraceLine | undefined;
+    const headLen = Math.min(size, maxBytes);
+    const headText = readRange(0, headLen);
+    if (headLen === size || headText.includes("\n")) first = parse(headText.split("\n").find(l => l.trim()) ?? "");
+    if (!first) first = parse(readAll()[0] ?? "");
+
+    // 尾部：取最后一个非空行（末尾可能有换行）；尾行比 maxBytes 还长（超长 done 文本）也回退全文件读
+    let last: TraceLine | undefined;
+    const tailLen = Math.min(size, maxBytes);
+    const tailText = readRange(size - tailLen, tailLen);
+    if (tailLen === size || tailText.includes("\n")) last = parse(tailText.split("\n").map(l => l.trim()).filter(Boolean).at(-1) ?? "");
+    if (!last) last = parse(readAll().at(-1) ?? "");
+
+    return { ...(first ? { first } : {}), ...(last ? { last } : {}) };
+  } catch {
+    return {};
+  } finally {
+    if (fd !== undefined) {
+      try {
+        fs.closeSync(fd);
+      } catch {
+        /* ignore */
+      }
+    }
+  }
+}
+
+/**
+ * 清理很旧的 trace：超过 keepDays 天、且不在最近 keepCount 个里的 .jsonl 删掉。
+ * 只删 *.jsonl 普通文件；返回删了多少个。
+ */
+export function pruneTraces(dir: string, opts: { keepDays?: number; keepCount?: number; now?: number } = {}): number {
+  const keepDays = opts.keepDays ?? 30;
+  const keepCount = opts.keepCount ?? 200;
+  const now = opts.now ?? Date.now();
+  let files: Array<{ f: string; mtime: number }>;
+  try {
+    files = fs
+      .readdirSync(dir)
+      .filter(f => f.endsWith(".jsonl"))
+      .map(f => {
+        try {
+          return { f, mtime: fs.statSync(path.join(dir, f)).mtimeMs };
+        } catch {
+          return undefined;
+        }
+      })
+      .filter((x): x is { f: string; mtime: number } => !!x)
+      .sort((a, b) => b.mtime - a.mtime);
+  } catch {
+    return 0;
+  }
+  let n = 0;
+  for (const x of files.slice(keepCount)) {
+    if (now - x.mtime <= keepDays * 86_400_000) continue;
+    try {
+      const p = path.join(dir, x.f);
+      if (!fs.statSync(p).isFile()) continue;
+      fs.rmSync(p, { force: true });
+      n++;
+    } catch {
+      /* 删不掉就下次再试 */
+    }
+  }
+  return n;
+}
+
 export function newRunId(): string {
   const d = new Date();
   const p = (n: number, w = 2) => String(n).padStart(w, "0");

@@ -1,7 +1,7 @@
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { LarkCliChannel, type LarkCliCfg } from "../src/channels/lark-cli";
 import { SessionManager } from "../src/channels/session";
 import { parseConfig } from "../src/config";
@@ -254,5 +254,65 @@ describe("飞书 CLI 通道（lark-cli 长连接）", () => {
     await ch.reply("om_x", ("很长的一行内容\n").repeat(1000));
     expect(calls.length).toBeGreaterThan(1);
     expect(calls.every(c => c.length <= 3500)).toBe(true);
+  });
+});
+
+describe("机器人 open_id 取不到时不会永久变哑", () => {
+  const botInfo = { code: 0, stdout: JSON.stringify({ ok: true, data: { open_id: "ou_bot" } }), stderr: "" };
+  it("首次失败不永久缓存：60 秒内不反复调，过期后重试成功，群里 @ 机器人能识别", async () => {
+    let apiCalls = 0;
+    const got: string[] = [];
+    const now0 = Date.now();
+    let now = now0;
+    const spy = vi.spyOn(Date, "now").mockImplementation(() => now);
+    try {
+      const ch = new LarkCliChannel(cfg({ allowUsers: ["ou_owner"] }), () => {}, async args => {
+        if (args.includes("/open-apis/bot/v3/info")) {
+          apiCalls++;
+          return apiCalls === 1 ? { code: 1, stdout: "", stderr: "lark-cli boom" } : botInfo;
+        }
+        return { code: 0, stdout: "{}", stderr: "" };
+      });
+      const push = (e: any) => ch.handleEvent(e, m => got.push(m.text));
+      await push(ev({ sender_id: "ou_owner", content: "在吗" }));
+      expect(apiCalls).toBe(1);
+      await push(ev({ sender_id: "ou_owner", content: "还在吗" }));
+      expect(apiCalls).toBe(1); // 冷却期内不再调
+      // 还没拿到 bot id 时，群里访客 @ 人不响应（不会把别人的 @ 当成叫它）
+      await push(ev({ chat_type: "group", sender_id: "ou_guest", content: "@机器人 你好", mentions: [{ id: "ou_bot", key: "@_user_1", name: "机器人" }] }));
+      expect(got).toEqual(["在吗", "还在吗"]);
+      // 冷却过后重试成功，群里的 @ 能认出来了
+      now = now0 + 61_000;
+      await push(ev({ chat_type: "group", sender_id: "ou_guest", content: "@机器人 你好", mentions: [{ id: "ou_bot", key: "@_user_1", name: "机器人" }] }));
+      expect(apiCalls).toBe(2);
+      expect(got.at(-1)).toBe("你好");
+    } finally {
+      spy.mockRestore();
+    }
+  });
+
+  it("同时到的多条消息共享一次取 open_id，不会各自起一个 lark-cli", async () => {
+    let apiCalls = 0;
+    let inflight = 0;
+    let maxInflight = 0;
+    const got: string[] = [];
+    const ch = new LarkCliChannel(cfg(), () => {}, async args => {
+      if (args.includes("/open-apis/bot/v3/info")) {
+        apiCalls++;
+        inflight++;
+        maxInflight = Math.max(maxInflight, inflight);
+        await new Promise(r => setTimeout(r, 30));
+        inflight--;
+        return botInfo;
+      }
+      return { code: 0, stdout: "{}", stderr: "" };
+    });
+    await Promise.all([
+      ch.handleEvent(ev({ message_id: "om_a", content: "第一条" }), m => got.push(m.text)),
+      ch.handleEvent(ev({ message_id: "om_b", content: "第二条" }), m => got.push(m.text)),
+    ]);
+    expect(apiCalls).toBe(1);
+    expect(maxInflight).toBe(1);
+    expect(got.sort()).toEqual(["第一条", "第二条"]);
   });
 });

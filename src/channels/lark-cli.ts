@@ -9,7 +9,7 @@ import { ReplyStream, type CardMeta, type StreamHandle, type StreamIO } from "./
 import type { ApprovalCardIO } from "./group-task";
 import { approvalCard, approvalDoneCard, askCard, askDoneCard, parseCardAction, progressCard, type CardAction } from "./cards";
 import type { AskCardIO } from "./ask-gate";
-import { MAX_FILES, MAX_IMAGES, TIMEOUT_CODE, withRetry, downloadResource, explainFeishuError, fetchChatContext, fetchMessage, parseAttachments, quoteBlock, quoteLimiter, type Exec } from "./feishu-api";
+import { MAX_FILES, MAX_IMAGES, TIMEOUT_CODE, withRetry, downloadResource, explainFeishuError, fetchChatContext, fetchMessage, parseAttachments, parseJsonLoose, quoteBlock, quoteLimiter, type Exec } from "./feishu-api";
 
 /** 群里提问做得比较久才另发一条 @ 提问人的提醒（改卡片不会推送；很快就答完的，人还在看着，不用再打扰） */
 const NOTIFY_AFTER_MS = 20_000;
@@ -66,6 +66,10 @@ export class LarkCliChannel {
   private consumers = new Map<string, { child?: ChildProcessWithoutNullStreams; backoff: number }>();
   private stopped = false;
   private botOpenId?: string | null;
+  /** 取 bot open_id 失败后的冷却到期时间：失败不永久记住 null，过一分钟重试 */
+  private botOpenIdRetryAt = 0;
+  private botOpenIdP?: Promise<string | null>;
+  private botWarned = false;
   private seen = new Map<string, number>();
   private quoteOk = quoteLimiter();
   private contextOk = quoteLimiter();
@@ -150,7 +154,8 @@ export class LarkCliChannel {
     });
 
     child.on("close", code => {
-      if (this.stopped) return;
+      // stop() 之后重新 start() 时，旧子进程的 close 不能再触发重连（否则会多起一个 consumer）
+      if (this.stopped || slot.child !== child) return;
       // 2 = 参数/校验错误（含"已有另一个 bus 在连接"），3 = 鉴权失败：重试没有意义
       if (code === 2 || code === 3) {
         this.log(`[feishu-cli] consume ${key} 退出码 ${code}，不再重试。${lastErr}${key === ACTION_KEY ? "\n  （卡片按钮点击收不到时，群里的确认仍可直接回复「确认 / 取消」）" : "\n  提示：执行 lark-cli auth status 检查 bot 身份；执行 lark-cli event stop --all 清理残留进程"}`);
@@ -475,15 +480,33 @@ export class LarkCliChannel {
 
   private async getBotOpenId(): Promise<string | null> {
     if (this.botOpenId !== undefined) return this.botOpenId ?? null;
-    try {
-      const r = await this.exec([...this.cfg.binArgs, "api", "GET", "/open-apis/bot/v3/info", "--as", "bot"]);
-      const j = JSON.parse(r.stdout.slice(r.stdout.indexOf("{")));
-      this.botOpenId = j?.data?.open_id ?? j?.bot?.open_id ?? null;
-    } catch {
-      this.botOpenId = null;
-    }
-    if (!this.botOpenId) this.log("[feishu-cli] 取不到机器人 open_id，群聊将退化为'任何 @ 都响应'");
-    return this.botOpenId ?? null;
+    // 失败后短时间内不重复调：不然每条消息都等一次超时；但也不能永久记住 null——启动时一次抖动会让
+    // 群聊一直认不出 @ 机器人（访客 @ 永远得不到回应），所以 60s 后自动重试
+    if (this.botOpenIdRetryAt && Date.now() < this.botOpenIdRetryAt) return null;
+    if (this.botOpenIdP) return this.botOpenIdP;
+    this.botOpenIdP = (async () => {
+      try {
+        const r = await this.exec([...this.cfg.binArgs, "api", "GET", "/open-apis/bot/v3/info", "--as", "bot"]);
+        const j = r.code === 0 ? parseJsonLoose(r.stdout) : undefined;
+        const id = j?.data?.open_id ?? j?.bot?.open_id;
+        if (typeof id === "string" && id) {
+          this.botOpenId = id;
+          this.botOpenIdRetryAt = 0;
+          return id;
+        }
+        throw new Error((r.stderr || r.stdout || `exit ${r.code}`).replace(/\s+/g, " ").slice(0, 160));
+      } catch (e: any) {
+        this.botOpenIdRetryAt = Date.now() + 60_000;
+        if (!this.botWarned) {
+          this.botWarned = true;
+          this.log(`[feishu-cli] 取不到机器人 open_id（60 秒后自动重试；期间可能认不出群里的 @ 机器人）：${e?.message ?? e}`);
+        }
+        return null;
+      } finally {
+        this.botOpenIdP = undefined;
+      }
+    })();
+    return this.botOpenIdP;
   }
 
   private isDuplicate(id: string): boolean {

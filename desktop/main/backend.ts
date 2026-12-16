@@ -9,7 +9,7 @@ import { sendOnlineNotice } from "../../src/channels/online-notice";
 import { loadImage, MAX_IMAGE_BYTES, MAX_IMAGES } from "../../src/models/images";
 import { SessionManager } from "../../src/channels/session";
 import { dropMockProviders, loadConfig, parseConfig, type HarnessConfig } from "../../src/config";
-import { readTrace } from "../../src/core/trace";
+import { pruneTraces, readTrace, readTraceEnds } from "../../src/core/trace";
 import type { AskAnswer, AskQuestion, HarnessEvent, Tool } from "../../src/core/types";
 import { McpManager } from "../../src/mcp/manager";
 import { firedPrompt, ScheduleBook, scheduleTool, waitTool } from "../../src/tools/schedule";
@@ -360,7 +360,7 @@ export class Backend {
       } catch (e: any) {
         problem = e?.message ?? String(e);
       }
-      return { name, desc: this.rt.registry.describe(name), kind, model: this.rt.registry.modelOf(name), problem };
+      return { name, desc: this.rt.registry.describe(name), kind, ...(this.config.providers[name] ? { type: this.config.providers[name]!.type } : {}), model: this.rt.registry.modelOf(name), problem };
     });
     return {
       home: this.home,
@@ -1725,6 +1725,7 @@ export class Backend {
         history: req.history,
         workspace: req.workspace,
         model: req.model,
+        effort: req.effort,
         disabledTools: req.disabledTools,
         ...(req.sessionKey ? { sessionKey: req.sessionKey, freshSession: !!req.fresh } : {}),
         ...(req.toolBudget ? { toolBudget: req.toolBudget } : {}),
@@ -1977,31 +1978,38 @@ export class Backend {
   listTraces(): TraceInfo[] {
     const dir = this.resolve(this.config.traceDir);
     if (!fs.existsSync(dir)) return [];
-    return fs
+    // 很久以前的旧 trace 顺手清掉（超 30 天且不在最近 200 个里），不然会越攒越多几百 MB
+    pruneTraces(dir);
+    const files = fs
       .readdirSync(dir)
       .filter(f => f.endsWith(".jsonl"))
       .map(f => {
         const file = path.join(dir, f);
-        const st = fs.statSync(file);
-        let input = "";
-        let provider = "";
-        let reason = "";
         try {
-          const lines = fs.readFileSync(file, "utf8").split("\n").filter(Boolean);
-          const e = JSON.parse(lines[0]).event;
-          if (e?.type === "run_start") {
-            input = e.input;
-            provider = e.provider;
-          }
-          const last = JSON.parse(lines[lines.length - 1]).event;
-          if (last?.type === "done") reason = last.reason;
+          const st = fs.statSync(file);
+          return { f, file, mtime: st.mtimeMs, size: st.size };
         } catch {
-          /* 忽略损坏的 trace */
+          return undefined;
         }
-        return { file, name: f.replace(/\.jsonl$/, ""), mtime: st.mtimeMs, size: st.size, input, provider, reason };
       })
+      .filter((x): x is { f: string; file: string; mtime: number; size: number } => !!x)
       .sort((a, b) => b.mtime - a.mtime)
       .slice(0, 300);
+    return files.map(({ f, file, mtime, size }) => {
+      let input = "";
+      let provider = "";
+      let reason = "";
+      // 只读首尾两行，不把每个几 MB 的 trace 整份读进来（否则打开「历史运行」会卡住主进程）
+      const { first, last } = readTraceEnds(file);
+      const e = first?.event;
+      if (e?.type === "run_start") {
+        input = e.input;
+        provider = e.provider;
+      }
+      const l = last?.event;
+      if (l?.type === "done") reason = l.reason;
+      return { file, name: f.replace(/\.jsonl$/, ""), mtime, size, input, provider, reason };
+    });
   }
 
   readTrace(file: string): TraceLineDTO[] {

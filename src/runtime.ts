@@ -60,6 +60,8 @@ export interface TaskRequest {
   system?: string;
   /** 只对本次覆盖 provider 的默认模型 */
   model?: string;
+  /** 只对本次覆盖思考强度（reasoning_effort / Cursor 思考档位；不改配置，不传用配置默认） */
+  effort?: string;
   /** 本次不提供给模型的工具名 */
   disabledTools?: string[];
   /** 不挂插件工具（插件中心里启用的 GitLab / SSH / xxl-job 等）：用不到它们的步骤别让几十个工具说明拖慢每一步 */
@@ -192,7 +194,7 @@ export class Runtime {
   async runTask(req: TaskRequest): Promise<RunResult & { runId: string; traceFile: string; provider: string }> {
     const mode = req.mode ?? "local";
     const providerName = req.provider ?? this.config.defaultProvider;
-    const provider = this.registry.get(providerName, req.model);
+    const provider = this.registry.get(providerName, req.model, req.effort);
     const runId = newRunId();
     const trace = createJsonlTrace(path.resolve(this.config.traceDir), runId);
     const emit = fanout(trace.emit, req.emit);

@@ -6,6 +6,8 @@ export interface ProviderInfo {
   name: string;
   desc: string;
   kind: "model" | "agent";
+  /** 提供方类型：用来判断支不支持对话级「思考快慢」（openai-compat / cursor-sdk 才有 effort 档位） */
+  type?: "openai-compat" | "anthropic" | "cli" | "cursor-sdk";
   /** 配置里的默认模型名（cli 没有） */
   model?: string;
   /** 创建失败的原因（如缺 Key），为空表示可用 */
@@ -383,6 +385,8 @@ export interface RunRequest {
   workspace?: string;
   /** 只对本次覆盖该 provider 的默认模型 */
   model?: string;
+  /** 只对本次覆盖思考强度（low / medium / high / max；不改配置，不传用配置默认） */
+  effort?: string;
   /** 本次不提供给模型的工具名 */
   disabledTools?: string[];
   /** 会话 id：外部 Agent（Cursor）据此续接上一轮的 Agent，记得读过的文件，不用每一步从头探索 */

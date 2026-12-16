@@ -72,6 +72,22 @@ export function Chat({ state, store, onChanged, prefill }: { state: AppState; st
   const info = state.providers.find(p => p.name === provider);
   const ws = workspace ?? state.workspace;
   const last = turns.at(-1);
+  // 对话只挂最近 20 条；更早的点「显示更早的」或右侧提问导航点过去时自动展开到那一问
+  const [showTurns, setShowTurns] = useState(20);
+  useEffect(() => {
+    setShowTurns(20);
+  }, [active?.id]);
+  const showMoreTurns = useCallback(() => setShowTurns(n => n + 20), []);
+  const revealTurn = useCallback(
+    (id: string) => {
+      const idx = turns.findIndex(t => t.id === id);
+      if (idx < 0) return;
+      setShowTurns(n => Math.max(n, turns.length - idx + 2));
+      const jump = () => thread.current?.querySelector<HTMLElement>(`[data-turn="${CSS.escape(id)}"]`)?.scrollIntoView({ block: "start", behavior: "smooth" });
+      requestAnimationFrame(() => requestAnimationFrame(jump));
+    },
+    [turns],
+  );
   // AI 正在向操作人提问：问题挂在当前这一轮上，显示在对话末尾
   const ask = last?.status === "running" ? store.asks.find(a => a.runKey === last.id) : undefined;
   const repos = useMemo(() => (parseCfg(state.configText)?.repos ?? {}) as Record<string, { path: string; platform?: string }>, [state.configText]);
@@ -210,7 +226,7 @@ export function Chat({ state, store, onChanged, prefill }: { state: AppState; st
       </header>
 
       <div className="thread-wrap">
-      <TurnRail scroller={thread} turns={turns} />
+      <TurnRail scroller={thread} turns={turns} onReveal={revealTurn} />
       <div className="thread" ref={thread}>
         <div className="thread-inner">
           {!turns.length ? (
@@ -232,6 +248,8 @@ export function Chat({ state, store, onChanged, prefill }: { state: AppState; st
           ) : (
             <ChatTurns
               turns={turns}
+              show={showTurns}
+              onMore={showMoreTurns}
               ask={ask}
               onAnswer={onAnswerAsk}
               runKey={last?.status === "running" ? last.id : undefined}
@@ -293,7 +311,7 @@ export function Chat({ state, store, onChanged, prefill }: { state: AppState; st
             />
             <div className="composer-row">
               <ProviderPicker providers={state.providers} value={provider} onChange={store.setProvider} disabled={running} />
-              <ModelPicker provider={provider} info={info} value={store.model} onChange={store.setModel} disabled={running} />
+              <ModelPicker provider={provider} info={info} value={store.model} onChange={store.setModel} effort={store.effort} onEffortChange={store.setEffort} disabled={running} />
               <span className="spacer" />
               <button type="button" className="icon-btn" data-testid="attach-file" title="添加文件（插入路径）" onClick={() => void attach("file")} disabled={running}>
                 <Icon name="file" size={17} />
@@ -321,26 +339,29 @@ export function Chat({ state, store, onChanged, prefill }: { state: AppState; st
 /** 对话列表与输入框拆开 memo：按键改 input 时不重渲染整段 Markdown / 步骤 */
 const ChatTurns = memo(function ChatTurns({
   turns,
+  show,
+  onMore,
   ask,
   onAnswer,
   runKey,
   onRetry,
 }: {
   turns: Turn[];
+  show: number;
+  onMore: () => void;
   ask?: AskRequest;
   onAnswer: (a: Array<{ id: string; picked: string[]; text?: string }> | null) => void;
   runKey?: string;
   onRetry?: () => void;
 }) {
   const lastId = turns.at(-1)?.id;
-  // 同样只挂最近 20 条（简化的窗口化）：对话很长时不用把上百条消息全挂在 DOM 里跟每次输入一起重排
-  const [show, setShow] = useState(20);
+  // 只挂最近 show 条（简化的窗口化）：对话很长时不用把上百条消息全挂在 DOM 里跟每次输入一起重排
   const hidden = Math.max(0, turns.length - show);
   const list = hidden ? turns.slice(-show) : turns;
   return (
     <>
       {hidden > 0 && (
-        <button type="button" className="flow-more" data-testid="chat-more" onClick={() => setShow(n => n + 20)}>
+        <button type="button" className="flow-more" data-testid="chat-more" onClick={onMore}>
           显示更早的 {Math.min(20, hidden)} 条（还有 {hidden} 条）
         </button>
       )}

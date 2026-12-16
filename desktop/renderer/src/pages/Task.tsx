@@ -1105,7 +1105,7 @@ export function TaskPage({
         </div>
       </div>
 
-      {advOpen && <AdvanceDialog builtins={steps.builtins} actions={steps.custom} blocked={blocked} hasHistory={turns.length > 0} agent={<><ProviderPicker providers={state.providers} value={provider} onChange={chat.setProvider} disabled={running} /><ModelPicker provider={provider} info={info} value={chat.model} onChange={chat.setModel} disabled={running} /></>} vars={stepVars} onClose={() => setAdvOpen(false)} onAdvance={(t, o) => { chainRef.current = 0; setAdvNote(""); void advance(t, o); }} />}
+      {advOpen && <AdvanceDialog builtins={steps.builtins} actions={steps.custom} blocked={blocked} hasHistory={turns.length > 0} agent={<><ProviderPicker providers={state.providers} value={provider} onChange={chat.setProvider} disabled={running} /><ModelPicker provider={provider} info={info} value={chat.model} onChange={chat.setModel} effort={chat.effort} onEffortChange={chat.setEffort} disabled={running} /></>} vars={stepVars} onClose={() => setAdvOpen(false)} onAdvance={(t, o) => { chainRef.current = 0; setAdvNote(""); void advance(t, o); }} />}
       {commitAsk && (
         <CommitConfirmDialog
           stepName={commitAsk.stepName}
@@ -1289,7 +1289,7 @@ export function TaskPage({
               <div className="composer-row flow-row">
                 <div className="row-pickers">
                   <ProviderPicker providers={state.providers} value={provider} onChange={chat.setProvider} disabled={running} />
-                  <ModelPicker provider={provider} info={info} value={chat.model} onChange={chat.setModel} disabled={running} />
+                  <ModelPicker provider={provider} info={info} value={chat.model} onChange={chat.setModel} effort={chat.effort} onEffortChange={chat.setEffort} disabled={running} />
                 </div>
                 <div className="row-actions">
                   <button type="button" className="icon-btn" data-testid="task-advance-btn" title="推进任务：选下一步（业务分析 / 方案设计 / 进行开发 / 代码CR / 你配置的动作）" onClick={() => setAdvOpen(true)} disabled={!!info?.problem}>

@@ -205,7 +205,7 @@ export function Assistant({ state, store, wide, onToggleWide, onClose, db }: { s
           />
           <div className="composer-row">
             <ProviderPicker providers={state.providers} value={provider} onChange={store.setProvider} disabled={running} />
-            <ModelPicker provider={provider} info={info} value={store.model} onChange={store.setModel} disabled={running} />
+            <ModelPicker provider={provider} info={info} value={store.model} onChange={store.setModel} effort={store.effort} onEffortChange={store.setEffort} disabled={running} />
             <span className="spacer" />
             {running ? (
               <button className="send stop" data-testid="assistant-stop" title="停止" onClick={() => active && store.abort(active.id)}>

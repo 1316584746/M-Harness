@@ -399,14 +399,15 @@ export class ProviderRegistry {
     return name in this.cfg.providers;
   }
 
-  /** 取 provider；model 不为空时只对本次覆盖默认模型（不改配置） */
-  get(name: string, model?: string): Provider {
-    const k = model ? `${name}\0${model}` : name;
+  /** 取 provider；model / effort 不为空时只对本次覆盖默认模型 / 思考强度（不改配置） */
+  get(name: string, model?: string, effort?: string): Provider {
+    const k = `${name}${model ? `\0${model}` : ""}${effort ? `\0${effort}` : ""}`;
     const hit = this.cache.get(k);
     if (hit) return hit;
     const c = this.cfg.providers[name];
     if (!c) throw new Error(this.names().length === 0 ? "还没有配置模型：到「设置 → 模型」里添加一个并填好 Key" : `未知 provider：${name || "（未选择）"}，可用：${this.names().join(", ")}`);
-    const withModel = model && (c.type === "openai-compat" || c.type === "anthropic" || c.type === "cursor-sdk") ? { ...c, model } : c;
+    let withModel: ProviderConfig = model && (c.type === "openai-compat" || c.type === "anthropic" || c.type === "cursor-sdk") ? { ...c, model } : c;
+    if (effort && (withModel.type === "openai-compat" || withModel.type === "cursor-sdk")) withModel = withEffort(withModel, effort);
     const p = buildProvider(name, withModel);
     this.cache.set(k, p);
     return p;
@@ -420,6 +421,20 @@ export class ProviderRegistry {
     if (c.type === "cursor-sdk") return c.model ?? "composer-2.5";
     return undefined;
   }
+}
+
+const OPENAI_EFFORTS = ["minimal", "low", "medium", "high", "max"] as const;
+const CURSOR_EFFORTS = ["low", "medium", "high", "xhigh"] as const;
+
+/** 对话级思考强度覆盖：只认各类型支持的档位（Cursor 的「最深 max」映到 xhigh），不合法就用 high */
+function withEffort(c: Extract<ProviderConfig, { type: "openai-compat" | "cursor-sdk" }>, effort: string): ProviderConfig {
+  if (c.type === "openai-compat") {
+    const e = (OPENAI_EFFORTS as readonly string[]).includes(effort) ? (effort as (typeof OPENAI_EFFORTS)[number]) : "high";
+    return { ...c, effort: e };
+  }
+  const want = effort === "max" ? "xhigh" : effort;
+  const e = (CURSOR_EFFORTS as readonly string[]).includes(want) ? (want as (typeof CURSOR_EFFORTS)[number]) : "high";
+  return { ...c, effort: e };
 }
 
 function needKey(name: string, key: string) {

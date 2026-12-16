@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { openaiCompat } from "../src/models/openai-compat";
-import { parseConfig } from "../src/config";
+import { parseConfig, ProviderRegistry } from "../src/config";
 import { pingModel } from "../src/models/ping";
 
 /** 拦住 fetch：返回一个非流式 JSON（chat 首次会走 stream；这里只关心发出去的请求体） */
@@ -43,5 +43,22 @@ describe("OpenAI 兼容的 Thinking（思考强度）→ reasoning_effort", () =
     const f = stubFetch();
     await pingModel({ type: "openai-compat", baseURL: "https://opencode.ai/zen/v1", apiKey: "k", model: "deepseek-v4.1-flash", effort: "high" });
     expect(sentBody(f).reasoning_effort).toBe("high");
+  });
+
+  it("对话级思考强度覆盖：只对本次生效，不污染全局配置，缓存不串键", async () => {
+    const cfg = parseConfig({ providers: { zen: { type: "openai-compat", baseURL: "https://opencode.ai/zen/v1", apiKey: "k", model: "deepseek-v4.1-flash", effort: "max" } } });
+    const reg = new ProviderRegistry(cfg);
+    const send = async (model?: string, effort?: string) => {
+      const f = stubFetch();
+      const p = reg.get("zen", model, effort);
+      if (p.kind !== "model") throw new Error("应当解析成模型类 provider");
+      await p.adapter.chat([{ role: "user", content: "hi" }], [], new AbortController().signal).catch(() => {});
+      return sentBody(f);
+    };
+    expect((await send()).reasoning_effort).toBe("max"); // 不传 = 用配置里的默认
+    expect((await send(undefined, "low")).reasoning_effort).toBe("low"); // 对话里选了「快」
+    expect(await send("other-model", "high")).toMatchObject({ model: "other-model", reasoning_effort: "high" }); // 模型和思考一起覆盖
+    expect((await send()).reasoning_effort).toBe("max"); // 缓存键区分开了：默认还是配置里的 max
+    expect((cfg.providers.zen as { effort?: string }).effort).toBe("max"); // 全局配置没被改
   });
 });

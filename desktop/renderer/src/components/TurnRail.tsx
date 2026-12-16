@@ -1,10 +1,14 @@
 import { memo, useCallback, useEffect, useMemo, useRef, useState, type RefObject } from "react";
 import type { Turn } from "../lib/chatStore";
-import { activeIndex, railItems } from "../lib/turnRail";
+import { activeIndex, railItems, railWindow } from "../lib/turnRail";
+
+/** 导航最多同时显示这么多根短线：上百轮时只显示当前附近一段，更早 / 更晚的折叠成省略按钮（点一下翻一屏） */
+export const RAIL_MAX = 8;
 
 /**
  * 对话右侧的「提问导航」：每个提问一根短横线，当前所在的那根更长更亮；
  * 鼠标放上去显示这一问和回答的摘要，点一下跳到那一问。提问不到 2 个不显示。
+ * 问数多时只显示当前附近最多 RAIL_MAX 条，前面 / 后面折叠成 `···` 按钮，点击往前 / 往后翻一屏。
  */
 export const TurnRail = memo(function TurnRail({ scroller, turns, onReveal }: { scroller: RefObject<HTMLElement | null>; turns: Turn[]; onReveal?: (id: string) => void }) {
   const items = useMemo(() => railItems(turns), [turns]);
@@ -48,17 +52,61 @@ export const TurnRail = memo(function TurnRail({ scroller, turns, onReveal }: { 
     else onReveal?.(id);
   };
 
+  const win = railWindow(cur, n, RAIL_MAX);
+  const hiddenEarly = win.start;
+  const hiddenLate = n - win.end;
+
   return (
     <nav className="turn-rail" aria-label="提问导航" data-testid="turn-rail">
-      {items.map((it, i) => (
-        <button key={it.id} type="button" className={`tr-tick${i === cur ? " on" : ""}`} onClick={() => go(it.id)} aria-label={`第 ${i + 1} 问：${it.ask}`} data-testid="turn-rail-tick">
-          <span className="tr-line" />
+      {hiddenEarly > 0 && (
+        <button
+          type="button"
+          className="tr-tick tr-fold"
+          onClick={() => go(items[win.start - 1]!.id)}
+          aria-label={`更早还有 ${hiddenEarly} 问，点击往前翻`}
+          data-testid="turn-rail-fold-early"
+        >
+          <span className="tr-dots">···</span>
           <span className="tr-card">
-            <b>{it.ask}</b>
-            {it.reply && <em>{it.reply}</em>}
+            <b>更早还有 {hiddenEarly} 问</b>
+            <em>已折叠；点击往前翻一屏</em>
           </span>
         </button>
-      ))}
+      )}
+      {items.slice(win.start, win.end).map((it, k) => {
+        const i = win.start + k;
+        return (
+          <button
+            key={it.id}
+            type="button"
+            className={`tr-tick${i === cur ? " on" : ""}`}
+            onClick={() => go(it.id)}
+            aria-label={`第 ${i + 1} 问：${it.ask}`}
+            data-testid="turn-rail-tick"
+          >
+            <span className="tr-line" />
+            <span className="tr-card">
+              <b>{it.ask}</b>
+              {it.reply && <em>{it.reply}</em>}
+            </span>
+          </button>
+        );
+      })}
+      {hiddenLate > 0 && (
+        <button
+          type="button"
+          className="tr-tick tr-fold"
+          onClick={() => go(items[win.end]!.id)}
+          aria-label={`更晚还有 ${hiddenLate} 问，点击往后翻`}
+          data-testid="turn-rail-fold-late"
+        >
+          <span className="tr-dots">···</span>
+          <span className="tr-card">
+            <b>更晚还有 {hiddenLate} 问</b>
+            <em>已折叠；点击往后翻一屏</em>
+          </span>
+        </button>
+      )}
     </nav>
   );
 });

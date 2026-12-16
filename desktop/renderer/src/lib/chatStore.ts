@@ -67,6 +67,8 @@ export interface Session {
   provider: string;
   /** 本对话临时选用的模型（不改全局配置） */
   model?: string;
+  /** 本对话临时选用的思考强度（low / medium / high / max；不改全局配置，空 = 跟随设置） */
+  effort?: string;
   /** 本对话关闭的工具 */
   disabledTools?: string[];
   workspace?: string;
@@ -112,6 +114,7 @@ export function useChatStore(state: AppState, storageKey = KEY) {
   const [draftProvider, setDraftProvider] = useState(state.defaultProvider);
   const [draftWorkspace, setDraftWorkspace] = useState<string | undefined>();
   const [draftModel, setDraftModel] = useState<string | undefined>();
+  const [draftEffort, setDraftEffort] = useState<string | undefined>();
   const [draftDisabled, setDraftDisabled] = useState<string[]>([]);
   const ref = useRef(sessions);
   ref.current = sessions;
@@ -186,13 +189,15 @@ export function useChatStore(state: AppState, storageKey = KEY) {
   const provider = active?.provider ?? draftProvider;
   const workspace = active ? active.workspace : draftWorkspace;
   const model = active ? active.model : draftModel;
+  const effort = active ? active.effort : draftEffort;
   const disabledTools = active ? (active.disabledTools ?? []) : draftDisabled;
 
   const setProvider = useCallback(
     (p: string) => {
       setDraftProvider(p);
       setDraftModel(undefined);
-      if (activeId) setSessions(ss => ss.map(s => (s.id === activeId ? { ...s, provider: p, model: undefined } : s)));
+      setDraftEffort(undefined);
+      if (activeId) setSessions(ss => ss.map(s => (s.id === activeId ? { ...s, provider: p, model: undefined, effort: undefined } : s)));
     },
     [activeId],
   );
@@ -200,6 +205,13 @@ export function useChatStore(state: AppState, storageKey = KEY) {
     (m: string | undefined) => {
       setDraftModel(m);
       if (activeId) setSessions(ss => ss.map(s => (s.id === activeId ? { ...s, model: m } : s)));
+    },
+    [activeId],
+  );
+  const setEffort = useCallback(
+    (e: string | undefined) => {
+      setDraftEffort(e);
+      if (activeId) setSessions(ss => ss.map(s => (s.id === activeId ? { ...s, effort: e } : s)));
     },
     [activeId],
   );
@@ -250,6 +262,7 @@ export function useChatStore(state: AppState, storageKey = KEY) {
       const prov = cur?.provider ?? draftProvider;
       const ws = opts?.workspace ?? (cur ? cur.workspace : draftWorkspace);
       const mdl = cur ? cur.model : draftModel;
+      const eff = cur ? cur.effort : draftEffort;
       const off = cur ? (cur.disabledTools ?? []) : draftDisabled;
       // fresh：这一轮不带之前的对话（开全新上下文），跑完后后续轮次接着这一轮继续
       const history = opts?.fresh ? [] : (cur?.history ?? []);
@@ -262,7 +275,7 @@ export function useChatStore(state: AppState, storageKey = KEY) {
         const title = text.replace(/\s+/g, " ").slice(0, 40);
         setSessions(ss => ss.map(s => (s.id === sid ? { ...s, title: s.turns.length === 0 && !s.fixedTitle ? title : s.title, turns: [...s.turns, ...newTurns], updated: Date.now() } : s)));
       } else {
-        const s: Session = { id: sid, title: text.replace(/\s+/g, " ").slice(0, 40), provider: prov, model: mdl, disabledTools: off, workspace: ws, history: [], turns: newTurns, updated: Date.now() };
+        const s: Session = { id: sid, title: text.replace(/\s+/g, " ").slice(0, 40), provider: prov, model: mdl, effort: eff, disabledTools: off, workspace: ws, history: [], turns: newTurns, updated: Date.now() };
         setSessions(ss => [s, ...ss]);
         setActiveId(sid);
       }
@@ -303,7 +316,7 @@ export function useChatStore(state: AppState, storageKey = KEY) {
             ? continuePrompt(lastRun, "")
             : "";
         const input = groupCatchUp(cur?.turns ?? []) + resumeBlock + paceHint + (runInput ?? text) + pasteBlock(opts?.pastes);
-        r = await api.run({ runKey: key, ...(opts?.groupReq ? { groupReq: opts.groupReq } : { mirror: { title: mirrorTitle, question: text } }), input, images: opts?.images?.length ? opts.images : undefined, provider: prov, history, workspace: ws, model: mdl, disabledTools: off.length ? off : undefined, sessionKey: sid, ...(opts?.fresh ? { fresh: true } : {}), ...(budget ? { toolBudget: budget } : {}), ...(asAction && skipPluginsFor(opts?.step?.id) ? { noPlugins: true } : { pluginTexts: [text, ...(cur?.turns ?? []).filter(t => t.role === "user").slice(-2).reverse().map(t => t.text)] }) });
+        r = await api.run({ runKey: key, ...(opts?.groupReq ? { groupReq: opts.groupReq } : { mirror: { title: mirrorTitle, question: text } }), input, images: opts?.images?.length ? opts.images : undefined, provider: prov, history, workspace: ws, model: mdl, effort: eff, disabledTools: off.length ? off : undefined, sessionKey: sid, ...(opts?.fresh ? { fresh: true } : {}), ...(budget ? { toolBudget: budget } : {}), ...(asAction && skipPluginsFor(opts?.step?.id) ? { noPlugins: true } : { pluginTexts: [text, ...(cur?.turns ?? []).filter(t => t.role === "user").slice(-2).reverse().map(t => t.text)] }) });
       } catch (e: any) {
         // 主进程那边崩了 / 通道断了：不能让这一轮永远停在「运行中」，按失败处理并给出原因
         r = { reason: "error", text: "", error: `和后台的连接出问题了：${e?.message ?? e}`, steps: 0, tokens: 0, messages: history, traceFile: "", runId: "" } as Awaited<ReturnType<typeof api.run>>;
@@ -338,7 +351,7 @@ export function useChatStore(state: AppState, storageKey = KEY) {
       );
       onFinished?.();
     },
-    [activeId, draftProvider, draftWorkspace, draftModel, draftDisabled],
+    [activeId, draftProvider, draftWorkspace, draftModel, draftEffort, draftDisabled],
   );
 
   const abort = useCallback(
@@ -363,12 +376,12 @@ export function useChatStore(state: AppState, storageKey = KEY) {
   const newChat = useCallback(
     (ws?: string, opt?: { title?: string; bare?: boolean }) => {
       const id = uid();
-      const s: Session = { id, title: opt?.title ?? "新对话", fixedTitle: opt?.title ? true : undefined, provider: draftProvider, model: draftModel, disabledTools: draftDisabled, workspace: opt?.bare ? ws : (ws ?? draftWorkspace), history: [], turns: [], updated: Date.now() };
+      const s: Session = { id, title: opt?.title ?? "新对话", fixedTitle: opt?.title ? true : undefined, provider: draftProvider, model: draftModel, effort: draftEffort, disabledTools: draftDisabled, workspace: opt?.bare ? ws : (ws ?? draftWorkspace), history: [], turns: [], updated: Date.now() };
       setSessions(ss => [s, ...ss]);
       setActiveId(id);
       return id;
     },
-    [draftProvider, draftModel, draftDisabled, draftWorkspace],
+    [draftProvider, draftModel, draftEffort, draftDisabled, draftWorkspace],
   );
   const newChatWith = useCallback((ws: string) => newChat(ws), [newChat]);
 
@@ -479,7 +492,7 @@ export function useChatStore(state: AppState, storageKey = KEY) {
     return api.respondAsk(id, answers);
   }, []);
 
-  return { sessions, active, activeId, setActiveId, provider, workspace, model, disabledTools, setProvider, setModel, setDisabledTools, setWorkspace, setSessionWorkspace, newChat, newChatWith, send, abort, remove, patch, asks, answerAsk, queued, enqueue, dequeue, editQueued, recordGroup };
+  return { sessions, active, activeId, setActiveId, provider, workspace, model, effort, disabledTools, setProvider, setModel, setEffort, setDisabledTools, setWorkspace, setSessionWorkspace, newChat, newChatWith, send, abort, remove, patch, asks, answerAsk, queued, enqueue, dequeue, editQueued, recordGroup };
 }
 
 export type ChatStore = ReturnType<typeof useChatStore>;
