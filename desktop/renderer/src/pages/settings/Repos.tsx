@@ -4,6 +4,7 @@ import { api } from "../../api";
 import { Icon } from "../../components/Icon";
 import { Req, useRequired } from "../../components/Required";
 import { useConfigEditor } from "../../lib/configEdit";
+import { branchTemplateIssues, DEFAULT_BRANCH_TEMPLATE } from "../../../../../src/tools/branch-template";
 import { GitHosts } from "./GitHosts";
 import { Switch } from "./Projects";
 import { RepoBranches } from "./RepoBranches";
@@ -27,6 +28,28 @@ export function Repos({ state, onChanged, onUse }: { state: AppState; onChanged:
   const [manual, setManual] = useState(false);
   const [manualPath, setManualPath] = useState("");
   const req = useRequired();
+  // 全局默认的分支命名模板（参考 Flowship）：单仓可在下面各自覆盖
+  const savedTpl = String((ed.cfg as any)?.branchTemplate ?? "");
+  const [tpl, setTpl] = useState(savedTpl);
+  useEffect(() => setTpl(savedTpl), [savedTpl]);
+  const tplIssues = tpl.trim() ? branchTemplateIssues(tpl.trim()) : [];
+  // 新任务默认使用 worktree（默认开）：写 false 才存进配置
+  const isoDefault = (ed.cfg as any)?.isolateWorktreeDefault !== false;
+  const toggleIso = async (on: boolean) => {
+    const r = await ed.update(c => {
+      if (on) delete (c as any).isolateWorktreeDefault;
+      else (c as any).isolateWorktreeDefault = false;
+    });
+    setMsg(r.ok ? { ok: true, text: on ? "已开启：新任务默认用隔离工作区" : "已关闭：新任务默认直接在原仓库当前分支运行" } : { ok: false, text: r.error ?? "保存失败" });
+  };
+  const saveTpl = async () => {
+    if (tplIssues.length) return setMsg({ ok: false, text: `分支模板里有不认识的占位符：${tplIssues.join("、")}。可用：{storyId} {taskTitle} {username} {date:yyyyMMdd}` });
+    const r = await ed.update(c => {
+      if (tpl.trim()) (c as any).branchTemplate = tpl.trim();
+      else delete (c as any).branchTemplate;
+    });
+    setMsg(r.ok ? { ok: true, text: "已保存分支命名模板" } : { ok: false, text: r.error ?? "保存失败" });
+  };
 
   const refresh = useCallback(() => void api.listRepos().then(setRepos), []);
   const sig = JSON.stringify(ed.cfg?.repos ?? {});
@@ -118,6 +141,37 @@ export function Repos({ state, onChanged, onUse }: { state: AppState; onChanged:
           <button className="btn" data-testid="repo-clone-open" onClick={() => setAdding(adding ? "" : "clone")} disabled={busy}>
             <Icon name="plus" size={14} /> 克隆
           </button>
+        </div>
+      </div>
+
+      <div className="pcard">
+        <div className="pcard-head">
+          <div className="pcard-name">默认分支命名模板</div>
+        </div>
+        <div className="field">
+          <div className="field-hint">
+            新任务给仓库建开发分支时用；单个仓库可以在下面各自覆盖。可用占位符：{"{storyId}"}（需求工作项 id）、{"{taskTitle}"}（任务名）、{"{username}"}、{"{date:yyyyMMdd}"}；同一需求多仓会用同一个分支名。留空用默认 {DEFAULT_BRANCH_TEMPLATE}
+          </div>
+          <input className="input mono" data-testid="branch-template-global" value={tpl} placeholder={DEFAULT_BRANCH_TEMPLATE} spellCheck={false} onChange={e => (setTpl(e.target.value), setMsg(null))} />
+          {tplIssues.length > 0 && <div className="inline-warn">不认识的占位符：{tplIssues.join("、")}</div>}
+        </div>
+        <div className="pcard-actions">
+          <button className="btn primary sm" data-testid="branch-template-save" disabled={tpl === savedTpl} onClick={saveTpl}>
+            保存
+          </button>
+        </div>
+      </div>
+
+      <div className="pcard" data-testid="isolate-worktree-card">
+        <div className="pcard-head">
+          <div className="pcard-name">新任务默认使用 worktree</div>
+          <span className="spacer" />
+          <Switch on={isoDefault} onChange={v => void toggleIso(v)} testid="isolate-worktree-default" />
+        </div>
+        <div className="field">
+          <div className="field-hint">
+            worktree = 隔离工作区、任务改动不影响原仓库（任务自己的目录 + 开发分支，默认开）；关掉后新任务默认直接在原仓库当前分支运行（和 IDE 打开的是同一份）。已有的任务不受影响，可在任务页「隔离工作区 / 原仓共用」按钮单独切。
+          </div>
         </div>
       </div>
 

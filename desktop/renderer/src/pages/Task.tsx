@@ -39,6 +39,7 @@ import { buildRunView, fmtMs, fmtTokens } from "../lib/steps";
 import { flowHasSay, progressDigest } from "../lib/flow";
 import { upstreamBlock } from "../lib/upstream";
 import { isolationNote, taskDirs } from "../lib/taskDirs";
+import { defaultWorkspaceMode, inRepoNote, isInRepo, isolatedDriftNote } from "../lib/workspaceMode";
 import { docKind, PHASE_TEXT, taskPhase, taskUrl, type Task, type TaskPhase, type TaskStore } from "../lib/taskStore";
 
 export const SOURCE_TEXT: Record<Task["source"], string> = { feishu: "飞书项目", dingtalk: "钉钉待办", manual: "手动新建" };
@@ -92,7 +93,7 @@ export function preamble(t: Task, repos: Array<{ name: string; path: string; sta
         rs.length > 1 ? `\n（任务关联了 ${rs.length} 个仓库：改代码前先逐个判断这次改动会不会牵动其它仓库——接口 / DTO 字段、枚举、调用方 / 消费方、配置；涉及的都要一起改，别只改一个。）` : ""
       }`,
     );
-  const iso = isolationNote(rs.filter(r => t.worktrees?.[r.name]?.path).map(r => ({ name: r.name, path: r.path, branch: r.status?.branch ?? t.worktrees?.[r.name]?.branch })));
+  const iso = t.workspaceMode === "in-repo" ? "" : isolationNote(rs.filter(r => t.worktrees?.[r.name]?.path).map(r => ({ name: r.name, path: r.path, branch: r.status?.branch ?? t.worktrees?.[r.name]?.branch })));
   if (iso) lines.push(iso);
   if (t.context.trim()) lines.push(`任务上下文：\n${t.context.trim()}`);
   const docs = t.docs ?? [];
@@ -119,6 +120,25 @@ export function preamble(t: Task, repos: Array<{ name: string; path: string; sta
   return lines.join("\n");
 }
 export const sigOf = (t: Task) => JSON.stringify([t.repos, t.groupId ?? "", t.reqId ?? "", t.context.trim(), (t.docs ?? []).map(d => [d.title, d.content]), ...(t.prdUrl?.trim() ? [t.prdUrl.trim()] : []), ...(Object.keys(taskDirs(t)).length ? [taskDirs(t)] : [])]);
+
+/** 只读步骤（分析 / 方案 / CR / 上线检查）：直接用原仓读，不提前铺隔离工作区（懒建） */
+const READ_ONLY_STEPS = new Set(["analysis", "plan", "review", "release"]);
+
+/** 懒建完隔离工作区时，本轮 preamble 要把新工作区 / 分支当作任务已登记的（state 还没刷新） */
+function taskForPreamble(t: Task, wt?: Record<string, { path: string; branch?: string }>): Task {
+  if (!wt) return t;
+  const merged = { ...(t.worktrees ?? {}) };
+  for (const [k, v] of Object.entries(wt)) merged[k] = { path: v.path, ...(v.branch ? { branch: v.branch } : {}) };
+  return { ...t, worktrees: merged };
+}
+
+/** 需求工作项 id（分支模板的 {storyId}）：飞书项目工作项 id 是 5 位以上数字；没有就用 reqId */
+export function storyIdOf(t: Pick<Task, "itemId" | "reqId">): string | undefined {
+  const id = (t.itemId ?? "").trim();
+  if (/^\d{5,}$/.test(id)) return id;
+  const req = (t.reqId ?? "").trim();
+  return req ? req.replace(/[^\w.-]+/g, "-") : undefined;
+}
 
 type Pop = "info" | "ctx" | "mcp" | "repo" | "group" | null;
 
@@ -238,17 +258,23 @@ export function TaskPage({
   const [mcp, setMcp] = useState<McpServerDTO[] | null>(null);
   const reposKey = task.repos.join("|");
   // 这个任务在各仓库里的独立工作区：分支、改动、对话的工作目录都看这里，不看仓库原来的目录（那是你在 IDEA 里用的）
-  const dirs = taskDirs(task);
+  // 原仓共用模式下改用登记的原仓目录（dirs 置空 → listRepos / 工作区回退到原仓路径）
+  const inRepo = isInRepo(task);
+  const dirs = inRepo ? {} : taskDirs(task);
   const dirsKey = JSON.stringify(dirs);
   const dirsRef = useRef(dirs);
   dirsRef.current = dirs;
+  const inRepoRef = useRef(inRepo);
+  inRepoRef.current = inRepo;
   const loadSeq = useRef(0);
   const loadRepos = useCallback(() => {
     // 连着读了几次时只认最后一次的结果，慢到的旧结果（比如还没带上新工作区目录的）不能盖掉新的
     const seq = ++loadSeq.current;
     const fresh = () => seq === loadSeq.current;
     void api.listRepos(dirsRef.current).then(r => fresh() && setRepos(r)).catch(() => fresh() && setRepos([]));
-    void api.repoDiffStat(task.repos, dirsRef.current).then(d => fresh() && setDiff(d)).catch(() => fresh() && setDiff(null));
+    // 隔离模式还没懒建工作区时不统计「改动」：否则会把用户原仓里自己的改动算成任务改动
+    if (!inRepoRef.current && !Object.keys(dirsRef.current).length) setDiff(null);
+    else void api.repoDiffStat(task.repos, dirsRef.current).then(d => fresh() && setDiff(d)).catch(() => fresh() && setDiff(null));
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [reposKey, dirsKey]);
   useEffect(loadRepos, [loadRepos, phase]);
@@ -342,7 +368,7 @@ export function TaskPage({
    */
   const syncRepo = async (name: string, adopt = false) => {
     setSyncing(s => new Set([...s, name]));
-    const r = await api.taskWorktree(task.id, name, task.title, adopt).catch((e): WorktreeDTO => ({ name, ok: false, error: e instanceof Error ? e.message : String(e) }));
+    const r = await api.taskWorktree(task.id, name, task.title, adopt, storyIdOf(task)).catch((e): WorktreeDTO => ({ name, ok: false, error: e instanceof Error ? e.message : String(e) }));
     if (r.ok && r.path) tasks.setWorktree(task.id, name, { path: r.path, ...(r.branch ? { branch: r.branch } : {}) });
     setSyncing(s => new Set([...s].filter(n => n !== name)));
     setSyncRes(m => ({
@@ -353,24 +379,48 @@ export function TaskPage({
     if (!(r.ok && r.path)) loadRef.current();
   };
   const setTaskRepos = (names: string[]) => {
-    const added = names.filter(n => !task.repos.includes(n));
     tasks.update(task.id, { repos: names });
-    for (const n of added) if (!task.worktrees?.[n]) (adopted.current.add(`${task.id}:${n}`), void syncRepo(n));
   };
-  // 老任务（以前直接在仓库目录里开发的）：打开任务时自动搬进独立工作区——任务自己的开发分支和没提交的改动一起带过去；AI 正在干活时先不动，等它停了再来
-  const adopted = useRef(new Set<string>());
+  // 新任务默认模式（设置里「新任务默认使用 worktree」关了 → 首次打开且还没有工作区的任务记为原仓共用；已有工作区的老任务保持隔离）
   useEffect(() => {
-    if (running) return;
-    for (const n of task.repos) {
-      const r = repos.find(x => x.name === n);
-      if (!r) continue;
-      const key = `${task.id}:${r.name}`;
-      if (!r.status.exists || task.worktrees?.[r.name] || syncing.has(r.name) || adopted.current.has(key)) continue;
-      adopted.current.add(key);
-      void syncRepo(r.name, true);
-    }
+    if (task.workspaceMode) return;
+    if (Object.keys(task.worktrees ?? {}).length) return;
+    if (defaultWorkspaceMode(parseCfg(state.configText)) === "in-repo") tasks.update(task.id, { workspaceMode: "in-repo" });
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [running, repos.map(r => `${r.name}:${r.status.exists}`).join(","), task.repos.join(","), task.id, task.worktrees]);
+  }, [task.id, task.workspaceMode, state.configText]);
+  /**
+   * 隔离工作区懒建（参照 Flowship，但按需）：打开任务 / 只读步骤不提前铺工作区；
+   * 第一次真要发消息或要改代码（build/dev/ship）时再建任务自己的 worktree + 任务分支。
+   * 原仓共用模式永远不建。
+   */
+  const wtPending = useRef<Promise<Record<string, { path: string; branch?: string }>> | null>(null);
+  const ensureWorktrees = async (): Promise<Record<string, { path: string; branch?: string }>> => {
+    const have: Record<string, { path: string; branch?: string }> = {};
+    for (const [k, v] of Object.entries(task.worktrees ?? {})) if (v.path) have[k] = { path: v.path, ...(v.branch ? { branch: v.branch } : {}) };
+    if (inRepo) return have;
+    if (task.repos.every(n => have[n])) return have;
+    if (wtPending.current) return wtPending.current;
+    const p = (async () => {
+      for (const n of task.repos) {
+        if (have[n]) continue;
+        const res = await api.taskWorktree(task.id, n, task.title, true, storyIdOf(task)).catch((e): WorktreeDTO => ({ name: n, ok: false, error: e instanceof Error ? e.message : String(e) }));
+        if (res.ok && res.path) {
+          have[n] = { path: res.path, ...(res.branch ? { branch: res.branch } : {}) };
+          tasks.setWorktree(task.id, n, have[n]);
+        } else {
+          setSyncRes(m => ({ ...m, [n]: { ok: false, switched: false, pulled: false, ...(res.error ? { error: `没能建独立工作区，暂时直接用仓库目录：${res.error}` } : {}) } }));
+        }
+      }
+      loadRef.current();
+      return have;
+    })();
+    wtPending.current = p;
+    try {
+      return await p;
+    } finally {
+      wtPending.current = null;
+    }
+  };
   // 对话的工作区跟着第一个关联仓库走（有独立工作区就是它）；正在建工作区的先不动，免得 AI 先在仓库原目录里开工
   const wsWant = task.repos.map(n => repos.find(r => r.name === n)).find(r => r && r.path && r.status.exists && !syncing.has(r.name))?.path;
   useEffect(() => {
@@ -404,7 +454,42 @@ export function TaskPage({
   // 输入框自动长高改由 CSS field-sizing: content（styles.css）；不再每敲一个字 height=auto 再读 scrollHeight 强制整页重排
   const pics = useImageAttach();
   const pasted = usePasteText();
-  const send = (override?: string, o?: { fresh?: boolean; step?: StepRef; extra?: string; revise?: boolean; rework?: boolean; resume?: boolean }) => {
+  /**
+   * 发消息前的准备工作：
+   * - 隔离工作区（默认）：第一次真要用时再懒建 worktree，并核对任务分支——被切走就自动切回；切不回去附「分支提醒」；
+   * - 原仓共用：不切分支，只把当前分支 / 未提交改动写进上下文（跟随原仓当前分支，跟 IDE 同一份）。
+   * 返回 note（附在消息后）、ws（这一轮的工作目录）、wt（隔记工作区映射，用来重拼 preamble）。
+   */
+  const prepareWorkspace = async (ensure: boolean): Promise<{ note: string; ws?: string; wt?: Record<string, { path: string; branch?: string }> }> => {
+    if (inRepo) {
+      const rows: Array<{ name: string; dir: string; branch?: string; dirty?: boolean }> = [];
+      for (const n of task.repos) {
+        const d = repos.find(r => r.name === n)?.path;
+        if (!d) continue;
+        const bi = await api.branchInfo(d).catch(() => null);
+        if (!bi?.isRepo) continue;
+        rows.push({ name: n, dir: d, ...(bi.current ? { branch: bi.current } : {}), ...(bi.dirty ? { dirty: true } : {}) });
+      }
+      return { note: inRepoNote(rows), ...(rows[0]?.dir ? { ws: rows[0].dir } : {}) };
+    }
+    // 只读步骤（ensure=false）：不建 worktree；已有工作区就校对分支，没有就用原仓读
+    let wt: Record<string, { path: string; branch?: string }> = {};
+    if (ensure) wt = await ensureWorktrees();
+    else for (const [k, v] of Object.entries(task.worktrees ?? {})) if (v.path) wt[k] = { path: v.path, ...(v.branch ? { branch: v.branch } : {}) };
+    const bad: string[] = [];
+    for (const n of task.repos) {
+      const w = wt[n];
+      if (!w?.path || !w.branch) continue; // 只读仓（detached）没有任务分支，跳过
+      const r = await api.ensureTaskBranch(w.path, w.branch).catch((e: any) => ({ ok: false, error: String(e?.message ?? e) }) as { ok: boolean; current?: string; error?: string });
+      if (!r.ok) bad.push(`${n}（${w.path}）任务分支是 ${w.branch}，当前在 ${r.current ?? "未知"}（${r.error ?? "没自动切回"}）`);
+    }
+    const firstEll = task.repos.map(n => wt[n]?.path).find((x): x is string => !!x);
+    // 还没建隔离工作区（只读步骤懒建前）：这一轮直接读原仓目录
+    const first = firstEll ?? task.repos.map(n => repos.find(r => r.name === n)?.path).find((x): x is string => !!x);
+    const hasWt = Object.keys(wt).length > 0;
+    return { note: isolatedDriftNote(bad), ...(first ? { ws: first } : {}), ...(hasWt ? { wt } : {}) };
+  };
+  const send = (override?: string, o?: { fresh?: boolean; step?: StepRef; extra?: string; revise?: boolean; rework?: boolean; resume?: boolean; /** 只读步骤：先用原仓读，不懒建隔离工作区 */ readOnly?: boolean }) => {
     const imgs = override === undefined ? pics.images : [];
     const pst = override === undefined ? pasted.pastes : [];
     const raw = override ?? input;
@@ -475,24 +560,47 @@ export function TaskPage({
       ...(o?.rework || (revise && !!extra) || hadPrev || !!contOnly ? { rework: true } : {}),
       ...(o?.resume || !!contOnly ? { resume: true } : {}),
     };
-    const { extra: runExtra, ...sendOpts } = opts;
+    const { extra: runExtra, readOnly: readOnlyStep, ...sendOpts } = opts as typeof opts & { readOnly?: boolean };
     const need = turns.length === 0 || task.ctxSent !== sigOf(task) || !!sendOpts.fresh;
-    const base = need ? `${preamble(task, repos, state.larkBound)}\n\n${text}` : undefined;
-    // extra：只发给 AI、不存进对话记录的附加内容（比如这一步已有的产物）
-    const runInput = runExtra ? `${base ?? text}\n\n${runExtra}` : base;
     // AI 还在运行：先排队，这一轮结束后自动发
     // 一律带上这个任务自己的对话 id：不依赖「当前打开的是哪个对话」，切换任务时不会发到别人的对话里
-    if (running) {
+    if (running && liveAsk && liveAsk.questions.length === 1 && !imgs.length && !pst.length) {
       // AI 在等回答、只有一个问题：直接当回答发过去（很多人习惯直接在输入框里回）
-      if (liveAsk && liveAsk.questions.length === 1 && !imgs.length && !pst.length) {
-        const q = liveAsk.questions[0];
-        void chat.answerAsk(liveAsk.id, [{ id: q.id, picked: [], text }]);
-        tasks.update(task.id, { ctxSent: sigOf(task) });
-        return;
-      }
-      chat.enqueue(text, onChanged, runInput, imgs, sendOpts.step, pst, task.sessionId, !!sendOpts.revise, !!sendOpts.rework);
-    } else void chat.send(text, onChanged, runInput, { ...sendOpts, sid: task.sessionId, ...(imgs.length ? { images: imgs } : {}), ...(pst.length ? { pastes: pst } : {}) });
-    tasks.update(task.id, { ctxSent: sigOf(task) });
+      const q = liveAsk.questions[0];
+      void chat.answerAsk(liveAsk.id, [{ id: q.id, picked: [], text }]);
+      tasks.update(task.id, { ctxSent: sigOf(task) });
+      return;
+    }
+    const sendNow = (input: string, ws?: string) => {
+      if (running) chat.enqueue(text, onChanged, input, imgs, sendOpts.step, pst, task.sessionId, !!sendOpts.revise, !!sendOpts.rework);
+      else
+        void chat.send(text, onChanged, input, {
+          ...sendOpts,
+          sid: task.sessionId,
+          ...(ws ? { workspace: ws } : {}),
+          ...(imgs.length ? { images: imgs } : {}),
+          ...(pst.length ? { pastes: pst } : {}),
+        });
+      tasks.update(task.id, { ctxSent: sigOf(task) });
+    };
+    // 先（可能懒建工作区、校回任务分支 / 原仓取当前分支），再拼 preamble（隔记工作区的路径/分支要在里面）再发
+    void (async () => {
+      const prep = await prepareWorkspace(!readOnlyStep);
+      const preRepos = prep.wt
+        ? task.repos
+            .map(n => {
+              const w = prep.wt![n];
+              if (w) return { name: n, path: w.path, ...(w.branch ? { status: { branch: w.branch } } : {}) };
+              return repos.find(x => x.name === n);
+            })
+            .filter((r): r is NonNullable<typeof r> => !!r)
+        : repos;
+      const base = need ? `${preamble(taskForPreamble(task, prep.wt), preRepos, state.larkBound)}\n\n${text}` : undefined;
+      // extra：只发给 AI、不存进对话记录的附加内容（比如这一步已有的产物）
+      const runInput = runExtra ? `${base ?? text}\n\n${runExtra}` : base;
+      const withNote = prep.note ? `${runInput ?? text}\n\n${prep.note}` : (runInput ?? text);
+      sendNow(withNote, prep.ws);
+    })();
   };
   // 联调 / 提测开始前：「先把未提交的改动提交掉」——工作区有改动时弹框确认，应用自己 commit，不靠 AI 弹卡片
   const [commitAsk, setCommitAsk] = useState<{
@@ -546,14 +654,20 @@ export function TaskPage({
       ? `【产物要求】这一步的最后一条回复会原样显示在左边「产物」里给用户审阅。即使你同时把内容写进了飞书文档 / 知识库 / 别的地方，最后一条回复仍然必须是完整的「${stepDef.name}」正文（和写进去的内容一致），不要只回复「已写入…」加链接和几条要点；链接最多在开头用一行带过。`
       : undefined;
     const extraAll = [up, extra, deliver].filter(Boolean).join("\n\n") || undefined;
-    const opts = { fresh: o.fresh, ...(extraAll ? { extra: extraAll } : {}), ...(o.stepId && stepDef ? { step: { id: o.stepId, name: stepDef.name } } : {}), ...(prevDone ? { rework: true } : {}) };
+    const opts = { fresh: o.fresh, ...(extraAll ? { extra: extraAll } : {}), ...(o.stepId && stepDef ? { step: { id: o.stepId, name: stepDef.name } } : {}), ...(prevDone ? { rework: true } : {}), ...(o.stepId && READ_ONLY_STEPS.has(o.stepId) ? { readOnly: true } : {}) };
+    // 只读步骤（分析 / 方案 / CR / 上线检查）直接用原仓读，不提前铺隔离工作区；要动代码的步骤（开发 / 联调 / 提测）才懒建 worktree + 任务分支
+    let stepDirs: Record<string, string> = { ...dirs };
+    if (!inRepo && o.stepId && !READ_ONLY_STEPS.has(o.stepId) && task.repos.length) {
+      const wt = await ensureWorktrees();
+      stepDirs = Object.fromEntries(Object.entries(wt).map(([k, v]) => [k, v.path]));
+    }
     // 联调 / 提测：工作区还有未提交改动 → 先在应用里弹框确认提交（列出文件 + 提交说明，可改），
     // 确认后应用自己 commit，再启动这一步（推分支 / 合流 / 建 MR）。取消则什么都不做。
     if ((o.stepId === "dev" || o.stepId === "ship") && task.repos.length) {
-      // 有独立工作区用工作区目录，没有就用仓库配置目录（与 listRepos 一致）
+      // 有独立工作区用工作区目录，没有（原仓共用）就用登记的原仓目录
       const pendingDirs: Record<string, string> = {};
       for (const n of task.repos) {
-        const d = dirs[n] ?? repos.find(r => r.name === n)?.path;
+        const d = stepDirs[n] ?? repos.find(r => r.name === n)?.path;
         if (d) pendingDirs[n] = d;
       }
       const pending = await api.repoPendingChanges(pendingDirs).catch(() => []);
@@ -574,11 +688,29 @@ export function TaskPage({
         return;
       }
     }
-    if (o.stepId !== "build" || !task.repos.length) return send(text, opts);
-    const rs = await api.repoStartBranch(task.repos, task.title, dirs).catch((e): StartBranchDTO[] => [{ name: task.repos[0], ok: false, error: e instanceof Error ? e.message : String(e) }]);
+    // 原仓共用：不建新分支（不动用户原仓的分支）；直接发，用 prepareWorkspace 附上当前分支 / 未提交改动
+    if (inRepo || o.stepId !== "build" || !task.repos.length) return send(text, opts);
+    const rs = await api.repoStartBranch(task.repos, task.title, stepDirs, storyIdOf(task)).catch((e): StartBranchDTO[] => [{ name: task.repos[0], ok: false, error: e instanceof Error ? e.message : String(e) }]);
     loadRef.current();
     const note = branchNote(rs);
     send(note ? `${text}\n\n${note}` : text, opts);
+  };
+  /** 切换运行方式：隔离工作区（自己的目录 + 任务分支）↔ 原仓共用（和 IDE 同一份，跟随当前分支） */
+  const switchMode = async () => {
+    if (running) return;
+    if (inRepo) {
+      if (!confirm("切回「隔离工作区」：会给每个关联仓库建任务自己的 worktree 和开发分支（不动原仓）。继续？")) return;
+      for (const n of task.repos) {
+        if (task.worktrees?.[n]?.path) continue;
+        const r = await api.taskWorktree(task.id, n, task.title, true, storyIdOf(task)).catch((e): WorktreeDTO => ({ name: n, ok: false, error: e instanceof Error ? e.message : String(e) }));
+        if (r.ok && r.path) tasks.setWorktree(task.id, n, { path: r.path, ...(r.branch ? { branch: r.branch } : {}) });
+      }
+      tasks.update(task.id, { workspaceMode: "isolated" });
+    } else {
+      if (!confirm("切到「原仓共用」：任务直接在你登记的仓库原目录、当前分支上工作（和 IDE 同一份）。已建的隔离工作区会保留、随时可切回。继续？")) return;
+      tasks.update(task.id, { workspaceMode: "in-repo" });
+    }
+    loadRef.current();
   };
   // ───── 自动推进：用户说了「做完直接提测」这类话，Agent 用 advance_next 登记，本轮正常结束后按原话核对再自动开下一步 ─────
   const advRef = useRef<AdvanceRequestDTO | null>(null);
@@ -811,10 +943,10 @@ export function TaskPage({
                   <span className="spinner" /> 创建独立工作区…
                 </em>
               ) : (
-                r.status.exists && r.status.branch && <BranchPicker dir={r.path} compact down initial={r.status.branch} refreshKey={`${r.status.branch}:${r.status.changed}`} onSwitched={() => loadRef.current()} />
+                r.status.exists && r.status.branch && (dirs[r.name] || inRepo) && <BranchPicker dir={r.path} disabled={running} compact down initial={r.status.branch} refreshKey={`${r.status.branch}:${r.status.changed}`} onSwitched={b => { const wt = task.worktrees?.[r.name]; if (wt && !inRepo) tasks.setWorktree(task.id, r.name, { ...wt, branch: b }); loadRef.current(); }} />
               )}
               {r.status.changed > 0 && <i className="dirty" title={`${r.status.changed} 个文件有改动`} />}
-              {dirs[r.name] && r.status.exists && (
+              {(dirs[r.name] || inRepo) && r.status.exists && (
                 <>
                   <button
                     className="repo-ide"
@@ -833,7 +965,7 @@ export function TaskPage({
                   </button>
                 </>
               )}
-              {r.status.exists && !dirs[r.name] && !syncing.has(r.name) && syncRes[r.name]?.ok === false && (
+              {!inRepo && r.status.exists && !dirs[r.name] && !syncing.has(r.name) && syncRes[r.name]?.ok === false && (
                 <button className="repo-iso" data-testid="task-repo-isolate" title={`没能自动建独立工作区（${syncRes[r.name]?.error ?? "未知原因"}）。点这里重试`} onClick={() => void syncRepo(r.name, true)}>
                   重试独立
                 </button>
@@ -929,6 +1061,9 @@ export function TaskPage({
               <span className="num">0</span>
             )}
           </span>
+          <button className={`act-chip ${inRepo ? "on" : ""}`} data-testid="task-mode" onClick={() => void switchMode()} disabled={running} title={inRepo ? "原仓共用：直接用登记的原仓目录、跟随当前分支（和 IDE 同一份）；点切回隔离工作区" : "隔离工作区：任务自己的 worktree + 开发分支，不影响原仓；点切到原仓共用（和 IDE 同一份）"}>
+            <Icon name="branch" size={13} /> {inRepo ? "原仓共用" : "隔离工作区"}
+          </button>
           <button className="act-chip" data-testid="task-folder" onClick={() => void api.taskFolder(task.id, true)}>
             <Icon name="folder" size={13} /> 任务文件夹
           </button>
@@ -1098,7 +1233,7 @@ export function TaskPage({
                   running
                     ? liveAsk
                       ? "AI 在等你回答上面的问题：在卡片里选 / 填，或点跳过；在这里输入口令 / 补充会直接当回答发过去"
-                      : "运行中…回车排队，这一轮结束后自动发送；也可点右下角停止"
+                      : "AI 正在跑，Enter 排队，跑完自动发送…（也可点右下角停止）"
                     : slash.hasPick
                       ? "补充这次的具体指令，然后发送（Enter）"
                       : activeProductStep

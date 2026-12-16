@@ -168,7 +168,7 @@ function Shell({ state, refresh }: { state: AppState; refresh: () => void }) {
       if (isRunning(s)) continue;
       groupQ.current = groupQ.current.filter(q => q !== m);
       const repoCfg = (parseCfg(live.current.cfg)?.repos ?? {}) as Record<string, { path?: string }>;
-      const repos = t.repos.filter(n => repoCfg[n]?.path).map(n => ({ name: n, path: t.worktrees?.[n]?.path ?? String(repoCfg[n].path) }));
+      const repos = t.repos.filter(n => repoCfg[n]?.path).map(n => ({ name: n, path: (t.workspaceMode === "in-repo" ? undefined : t.worktrees?.[n]?.path) ?? String(repoCfg[n].path) }));
       const need = s.turns.length === 0 || t.ctxSent !== sigOf(t);
       // 群里说「按对方结论改方案设计」：绑对应步骤 + 改稿预算，最后一条回复同步左侧产物（和任务页追问改产物同一条路）
       const rev = resolveProductRevision(m.text, latestProductsFromTurns(s.turns));

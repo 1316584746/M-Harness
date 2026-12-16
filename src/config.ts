@@ -179,6 +179,10 @@ export const ConfigSchema = z.object({
     })
     .default({}),
   providers: z.record(z.string(), ProviderCfg).default({}),
+  /** 默认分支命名模板（参照 Flowship）：feature/{storyId}-{taskTitle}；可用 {storyId} {taskTitle} {username} {date:yyyyMMdd}；留空用默认 */
+  branchTemplate: z.string().optional(),
+  /** 新任务默认使用 worktree（隔离工作区 + 任务分支）：不写就是开；写 false 则新任务默认直接在原仓库当前分支运行（和 IDE 同一份） */
+  isolateWorktreeDefault: z.boolean().optional(),
   /** 已登记的代码仓库：模型可用 git_read / git_write 按名字操作，对话里也可以直接选作工作区 */
   repos: z
     .record(

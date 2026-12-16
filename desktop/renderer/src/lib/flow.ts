@@ -316,3 +316,34 @@ export function briefSegs(segs: FlowSeg[], running: boolean, max = 160): FlowSeg
   });
   return out;
 }
+
+/** 事件流里工具行的显示名（跟 Flowship 一样用短名：shell / read / write…） */
+const TOOL_LABEL: Record<string, string> = { run_command: "shell", read_file: "read", write_file: "write", edit_file: "edit", list_dir: "ls", grep: "grep", glob: "glob", git_read: "git", git_write: "git", read_tool_output: "read", use_skill: "skill", ask_user: "ask", http_request: "http" };
+export const toolLabel = (n: string) => TOOL_LABEL[n] ?? n;
+
+/** 运行中的状态行：正在做什么 · 距上一次动静多久（如「正在分析 shell 的结果 · 8s」）；正在跑工具时把命令预览也带出来 */
+export function liveStatus(events: HarnessEvent[], times: number[] | undefined, startedAt: number | undefined): { text: string; since: number | undefined; detail?: string } {
+  const segs = buildFlow(events, times, startedAt ?? 0);
+  const last = segs.at(-1);
+  const it = last?.items.at(-1);
+  const since = times?.at(-1) ?? startedAt;
+  // 还没有任何说明 / 步骤：多半是在创建 Agent、等对方开始处理，直接说实话，别一律写「思考中」
+  if (!last) {
+    const st = [...events].reverse().find((e): e is Extract<HarnessEvent, { type: "agent_progress" }> => e.type === "agent_progress" && e.kind === "status");
+    return { text: st ? st.line.replace(/\s+/g, " ").trim().slice(0, 60) : events.length ? "思考中…" : "准备中…", since };
+  }
+  if (!it) return { text: "思考中…", since };
+  if (it.kind === "tool") {
+    if (it.status === "running") {
+      const arg = toolArgLine(it.name, it.arg ?? "");
+      return { text: `正在执行 ${toolLabel(it.name)}`, since, ...(arg ? { detail: arg } : {}) };
+    }
+    return { text: `正在分析 ${toolLabel(it.name)} 的结果`, since };
+  }
+  if (it.kind === "think") {
+    const s = it.text.replace(/\s+/g, " ").trim();
+    return { text: s ? `思考：${s.length > 50 ? "…" + s.slice(-50) : s}` : "思考中…", since };
+  }
+  if (it.kind === "error") return { text: "遇到错误…", since };
+  return { text: it.text.slice(0, 60), since };
+}

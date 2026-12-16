@@ -58,7 +58,7 @@ import { sweepScratch } from "../../src/tools/scratch";
 import { readRunPatch, readRunRoot, saveRunChanges } from "./run-changes-store";
 import { fetchDingtalkTodos, fetchFeishuTodos, sortTodos, createFeishuSubtask, updateFeishuSubtask, type SubtaskCreated, type SubtaskResult, type SubtaskUpdate, type TodoSource } from "../../src/tools/workbench";
 import { addChild, patchChild } from "../shared/todoPatch";
-import { branchInfo, cloneRepo, commitPendingFiles, detectBaseBranch, diffStat, inspectRepo, listBranches, pendingChanges, repoStatus, startFeatureBranch, switchBranch, syncBaseBranch, type StartBranchResult } from "../../src/tools/git";
+import { branchInfo, cloneRepo, commitPendingFiles, detectBaseBranch, diffStat, ensureOnBranch, fetchRepo, gitUserName, inspectRepo, listBranches, pendingChanges, repoStatus, runGit, startFeatureBranch, switchBranch, syncBaseBranch, type StartBranchResult } from "../../src/tools/git";
 import { ensureWorktree, removeWorktree } from "../../src/tools/worktree";
 import { authEnvFor, hostEnabled, probeHost } from "../../src/tools/git-hosts";
 import type {
@@ -438,16 +438,31 @@ export class Backend {
     return path.join(this.home, "worktrees", safe(taskId), safe(repoName));
   }
 
+  /** 任务分支名模板：仓库自己的优先，其次全局默认（参考 Flowship：feature/{storyId}-{taskTitle}） */
+  branchTemplateOf(r?: { branchTemplate?: string }): string | undefined {
+    return r?.branchTemplate?.trim() || this.config.branchTemplate?.trim() || undefined;
+  }
+
   /** 给任务在这个仓库里建（或复用）独立工作区 + 自己的开发分支；不动仓库原来的目录（不切分支、不 stash、不 pull） */
-  async taskWorktree(taskId: string, name: string, title: string, adopt = false): Promise<WorktreeDTO> {
+  async taskWorktree(taskId: string, name: string, title: string, adopt = false, storyId?: string): Promise<WorktreeDTO> {
     const r = this.config.repos[name];
     if (!r) return { name, ok: false, error: "没有登记过这个仓库" };
-    const res = await ensureWorktree(this.resolve(r.path), this.taskWorktreeDir(taskId, name), r.branches?.base, title, {
+    const main = this.resolve(r.path);
+    const username = await gitUserName(main).catch(() => undefined);
+    const res = await ensureWorktree(main, this.taskWorktreeDir(taskId, name), r.branches?.base, title, {
       env: r.url ? authEnvFor(r.url, this.config.gitHosts) : undefined,
       detach: !!r.readOnly,
       adopt,
+      ...(storyId ? { storyId } : {}),
+      ...(username ? { username } : {}),
+      ...(this.branchTemplateOf(r) ? { template: this.branchTemplateOf(r) } : {}),
     });
     return { name, ...res };
+  }
+
+  /** 发消息前核对任务分支（参照 Flowship）：独立工作区被切到别的分支就自动切回任务自己的分支 */
+  async ensureTaskBranch(dir: string, branch: string): Promise<{ ok: boolean; switched?: boolean; current?: string; error?: string }> {
+    return ensureOnBranch(dir, branch);
   }
 
   /** 任务删除时清掉它的独立工作区（有未提交改动的 git 会拒绝，目录和分支都留着，返回原因） */
@@ -475,7 +490,7 @@ export class Backend {
   }
 
   /** 「进行开发」开始前：给任务关联的每个仓库基于基线分支新建 feature-需求名称-日期 分支（只读仓库跳过） */
-  async repoStartBranch(names: string[], title: string, dirs?: Record<string, string>) {
+  async repoStartBranch(names: string[], title: string, dirs?: Record<string, string>, storyId?: string) {
     const out: Array<StartBranchResult & { name: string }> = [];
     for (const name of names) {
       const r = this.config.repos[name];
@@ -490,7 +505,17 @@ export class Backend {
         out.push({ name, ok: !st.error, branch: st.branch, reused: true, ...(st.error ? { error: st.error } : {}) });
         continue;
       }
-      out.push({ name, ...(await startFeatureBranch(this.resolve(r.path), r.branches?.base, title, { env: r.url ? authEnvFor(r.url, this.config.gitHosts) : undefined })) });
+      const main = this.resolve(r.path);
+      const username = await gitUserName(main).catch(() => undefined);
+      out.push({
+        name,
+        ...(await startFeatureBranch(main, r.branches?.base, title, {
+          env: r.url ? authEnvFor(r.url, this.config.gitHosts) : undefined,
+          ...(storyId ? { storyId } : {}),
+          ...(username ? { username } : {}),
+          ...(this.branchTemplateOf(r) ? { template: this.branchTemplateOf(r) } : {}),
+        })),
+      });
     }
     return out;
   }
@@ -542,6 +567,10 @@ export class Backend {
 
   branchInfo(dir: string) {
     return branchInfo(path.resolve(dir));
+  }
+
+  fetchRepo(dir: string) {
+    return fetchRepo(path.resolve(dir));
   }
 
   switchBranch(dir: string, branch: string) {

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { __flowBuildsForTest, buildFlow, itemsSummary, toolArgLine, toolKind } from "../desktop/renderer/src/lib/flow";
+import { __flowBuildsForTest, buildFlow, itemsSummary, liveStatus, toolArgLine, toolKind } from "../desktop/renderer/src/lib/flow";
 
 const p = (line: string, kind?: string) => ({ type: "agent_progress", line, ...(kind ? { kind } : {}) }) as any;
 
@@ -134,5 +134,22 @@ describe("buildFlow 缓存：两种调用（带 times / 不带）轮流走时不
     buildFlow(ev, times, 999); // 下一帧再来一次
     buildFlow(ev, undefined, 0);
     expect(__flowBuildsForTest() - before).toBe(2); // 只算两次（各一份），不是每次调用都重算
+  });
+});
+
+describe("运行中的状态行（参照 Flowship：正在执行 shell · 时长 + 命令预览）", () => {
+  it("正在跑 shell：文字用短名 shell、带 $ 命令预览；思考行也有时间", async () => {
+    
+    const ev = [
+      p("先看下 pom", "text"),
+      p('🔧 run_command {"command":"mvn -o compile"}', "tool"),
+    ] as any;
+    const st = liveStatus(ev, [1000, 2000], 1000);
+    expect(st.text).toBe("正在执行 shell");
+    expect(st.detail).toContain("$ mvn -o compile");
+    expect(st.since).toBe(2000);
+    // 工具跑完了：显示在分析结果
+    const done = [...ev, p("   ✓ run_command → ok", "tool")] as any;
+    expect(liveStatus(done, [1000, 2000, 3000], 1000)).toMatchObject({ text: "正在分析 shell 的结果" });
   });
 });

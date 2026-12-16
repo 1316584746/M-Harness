@@ -9477,3 +9477,13 @@ button.ft-row.tool:not(.can):hover{background:none}
   border-color: var(--accent);
   color: var(--text);
 }
+
+/* 事件流行（参照 Flowship）：每行右端时间；运行中状态行带命令预览 */
+.ft-at { flex: none; margin-left: auto; padding-left: 8px; color: var(--text-3); font: 11px var(--mono); white-space: nowrap; }
+.ft-row.think .ft-at, .ft-tool .ft-at { margin-left: 0; }
+.ft-row .ft-line + .ft-at, .ft-tool .ft-row .ft-line + .ft-ms + .ft-at { margin-left: 0; }
+.flow-ai-main { display: inline-flex; align-items: baseline; gap: 8px; min-width: 0; max-width: 100%; }
+.flow-ai-detail { color: var(--text-3); font-size: 11.5px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
+
+/* 分支选择器底部：「拉取最新分支」（参照 Flowship） */
+.branch-foot { display: flex; align-items: center; gap: 8px; padding: 6px 8px 4px; border-top: 1px solid var(--border); margin-top: 4px; }

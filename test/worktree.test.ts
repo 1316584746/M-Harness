@@ -70,14 +70,14 @@ describe("ensureWorktree：每个任务一个独立工作区", () => {
     expect(fs.existsSync(path.join(dirOf("t1"), "done.txt"))).toBe(true);
 
     const f = await ensureWorktree(work, dirOf("t2"), "release", "别的需求", { now: DAY, adopt: true });
-    expect(f).toMatchObject({ ok: true, branch: "feature-别的需求-20261123", created: true });
+    expect(f).toMatchObject({ ok: true, branch: "feature/别的需求", created: true });
   });
 
   it("老任务迁移：别的需求的分支不会被误搬", async () => {
     git(work, "switch", "-c", "feature-别的需求-20261120");
     fs.writeFileSync(path.join(work, "wip.txt"), "别人的改动");
     const r = await ensureWorktree(work, dirOf("t1"), "release", "导出报表", { now: DAY, adopt: true });
-    expect(r.branch).toBe("feature-导出报表-20261123");
+    expect(r.branch).toBe("feature/导出报表");
     expect(git(work, "branch", "--show-current")).toBe("feature-别的需求-20261120");
     expect(fs.existsSync(path.join(work, "wip.txt"))).toBe(true);
   });
@@ -88,8 +88,8 @@ describe("ensureWorktree：每个任务一个独立工作区", () => {
     const before = git(work, "branch", "--show-current");
 
     const r = await ensureWorktree(work, dirOf("t1"), "release", "导出报表", { now: DAY });
-    expect(r).toMatchObject({ ok: true, branch: "feature-导出报表-20261123", base: "release", created: true });
-    expect(git(dirOf("t1"), "branch", "--show-current")).toBe("feature-导出报表-20261123");
+    expect(r).toMatchObject({ ok: true, branch: "feature/导出报表", base: "release", created: true });
+    expect(git(dirOf("t1"), "branch", "--show-current")).toBe("feature/导出报表");
     expect(fs.existsSync(path.join(dirOf("t1"), "b.txt"))).toBe(true); // 取到了远端最新
     expect(fs.existsSync(path.join(dirOf("t1"), "wip.txt"))).toBe(false); // 原目录的未提交改动没带过来
     // 原目录：分支没变、改动还在、没有 stash
@@ -101,7 +101,7 @@ describe("ensureWorktree：每个任务一个独立工作区", () => {
   it("在原目录里切分支，不影响任务的工作区；任务里改东西也不影响原目录", async () => {
     await ensureWorktree(work, dirOf("t1"), "release", "导出报表", { now: DAY });
     git(work, "switch", "-c", "other-branch");
-    expect(git(dirOf("t1"), "branch", "--show-current")).toBe("feature-导出报表-20261123");
+    expect(git(dirOf("t1"), "branch", "--show-current")).toBe("feature/导出报表");
     fs.writeFileSync(path.join(dirOf("t1"), "mine.txt"), "x");
     expect(git(work, "status", "--porcelain")).toBe("");
   });
@@ -109,8 +109,8 @@ describe("ensureWorktree：每个任务一个独立工作区", () => {
   it("两个任务各有各的分支和目录，互不影响；同名分支被占用就加序号", async () => {
     const a = await ensureWorktree(work, dirOf("t1"), "release", "导出报表", { now: DAY });
     const b = await ensureWorktree(work, dirOf("t2"), "release", "导出报表", { now: DAY });
-    expect(a.branch).toBe("feature-导出报表-20261123");
-    expect(b).toMatchObject({ ok: true, branch: "feature-导出报表-20261123-2" });
+    expect(a.branch).toBe("feature/导出报表");
+    expect(b).toMatchObject({ ok: true, branch: "feature/导出报表-2" });
     expect(b.skipped).toContain("已被占用");
     fs.writeFileSync(path.join(dirOf("t1"), "only-a.txt"), "x");
     expect(fs.existsSync(path.join(dirOf("t2"), "only-a.txt"))).toBe(false);
@@ -121,7 +121,7 @@ describe("ensureWorktree：每个任务一个独立工作区", () => {
     await ensureWorktree(work, dirOf("t1"), "release", "导出报表", { now: DAY });
     fs.writeFileSync(path.join(dirOf("t1"), "mine.txt"), "x");
     const again = await ensureWorktree(work, dirOf("t1"), "release", "导出报表", { now: DAY });
-    expect(again).toMatchObject({ ok: true, reused: true, branch: "feature-导出报表-20261123" });
+    expect(again).toMatchObject({ ok: true, reused: true, branch: "feature/导出报表" });
     expect(fs.existsSync(path.join(dirOf("t1"), "mine.txt"))).toBe(true);
   });
 
@@ -137,7 +137,7 @@ describe("ensureWorktree：每个任务一个独立工作区", () => {
     await ensureWorktree(work, dirOf("t1"), "release", "导出报表", { now: DAY });
     fs.rmSync(dirOf("t1"), { recursive: true, force: true });
     const r = await ensureWorktree(work, dirOf("t1"), "release", "导出报表", { now: DAY });
-    expect(r).toMatchObject({ ok: true, branch: "feature-导出报表-20261123" });
+    expect(r).toMatchObject({ ok: true, branch: "feature/导出报表" });
     expect(fs.existsSync(path.join(dirOf("t1"), "a.txt"))).toBe(true);
   });
 
@@ -167,7 +167,7 @@ describe("ensureWorktree：每个任务一个独立工作区", () => {
     fs.writeFileSync(path.join(dirOf("t2"), "wip.txt"), "x");
     expect((await removeWorktree(work, dirOf("t1"))).ok).toBe(true);
     expect(fs.existsSync(dirOf("t1"))).toBe(false);
-    expect(git(work, "branch", "--list", "feature-导出报表-20261123")).toContain("feature-导出报表-20261123");
+    expect(git(work, "branch", "--list", "feature/导出报表")).toContain("feature/导出报表");
     const r = await removeWorktree(work, dirOf("t2"));
     expect(r.ok).toBe(false);
     expect(fs.existsSync(path.join(dirOf("t2"), "wip.txt"))).toBe(true);

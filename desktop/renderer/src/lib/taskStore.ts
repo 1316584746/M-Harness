@@ -53,6 +53,8 @@ export interface Task {
   repos: string[];
   /** 每个仓库里这个任务自己的独立工作区（git worktree）：仓库名 → 目录 / 分支。有了就在这里干活，不动仓库原来的目录，任务之间、和你在 IDEA 里的分支互不影响 */
   worktrees?: Record<string, TaskWorktree>;
+  /** 运行方式：isolated（默认）= 隔离工作区 + 任务分支；in-repo = 原仓共用（直接用原仓目录和当前分支，跟 IDE 同一份） */
+  workspaceMode?: "isolated" | "in-repo";
   /** 任务上下文（旧版的一段文字）：每次发给 AI 前都会带上 */
   context: string;
   /** 任务上下文文档：一条一条加（链接 / 本机路径 / 文字），发给 AI 前一起带上 */

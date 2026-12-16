@@ -4,6 +4,8 @@ import path from "node:path";
 import { z } from "zod";
 import type { Tool } from "../core/types";
 import { manualMrUrl, parseRemote, type MrRequest, type MrResult } from "./git-hosts";
+import { branchNameFromTemplate, branchNamePattern, branchSlug, validBranchName } from "./branch-template";
+export { branchSlug, validBranchName, branchNameFromTemplate, branchNamePattern, branchTemplateIssues, DEFAULT_BRANCH_TEMPLATE, type BranchNameVars } from "./branch-template";
 
 /**
  * Git 工具：让模型读代码仓库的状态/历史/差异（只读），以及在确认后提交、切分支、推送（写类）。
@@ -356,11 +358,9 @@ export interface BranchInfo {
   remote: string[];
   /** 有没有未提交的改动 */
   dirty?: boolean;
+  /** 已经在别的工作区 / 原仓里检出的分支：分支名 → 那个目录（同一分支不能同时检出到两个目录，选的时候要置灰） */
+  checkedOut?: Record<string, string>;
 }
-
-// 允许中文等字母（需求名称常是中文），仍然不允许空格和 git 不接受的符号
-const BRANCH_NAME = /^[\p{L}\p{N}_][\p{L}\p{N}_./@+-]*$/u;
-export const validBranchName = (n: string) => BRANCH_NAME.test(n) && !n.includes("..") && !n.endsWith("/") && !n.endsWith(".lock");
 
 /** 聊天输入框里的分支选择器用：当前分支 + 本地 / 远端分支 */
 export async function branchInfo(dir: string): Promise<BranchInfo> {
@@ -377,7 +377,29 @@ export async function branchInfo(dir: string): Promise<BranchInfo> {
   const local = names(loc.out).filter(s => !s.startsWith("("));
   const have = new Set(local);
   const remote = [...new Set(names(rem.out).filter(s => !/(^|\/)HEAD$/.test(s) && s.startsWith("origin/")).map(s => s.slice("origin/".length)))].filter(s => s && !have.has(s)).sort();
-  return { isRepo: true, current: cur.out.trim() || undefined, local: local.sort(), remote, dirty: st.code === 0 ? names(st.out).length > 0 : undefined };
+  // 其他工作区（含原仓）当前检出的分支（参照 Flowship）：同一分支不能同时检出到两个目录
+  const wts = await runGit(["worktree", "list", "--porcelain"], dir, undefined, 20);
+  const checkedOut: Record<string, string> = {};
+  if (wts.code === 0) {
+    const self = path.resolve(dir).replace(/\\/g, "/").toLowerCase();
+    for (const block of wts.out.split(/\r?\n\r?\n/)) {
+      const p = /^worktree (.+)$/m.exec(block)?.[1]?.trim();
+      const b = /^branch refs\/heads\/(.+)$/m.exec(block)?.[1]?.trim();
+      if (!p || !b) continue;
+      if (path.resolve(p).replace(/\\/g, "/").toLowerCase() === self) continue;
+      checkedOut[b] = p;
+    }
+  }
+  return { isRepo: true, current: cur.out.trim() || undefined, local: local.sort(), remote, dirty: st.code === 0 ? names(st.out).length > 0 : undefined, ...(Object.keys(checkedOut).length ? { checkedOut } : {}) };
+}
+
+/** 拉取远端最新（保留本地分支不变）：分支选择器里的「拉取最新分支」用 */
+export async function fetchRepo(dir: string): Promise<{ ok: boolean; error?: string }> {
+  const hasRemote = (await runGit(["remote"], dir, undefined, 15)).out.trim().length > 0;
+  if (!hasRemote) return { ok: false, error: "这个仓库没有配置远端" };
+  const r = await runGit(["fetch", "--prune", "origin"], dir, undefined, 120);
+  if (r.code !== 0) return { ok: false, error: (r.err || r.out).trim().split("\n").slice(-1)[0] || `git fetch 退出码 ${r.code}` };
+  return { ok: true };
 }
 
 /** 切换分支：git switch（和命令行一样，改动和目标分支冲突时 git 会拒绝，原样把原因带回来；不强制、不丢改动） */
@@ -575,20 +597,29 @@ export async function syncBaseBranch(dir: string, configured?: string, signal?: 
 
 // ───────────── 进行开发：基于基线分支新建开发分支 ─────────────
 
-/** 需求名称 → 能放进分支名的一段：空白和 git 不接受 / 难看的符号换成 -，不超过 max 个字 */
-export function branchSlug(title: string, max = 40): string {
-  const s = title
-    // eslint-disable-next-line no-control-regex
-    .replace(/[\u0000-\u001f\u007f]/g, "")
-    .replace(/[\s~^:?*[\]\\@{}<>|"'`!#$%&()=;,/+【】（）：，、；！？“”‘’《》「」]+/g, "-")
-    .replace(/\.{2,}/g, "-")
-    .replace(/-+/g, "-")
-    .replace(/^[-.]+|[-.]+$/g, "");
-  return Array.from(s).slice(0, max).join("").replace(/[-.]+$/, "");
+/** 核对并切回分支（参照 Flowship）：当前不在 branch 上就 git switch branch；返回当前分支 / 失败原因 */
+export async function ensureOnBranch(dir: string, branch: string): Promise<{ ok: boolean; switched?: boolean; current?: string; error?: string }> {
+  const cur = await runGit(["branch", "--show-current"], dir, undefined, 15);
+  if (cur.code !== 0) return { ok: false, error: (cur.err || cur.out).trim() || "不是 git 仓库" };
+  const current = cur.out.trim();
+  if (!branch || current === branch) return { ok: true, ...(current ? { current } : {}) };
+  const has = await runGit(["rev-parse", "--verify", "--quiet", `refs/heads/${branch}`], dir, undefined, 15);
+  if (has.code !== 0) return { ok: false, current, error: `找不到任务分支 ${branch}` };
+  const sw = await runGit(["switch", branch], dir, undefined, 60);
+  if (sw.code !== 0) return { ok: false, current, error: (sw.err || sw.out).trim() || `git switch 退出码 ${sw.code}` };
+  return { ok: true, switched: true, current: branch };
 }
 
-/** 开发分支名：feature-需求名称-日期（如 feature-导出报表-20261123） */
-export function featureBranchName(title: string, now: Date = new Date()): string {
+/** git 配置里的 user.name（模板 {username} 用）：没有就返回 undefined */
+export async function gitUserName(dir: string): Promise<string | undefined> {
+  const r = await runGit(["config", "user.name"], dir, undefined, 15);
+  const v = (r.out || "").trim();
+  return v || undefined;
+}
+
+/** 开发分支名（旧名字，现按默认模板走：feature/<storyId>-<需求名称>）；不传 storyId 时退化为 feature-需求名称-日期，保留旧行为 */
+export function featureBranchName(title: string, now: Date = new Date(), opts: { storyId?: string; username?: string; template?: string } = {}): string {
+  if (opts.storyId || opts.template) return branchNameFromTemplate(opts.template, { storyId: opts.storyId, taskTitle: title, username: opts.username, now });
   const p = (n: number) => String(n).padStart(2, "0");
   return `feature-${branchSlug(title) || "dev"}-${now.getFullYear()}${p(now.getMonth() + 1)}${p(now.getDate())}`;
 }
@@ -669,15 +700,18 @@ export async function startFeatureBranch(
   dir: string,
   configuredBase: string | undefined,
   title: string,
-  opts: { signal?: AbortSignal; env?: Record<string, string>; now?: Date } = {},
+  opts: { signal?: AbortSignal; env?: Record<string, string>; now?: Date; storyId?: string; username?: string; template?: string } = {},
 ): Promise<StartBranchResult> {
   const st = await repoStatus(dir);
   if (!st.exists) return { ok: false, error: "目录不存在" };
   if (st.error) return { ok: false, error: st.error };
-  const name = featureBranchName(title, opts.now);
+  const vars = { storyId: opts.storyId, taskTitle: title, username: opts.username, now: opts.now };
+  const templated = !!(opts.storyId || opts.template);
+  const name = templated ? branchNameFromTemplate(opts.template, vars) : featureBranchName(title, opts.now);
   const prefix = `feature-${branchSlug(title) || "dev"}-`;
+  const own = templated ? branchNamePattern(opts.template, vars) : undefined;
   const base = await detectBaseBranch(dir, configuredBase);
-  if (st.branch?.startsWith(prefix)) return { ok: true, branch: st.branch, base, reused: true };
+  if (st.branch && (own ? own.test(st.branch) : st.branch.startsWith(prefix))) return { ok: true, branch: st.branch, base, reused: true };
   if (!base) return { ok: false, branch: st.branch, error: "没有找到基线分支（可以在设置里给这个仓库填基线分支）" };
 
   const notes: string[] = [];
@@ -694,7 +728,7 @@ export async function startFeatureBranch(
 
   if (st.changed > 0) notes.push(`有 ${st.changed} 个文件未提交，已原样带到新分支`);
 
-  // 同名分支已经有了（同一天重复点）：直接切过去
+  // 同名分支已经有了（同一天重复点 / 换个日期想回来的旧分支）：直接切过去
   if (await exists(`refs/heads/${name}`)) {
     const sw = await runGit(["switch", name], dir, opts.signal, 60);
     if (sw.code !== 0) return { ok: false, base, branch: st.branch, error: `切换到已有的 ${name} 失败：${(sw.err || sw.out).trim().split("\n").slice(-1)[0]}` };

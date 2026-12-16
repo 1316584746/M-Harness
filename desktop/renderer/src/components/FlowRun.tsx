@@ -1,5 +1,5 @@
 import { memo, useEffect, useMemo, useState } from "react";
-import { briefSegs, buildFlow, conclusionSegs, isAskTool, itemsSummary, segStats, toolArgLine, toolKind, type FlowItem, type FlowSeg, type ToolKind } from "../lib/flow";
+import { briefSegs, buildFlow, conclusionSegs, isAskTool, itemsSummary, liveStatus, segStats, toolArgLine, toolKind, toolLabel, type FlowItem, type FlowSeg, type ToolKind } from "../lib/flow";
 import type { HarnessEvent } from "../../../shared/api";
 import { fmtMs } from "../lib/steps";
 import { repairFlatMarkdown } from "../lib/flatMarkdown";
@@ -37,6 +37,7 @@ export function FlowRow({ it }: { it: FlowItem }) {
         <Icon name="brain" size={13} />
         <span className="ft-tag">思考</span>
         {open ? <span className="ft-full">{it.text.trim()}</span> : <span className="ft-line">{one}</span>}
+        <span className="ft-at">{hhmm(it.at)}</span>
       </button>
     );
   }
@@ -48,10 +49,11 @@ export function FlowRow({ it }: { it: FlowItem }) {
         <button className={`ft-row tool${has ? " can" : ""}`} onClick={() => has && setOpen(!open)} aria-expanded={has ? open : undefined} title={line ? `${it.name} ${line}` : it.name}>
           <span className="ft-chev">{has && <Icon name={open ? "down" : "right"} size={11} />}</span>
           <Icon name={TOOL_ICON[toolKind(it.name)]} size={13} />
-          <b className="ft-name">{it.name}</b>
+          <b className="ft-name">{toolLabel(it.name)}</b>
           <span className="ft-line mono">{line}</span>
           {it.status === "running" ? <span className="spinner" /> : it.status === "fail" ? <span className="ft-ms bad">失败</span> : <Icon name="check" size={12} className="ft-ok" />}
           {it.ms !== undefined && <span className="ft-ms">{fmtMs(it.ms)}</span>}
+          <span className="ft-at">{hhmm(it.at)}</span>
         </button>
         {open && has && <pre className="ft-out">{it.output}</pre>}
       </div>
@@ -65,10 +67,10 @@ export function FlowRow({ it }: { it: FlowItem }) {
   );
 }
 
-function Seg({ seg, endAt, live, i }: { seg: FlowSeg; endAt: number; live: boolean; i: number }) {
+function Seg({ seg, endAt, live, i, defaultOpen }: { seg: FlowSeg; endAt: number; live: boolean; i: number; /** 运行中的轮次默认摊开成扁平事件流行（像 Flowship 那样能直接看到思考 / shell） */ defaultOpen?: boolean }) {
   const [open, setOpen] = useState<boolean | undefined>(undefined);
-  // 默认都折叠（运行中也一样）：事件流只看「说了什么 + 几步 + 多久」，要看细节再点开
-  const isOpen = open ?? false;
+  // 完成的轮次默认折叠成「工作过程 · N 步」；运行中（defaultOpen）摊开看每一行
+  const isOpen = open ?? !!defaultOpen;
   // 向用户提的问题和他的回答不藏进「工作过程」，直接留在对话里；还在等回答的（运行中）由下面的作答表单显示
   const isAsk = (x: FlowItem): x is Extract<FlowItem, { kind: "tool" }> => x.kind === "tool" && isAskTool(x.name, x.arg);
   const asks = seg.items.filter(isAsk).filter(x => x.status !== "running");
@@ -131,7 +133,7 @@ export const FlowTranscript = memo(function FlowTranscript({ events, times, star
   return (
     <div className="ft" data-testid="flow-transcript">
       {segs.map((s, k) => (
-        <Seg key={k} seg={s} i={k} endAt={end(k)} live={running && k === segs.length - 1} />
+        <Seg key={k} seg={s} i={k} endAt={end(k)} live={running && k === segs.length - 1} defaultOpen={running} />
       ))}
     </div>
   );
@@ -182,30 +184,10 @@ export const ProcessSteps = memo(function ProcessSteps({ events, times, startedA
   );
 });
 
-/** 运行中的状态行：正在做什么 · 距上一次动静多久（如「正在分析 shell 的结果 · 8s」） */
-export function liveStatus(events: HarnessEvent[], times: number[] | undefined, startedAt: number | undefined): { text: string; since: number | undefined } {
-  const segs = buildFlow(events, times, startedAt ?? 0);
-  const last = segs.at(-1);
-  const it = last?.items.at(-1);
-  const since = times?.at(-1) ?? startedAt;
-  // 还没有任何说明 / 步骤：多半是在创建 Agent、等对方开始处理，直接说实话，别一律写「思考中」
-  if (!last) {
-    const st = [...events].reverse().find((e): e is Extract<HarnessEvent, { type: "agent_progress" }> => e.type === "agent_progress" && e.kind === "status");
-    return { text: st ? st.line.replace(/\s+/g, " ").trim().slice(0, 60) : events.length ? "思考中…" : "准备中…", since };
-  }
-  if (!it) return { text: "思考中…", since };
-  if (it.kind === "tool") return { text: it.status === "running" ? `正在执行 ${it.name}` : `正在分析 ${it.name} 的结果`, since };
-  if (it.kind === "think") {
-    const s = it.text.replace(/\s+/g, " ").trim();
-    return { text: s ? `思考：${s.length > 50 ? "…" + s.slice(-50) : s}` : "思考中…", since };
-  }
-  if (it.kind === "error") return { text: "遇到错误…", since };
-  return { text: it.text.slice(0, 60), since };
-}
 
 export function FlowLive({ events, times, startedAt }: { events: HarnessEvent[]; times?: number[]; startedAt?: number }) {
   const now = useNow(true);
-  const { text, since } = liveStatus(events, times, startedAt);
+  const { text, since, detail } = liveStatus(events, times, startedAt);
   return (
     <>
       <span className="spinner" />
@@ -214,6 +196,7 @@ export function FlowLive({ events, times, startedAt }: { events: HarnessEvent[];
           {text}
           {since ? ` · ${sec(now - since)}` : ""}
         </b>
+        {detail && <span className="flow-ai-detail mono">{detail}</span>}
       </span>
     </>
   );

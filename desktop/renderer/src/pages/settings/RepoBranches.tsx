@@ -2,9 +2,10 @@ import { useEffect, useState } from "react";
 import { api } from "../../api";
 import { BranchInput } from "../../components/BranchInput";
 import type { useConfigEditor } from "../../lib/configEdit";
+import { branchTemplateIssues, DEFAULT_BRANCH_TEMPLATE } from "../../../../../src/tools/branch-template";
 
-type Draft = { base: string; test: string; integration: string; installCmd: string };
-type Saved = { branches?: { base?: string; test?: string; integration?: string }; installCmd?: string };
+type Draft = { base: string; test: string; integration: string; installCmd: string; branchTemplate: string };
+type Saved = { branches?: { base?: string; test?: string; integration?: string }; installCmd?: string; branchTemplate?: string };
 
 const BRANCHES: Array<{ key: "base" | "test" | "integration"; label: string; hint: string; placeholder: string }> = [
   { key: "base", label: "线上分支", hint: "feature 从这个分支拉；留空则自动探测默认分支", placeholder: "留空自动探测" },
@@ -17,6 +18,7 @@ const draftOf = (s?: Saved): Draft => ({
   test: s?.branches?.test ?? "",
   integration: s?.branches?.integration ?? "",
   installCmd: s?.installCmd ?? "",
+  branchTemplate: s?.branchTemplate ?? "",
 });
 
 /** 仓库的分支约定和几条命令，存进配置的 repos.<name>（branches / installCmd） */
@@ -40,7 +42,9 @@ export function RepoBranches({ name, dir, saved, update }: { name: string; dir: 
   const dirty = (Object.keys(init) as Array<keyof Draft>).some(k => d[k].trim() !== init[k]);
   const set = (k: keyof Draft, v: string) => (setD(o => ({ ...o, [k]: v })), setMsg(null));
 
+  const bIssues = d.branchTemplate.trim() ? branchTemplateIssues(d.branchTemplate.trim()) : [];
   const save = async () => {
+    if (bIssues.length) return setMsg({ ok: false, text: `分支模板里有不认识的占位符：${bIssues.join("、")}。可用：{storyId} {taskTitle} {username} {date:yyyyMMdd}` });
     setBusy(true);
     const r = await update(c => {
       const repo = c.repos?.[name];
@@ -49,7 +53,7 @@ export function RepoBranches({ name, dir, saved, update }: { name: string; dir: 
       for (const f of BRANCHES) if (d[f.key].trim()) b[f.key] = d[f.key].trim();
       if (Object.keys(b).length) repo.branches = b;
       else delete repo.branches;
-      for (const k of ["installCmd"] as const) {
+      for (const k of ["installCmd", "branchTemplate"] as const) {
         if (d[k].trim()) repo[k] = d[k].trim();
         else delete repo[k];
       }
@@ -72,6 +76,12 @@ export function RepoBranches({ name, dir, saved, update }: { name: string; dir: 
         <span className="rf-label">依赖初始化命令</span>
         <input className="input mono" data-testid={`repo-install-${name}`} value={d.installCmd} placeholder="如 yarn install --frozen-lockfile --prefer-offline" spellCheck={false} onChange={e => set("installCmd", e.target.value)} />
       </label>
+      <label className="rf rf-row" title="新任务给这个仓建开发分支时的命名（留空用全局默认模板）">
+        <span className="rf-label">分支命名模板</span>
+        <input className="input mono" data-testid={`repo-branch-template-${name}`} value={d.branchTemplate} placeholder={DEFAULT_BRANCH_TEMPLATE} spellCheck={false} onChange={e => set("branchTemplate", e.target.value)} />
+      </label>
+      <div className="field-hint">可用占位符：{"{storyId}"}（需求工作项 id）、{"{taskTitle}"}、{"{username}"}、{"{date:yyyyMMdd}"}；留空用默认 {DEFAULT_BRANCH_TEMPLATE}</div>
+      {bIssues.length > 0 && <div className="inline-warn">不认识的占位符：{bIssues.join("、")}</div>}
       {msg && <div className={msg.ok ? "inline-ok" : "inline-warn"}>{msg.text}</div>}
       {dirty && (
         <div className="pcard-actions">

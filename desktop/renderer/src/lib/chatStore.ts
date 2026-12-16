@@ -238,6 +238,8 @@ export function useChatStore(state: AppState, storageKey = KEY) {
         resume?: boolean;
         sid?: string;
         groupReq?: string;
+        /** 这一轮的工作目录（任务页传入：隔记工作区 / 原仓目录，不等 session.workspace 异步刷新） */
+        workspace?: string;
       },
     ) => {
       // sid：指定发到哪个对话（飞书群里的消息要进任务自己的对话，不管当前打开的是哪个）；groupReq：这一轮是群里问的，结果由主进程回复到群里
@@ -246,7 +248,7 @@ export function useChatStore(state: AppState, storageKey = KEY) {
       const key = uid();
       const sid = cur?.id ?? uid();
       const prov = cur?.provider ?? draftProvider;
-      const ws = cur ? cur.workspace : draftWorkspace;
+      const ws = opts?.workspace ?? (cur ? cur.workspace : draftWorkspace);
       const mdl = cur ? cur.model : draftModel;
       const off = cur ? (cur.disabledTools ?? []) : draftDisabled;
       // fresh：这一轮不带之前的对话（开全新上下文），跑完后后续轮次接着这一轮继续

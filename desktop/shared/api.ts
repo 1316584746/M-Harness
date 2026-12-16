@@ -208,6 +208,8 @@ export interface BranchInfoDTO {
   local: string[];
   remote: string[];
   dirty?: boolean;
+  /** 已经在别的工作区 / 原仓里检出的分支（分支名 → 目录）：列表里置灰，不能重复检出 */
+  checkedOut?: Record<string, string>;
 }
 
 export interface RepoInfo {
@@ -582,7 +584,11 @@ export interface HarnessApi {
   /** 关联仓库时同步到基线分支最新代码 */
   repoSync(name: string): Promise<RepoSyncDTO>;
   /** 「进行开发」开始前：给每个仓库基于基线分支新建 feature-需求名称-日期 分支并切过去 */
-  repoStartBranch(names: string[], title: string, dirs?: Record<string, string>): Promise<StartBranchDTO[]>;
+  repoStartBranch(names: string[], title: string, dirs?: Record<string, string>, storyId?: string): Promise<StartBranchDTO[]>;
+  /** 发消息前核对任务分支（参照 Flowship）：独立工作区被切到别的分支就自动切回任务自己的分支 */
+  ensureTaskBranch(dir: string, branch: string): Promise<{ ok: boolean; switched?: boolean; current?: string; error?: string }>;
+  /** 拉取远端最新（fetch --prune）：分支选择器的「拉取最新分支」用 */
+  fetchRepo(dir: string): Promise<{ ok: boolean; error?: string }>;
   /** 输入卡顿探针：把一次输入后的渲染耗时记到数据目录的 perf.log（慢了才记） */
   perfLog(label: string, ms: number, extra?: Record<string, unknown>): Promise<void>;
   /** 联调 / 提测开始前：看各仓工作区有没有未提交的改动（应用内「确认提交」弹框用） */
@@ -591,7 +597,7 @@ export interface HarnessApi {
   repoCommitPending(items: Array<{ dir: string; message: string; files?: string[] }>): Promise<CommitPendingResultDTO[]>;
   /** 给任务在仓库里建（或复用）独立工作区 + 自己的开发分支，不动仓库原来的目录 */
   /** adopt：老任务迁移——任务自己的开发分支和没提交的改动搬进独立工作区，而不是另起新分支 */
-  taskWorktree(taskId: string, name: string, title: string, adopt?: boolean): Promise<WorktreeDTO>;
+  taskWorktree(taskId: string, name: string, title: string, adopt?: boolean, storyId?: string): Promise<WorktreeDTO>;
   /** 任务删除时清掉独立工作区（有未提交改动的会拒绝） */
   taskWorktreeRemove(items: Array<{ name: string; path: string }>): Promise<Array<{ name: string; ok: boolean; error?: string }>>;
   /** 任务关联仓库的改动：在功能分支上是相对基线分支（base），否则是未提交的改动 */

@@ -1,6 +1,6 @@
 import fs from "node:fs";
 import path from "node:path";
-import { detectBaseBranch, featureBranchName, repoStatus, runGit } from "./git";
+import { branchNameFromTemplate, branchNamePattern, branchSlug, detectBaseBranch, repoStatus, runGit } from "./git";
 
 /**
  * 每个任务一个独立的工作区（git worktree）。
@@ -50,10 +50,15 @@ async function listWorktrees(repoDir: string): Promise<Array<{ dir: string; bran
  *   中途哪一步失败都会还原仓库目录。
  * 找不到这个任务的分支就返回 undefined，由调用方照常新建。
  */
-async function adoptBranch(repoDir: string, taskDir: string, base: string, title: string): Promise<WorktreeResult | undefined> {
-  const prefix = featureBranchName(title).replace(/\d{8}$/, "");
-  const refs = await runGit(["for-each-ref", "--format=%(refname:short)", "--sort=-committerdate", `refs/heads/${prefix}*`], repoDir, undefined, 20);
-  const mine = refs.out.split(/\r?\n/).map(s => s.trim()).filter(Boolean);
+async function adoptBranch(repoDir: string, taskDir: string, base: string, title: string, opts: BranchOpts = {}): Promise<WorktreeResult | undefined> {
+  // 老约定 feature-需求名称-* 或当前模板对应的同名系列都算这个任务的分支
+  const legacy = `feature-${branchSlug(title) || "dev"}-`;
+  const own = opts.storyId || opts.template ? branchNamePattern(opts.template, { storyId: opts.storyId, taskTitle: title, username: opts.username, now: opts.now }) : undefined;
+  const refs = await runGit(["for-each-ref", "--format=%(refname:short)", "--sort=-committerdate", "refs/heads"], repoDir, undefined, 20);
+  const mine = refs.out
+    .split(/\r?\n/)
+    .map(s => s.trim())
+    .filter(b => b && (b.startsWith(legacy) || (own ? own.test(b) : false)));
   if (!mine.length) return undefined;
   const wts = await listWorktrees(repoDir);
   const main = wts[0];
@@ -107,12 +112,22 @@ async function adoptBranch(repoDir: string, taskDir: string, base: string, title
  * - detach：只读仓库用，不建分支，只在基线分支最新代码上开一个只读的游离工作区；
  * - 不会改仓库原来那个目录：不切分支、不 stash、不 pull，你在 IDEA 里的状态原样不动。
  */
+export interface BranchOpts {
+  /** 需求工作项 id：模板里的 {storyId}，同一需求多仓用同名分支 */
+  storyId?: string;
+  /** git user.name：模板里的 {username} */
+  username?: string;
+  /** 分支名模板（仓库自己的优先，其次全局）；不传用默认 feature/{storyId}-{taskTitle} */
+  template?: string;
+  now?: Date;
+}
+
 export async function ensureWorktree(
   repoDir: string,
   taskDir: string,
   configuredBase: string | undefined,
   title: string,
-  opts: { signal?: AbortSignal; env?: Record<string, string>; now?: Date; detach?: boolean; adopt?: boolean } = {},
+  opts: { signal?: AbortSignal; env?: Record<string, string>; detach?: boolean; adopt?: boolean } & BranchOpts = {},
 ): Promise<WorktreeResult> {
   const st = await repoStatus(repoDir);
   if (!st.exists) return { ok: false, error: "仓库目录不存在" };
@@ -132,7 +147,7 @@ export async function ensureWorktree(
 
   // 老任务（以前直接在仓库目录里开发的）：把它自己的开发分支和没提交的改动搬进独立工作区，不用重新来过
   if (opts.adopt && !opts.detach) {
-    const r = await adoptBranch(repoDir, taskDir, base, title);
+    const r = await adoptBranch(repoDir, taskDir, base, title, opts);
     if (r) return r;
   }
 
@@ -156,13 +171,19 @@ export async function ensureWorktree(
     return { ok: true, path: path.resolve(taskDir), base, created: true, skipped: skipped() };
   }
 
-  const wanted = featureBranchName(title, opts.now);
+  const vars = { storyId: opts.storyId, taskTitle: title, username: opts.username, now: opts.now };
+  const wanted = branchNameFromTemplate(opts.template, vars);
+  const own = branchNamePattern(opts.template, vars);
+  const existingLocal = (await runGit(["for-each-ref", "--format=%(refname:short)", "--sort=-committerdate", "refs/heads"], repoDir, undefined, 20)).out.split(/\r?\n/).map(s => s.trim()).filter(Boolean);
   const used = new Set((await listWorktrees(repoDir)).map(w => w.branch).filter((b): b is string => !!b));
-  // 同名分支已经有了、而且没人在用（比如上次建过又删了工作区）：接着用它
-  if ((await exists(`refs/heads/${wanted}`)) && !used.has(wanted)) {
-    const r = await add([taskDir, wanted]);
-    if (r.code !== 0) return { ok: false, base, error: `用已有的分支 ${wanted} 创建工作区失败：${last(r.err || r.out)}` };
-    return { ok: true, path: path.resolve(taskDir), branch: wanted, base, created: true, reused: true, skipped: skipped() };
+  // 同名分支已经有了、而且没人在用（上次建过又删了工作区；或模板里带日期时之前建的旧名）：直接用它
+  const reusable = await exists(`refs/heads/${wanted}`)
+    ? wanted
+    : existingLocal.find(b => own.test(b) && !used.has(b));
+  if (reusable && !used.has(reusable)) {
+    const r = await add([taskDir, reusable]);
+    if (r.code !== 0) return { ok: false, base, error: `用已有的分支 ${reusable} 创建工作区失败：${last(r.err || r.out)}` };
+    return { ok: true, path: path.resolve(taskDir), branch: reusable, base, created: true, reused: true, skipped: skipped() };
   }
   let name = wanted;
   for (let i = 2; (await exists(`refs/heads/${name}`)) || used.has(name); i++) name = `${wanted}-${i}`;
