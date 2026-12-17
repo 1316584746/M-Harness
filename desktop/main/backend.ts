@@ -284,7 +284,8 @@ export class Backend {
   }
 
   /**
-   * OpenCode：把 Inference 网关地址改成 Zen（与 Flowship 一致），避免免费额度 429。
+   * OpenCode：把老的 Inference 网关地址改成 Zen（与 Flowship 一致），避免免费额度 429。
+   * Go 地址（/inference/go/...）改成 Go（/zen/go/v1），不能掎成按量的 Zen（会 402）。
    * 已是 /zen 或 /zen/go 的不碰；每个提供方只改一次。
    */
   private migrateOpenCodeBaseUrl(): void {
@@ -298,7 +299,7 @@ export class Backend {
         for (const p of Object.values(providers) as Array<{ type?: string; baseURL?: string }>) {
           if (p?.type !== "openai-compat" || typeof p.baseURL !== "string") continue;
           if (!/opencode\.ai/i.test(p.baseURL) || !/\/inference\b/i.test(p.baseURL)) continue;
-          p.baseURL = "https://opencode.ai/zen/v1";
+          p.baseURL = /\/inference\/go(?:\/|$)/i.test(p.baseURL) ? "https://opencode.ai/zen/go/v1" : "https://opencode.ai/zen/v1";
           changed = true;
         }
       }
@@ -322,7 +323,7 @@ export class Backend {
   /** 启动后在后台把有 Key 的模型提供方的列表先取回来（顺带预热 @cursor/sdk），用户打开下拉时已经是现成的 */
   prefetchModels(): void {
     const names = Object.entries(this.config.providers)
-      .filter(([, c]: [string, any]) => c.apiKey && ["cursor-sdk", "anthropic", "openai-compat"].includes(c.type))
+      .filter(([, c]: [string, any]) => c.apiKey && ["cursor-sdk", "anthropic", "openai-compat", "google", "google-antigravity"].includes(c.type))
       .map(([n]) => n)
       .sort((a, b) => (a === this.config.defaultProvider ? -1 : b === this.config.defaultProvider ? 1 : 0))
       .slice(0, 4);
@@ -1728,7 +1729,6 @@ export class Backend {
         effort: req.effort,
         disabledTools: req.disabledTools,
         ...(req.sessionKey ? { sessionKey: req.sessionKey, freshSession: !!req.fresh } : {}),
-        ...(req.toolBudget ? { toolBudget: req.toolBudget } : {}),
         ...(req.noPlugins ? { noPlugins: true } : {}),
         ...(!req.noPlugins && Array.isArray(req.pluginTexts) && this.pluginAi.onDemand() ? { pluginTexts: req.pluginTexts.slice(0, 3).map(String) } : {}),
         mode: "local",

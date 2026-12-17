@@ -8,6 +8,8 @@ import { AddProvider, BUILTIN, ProviderCard } from "./Models";
 const TYPE_LABEL: Record<string, string> = {
   "openai-compat": "OpenAI 兼容",
   anthropic: "Anthropic",
+  google: "Google Gemini",
+  "google-antigravity": "Google Antigravity",
   "cursor-sdk": "Cursor SDK",
   cli: "命令行 Agent",
 };

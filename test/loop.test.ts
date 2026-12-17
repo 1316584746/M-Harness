@@ -98,8 +98,8 @@ describe("agent loop", () => {
     expect(result).toMatchObject({ reason: "max_steps", steps: 3, text: "已查了目录，还差改配置，建议下一步改 a.yml", error: "超过最大步数 3" });
     // 控制提示只给收尾那一轮用（model_call 里看得到），不进会话历史
     const wrapCall = events.filter(e => e.type === "model_call").at(-1) as any;
-    expect(JSON.stringify(wrapCall.messages)).toContain("步数已用完");
-    expect(result.messages.some(m => typeof m.content === "string" && m.content.includes("步数已用完"))).toBe(false);
+    expect(JSON.stringify(wrapCall.messages)).toContain("这一轮先停在这里");
+    expect(result.messages.some(m => typeof m.content === "string" && m.content.includes("这一轮先停在这里"))).toBe(false);
     expect(result.messages.at(-1)).toMatchObject({ role: "assistant", content: "已查了目录，还差改配置，建议下一步改 a.yml" });
     expect(events.filter(e => e.type === "model_call").map(e => (e as any).step)).toEqual([1, 2, 3, 4]);
   });
@@ -108,7 +108,7 @@ describe("agent loop", () => {
     const loop = Array.from({ length: 5 }, (_, i) => call("list_dir", { path: "." }, `c${i}`));
     const { result } = await go(loop, { maxSteps: 2 });
     expect(result).toMatchObject({ reason: "max_steps", text: "", steps: 2 });
-    expect(result.messages.some(m => typeof m.content === "string" && m.content.includes("步数已用完"))).toBe(false);
+    expect(result.messages.some(m => typeof m.content === "string" && m.content.includes("这一轮先停在这里"))).toBe(false);
     expect(result.messages.at(-1)?.role).toBe("tool");
   });
 
@@ -167,19 +167,6 @@ describe("agent loop", () => {
     expect(out).toContain("已截断");
   });
 
-  it("toolBudget：到探索上限就收尾；写出结论时按 final（模型路径也生效，不只 Cursor）", async () => {
-    // 前 3 次工具 → 触顶；第 4 条给收尾总结用（后面的工具调用不应再执行）
-    const loop = [
-      ...Array.from({ length: 3 }, (_, i) => call("list_dir", { path: `d${i}` }, `c${i}`)),
-      say("基于已查内容写出方案"),
-      ...Array.from({ length: 5 }, (_, i) => call("list_dir", { path: `x${i}` }, `x${i}`)),
-    ];
-    const { result, events } = await go(loop, { maxSteps: 0, toolBudget: 3 });
-    expect(result).toMatchObject({ reason: "final", text: "基于已查内容写出方案" });
-    expect(events.filter(e => e.type === "tool_call")).toHaveLength(3);
-    expect(events.some(e => e.type === "agent_progress" && (e as any).line?.includes("探索上限"))).toBe(true);
-  });
-
   it("同一次回复里的多个只读工具并行执行（模型一次发多个 read/search 不再一个个等）", async () => {
     const slow = (name: string): Tool => ({
       name,
@@ -205,37 +192,5 @@ describe("agent loop", () => {
     expect(result.reason).toBe("final");
     expect(result.messages.filter(m => m.role === "tool").map(m => m.content)).toEqual(["slow_a ok", "slow_b ok"]);
     expect(ms).toBeLessThan(270); // 串行会 ≥ 300ms
-  });
-
-  it("toolBudget：没写出结论时 reason=max_steps，错误说明到了探索上限", async () => {
-    const loop = Array.from({ length: 10 }, (_, i) => call("list_dir", { path: `d${i}` }, `c${i}`));
-    const { result } = await go(loop, { maxSteps: 0, toolBudget: 2 });
-    expect(result.reason).toBe("max_steps");
-    expect(result.error).toContain("探索上限");
-    expect(result.steps).toBe(2);
-  });
-
-  it("toolBudget：ask_user 不占预算（问人不是探索）", async () => {
-    const asked: string[] = [];
-    const askTool: Tool = {
-      name: "ask_user",
-      description: "问",
-      risk: "read",
-      schema: { safeParse: (v: unknown) => ({ success: true, data: v }) } as any,
-      run: async ({ q }: any) => {
-        asked.push(q);
-        return "answered";
-      },
-    };
-    const loop = [
-      call("ask_user", { q: "提交吗" }, "q1"),
-      call("list_dir", { path: "." }, "c0"),
-      call("list_dir", { path: "." }, "c1"),
-      say("好了"),
-    ];
-    const { result, events } = await go(loop, { maxSteps: 0, toolBudget: 2, tools: [...builtinTools, askTool] });
-    expect(asked).toEqual(["提交吗"]);
-    expect(events.filter(e => e.type === "tool_call")).toHaveLength(3); // ask_user + 2 次 list_dir（预算 2 没被 ask 吃掉）
-    expect(result.reason).toBe("final");
   });
 });

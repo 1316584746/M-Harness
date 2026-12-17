@@ -45,12 +45,60 @@ describe("地址规整：按地址判断真正的协议", () => {
     expect(normalizeEndpoint("openai-compat", "https://opencode.ai/zen/v1").baseURL).toBe("https://opencode.ai/zen/v1");
     expect(normalizeEndpoint("openai-compat", "https://opencode.ai/zen/go/v1").baseURL).toBe("https://opencode.ai/zen/go/v1");
   });
+
+  it("OpenCode Go 地址不能被改回按量 Zen（否则订了 Go 也报 402 余额不足）", () => {
+    for (const raw of [
+      "https://opencode.ai/inference/go/openai/v1",
+      "https://opencode.ai/inference/go/openai/v1/chat/completions",
+      "https://opencode.ai/inference/go/v1",
+      "https://opencode.ai/zen/go",
+    ]) {
+      expect(normalizeEndpoint("openai-compat", raw).baseURL).toBe("https://opencode.ai/zen/go/v1");
+    }
+    expect(normalizeEndpoint("openai-compat", "https://opencode.ai/zen").baseURL).toBe("https://opencode.ai/zen/v1");
+    // Anthropic 兼容地址保留协议路径（Go / 按量各一条）
+    const a = normalizeEndpoint("anthropic", "https://opencode.ai/inference/go/anthropic/v1/messages");
+    expect(a.type).toBe("anthropic");
+    expect(a.baseURL).toBe("https://opencode.ai/inference/go/anthropic");
+    expect(normalizeEndpoint("anthropic", "https://opencode.ai/inference/anthropic/v1").baseURL).toBe("https://opencode.ai/inference/anthropic");
+  });
+
+  it("OpenCode 请求头：Go / Zen 都带 x-opencode-session 和客户端 UA，其它厂商不带", async () => {
+    const { isOpenCodeGo, opencodeHeaders, newOpenCodeSession } = await import("../src/models/endpoint");
+    expect(isOpenCodeGo("https://opencode.ai/zen/go/v1")).toBe(true);
+    expect(isOpenCodeGo("https://opencode.ai/inference/go/openai/v1")).toBe(true);
+    expect(isOpenCodeGo("https://opencode.ai/zen/v1")).toBe(false);
+    expect(opencodeHeaders("https://opencode.ai/zen/go/v1", "ses_1")).toEqual({ "x-opencode-session": "ses_1", "user-agent": "M-Harness" });
+    expect(opencodeHeaders("https://api.deepseek.com", "ses_1")).toEqual({});
+    expect(newOpenCodeSession()).toMatch(/^ses_mh_[a-z0-9]+$/i);
+  });
 });
 
 describe("429 文案", () => {
   it("OpenCode 免费额度提示 Zen / Go 地址", async () => {
     const { explainModelError } = await import("../src/models/endpoint");
     expect(explainModelError(429, "Free usage limit reached. subscribe to OpenCode Go", "u")).toMatch(/zen\/v1/);
+  });
+  it("OpenCode Go 套餐额度用完：说清是 Go 额度，不当作余额不足", async () => {
+    const { explainModelError } = await import("../src/models/endpoint");
+    const m = explainModelError(429, '{"error":{"type":"GoUsageLimitError","message":"OpenCode Go usage limit reached (weekly, resets in 3d 17h). To keep going now, turn on Use balance"}}', "u");
+    expect(m).toContain("Go 套餐额度");
+    expect(m).toContain("weekly");
+  });
+});
+
+describe("402 文案", () => {
+  it("OpenCode：余额为 0 且打到按量地址：提示改 Go 地址或用余额", async () => {
+    const { explainModelError } = await import("../src/models/endpoint");
+    const m = explainModelError(402, "This model is from OpenCode API, which is billed from your balance, not your Go subscription. Your balance is empty. Switch to an OpenCode Go model, or add balance", "https://opencode.ai/zen/v1/chat/completions");
+    expect(m).toContain("zen/go/v1");
+    expect(m).toContain("充值余额");
+    expect(m).not.toContain("API Key 无效");
+  });
+  it("OpenCode：缺少 x-opencode-session 的 400 给出明确提示", async () => {
+    const { explainModelError } = await import("../src/models/endpoint");
+    const m = explainModelError(400, '{"type":"error","error":{"type":"MissingSessionID","message":"Request is missing x-opencode-session"}}', "u");
+    expect(m).toContain("x-opencode-session");
   });
 });
 

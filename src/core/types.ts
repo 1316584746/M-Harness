@@ -126,8 +126,6 @@ export interface DelegateInput {
   resumePrompt?: string;
   /** 这一轮要开全新上下文：丢掉 sessionKey 对应的旧 Agent */
   freshSession?: boolean;
-  /** 探索预算：工具调用达到这个数就叫停，让它基于已掌握的信息直接收尾（只给只读步骤用，如分析 / 方案 / CR） */
-  toolBudget?: number;
   /** 用户附带的图片（本机文件绝对路径）；prompt 里已经列出了路径，支持图片输入的后端可以直接带上图片本身 */
   images?: string[];
   cwd: string;

@@ -568,7 +568,7 @@ export function TaskPage({
         "---",
       ].join("\n");
     }
-    // 这一步已有产物（推进重做 / 斜杠再跑 / 续跑）：收紧探索预算，别整仓重探
+    // 这一步已有产物（推进重做 / 斜杠再跑 / 续跑）：标记 rework（提示模型别整仓重探；工具调用不再限次数）
     const hadPrev = !!step && !revise && !!prevDone;
     const opts = {
       ...(o ?? {}),
@@ -786,7 +786,7 @@ export function TaskPage({
     void chat.send(r.user.text, onChanged, body, {
       sid: task.sessionId,
       resume: true,
-      rework: true, // 续跑收紧预算，别整仓重探
+      rework: true, // 已有产物上的续跑（工具调用不限次数）
       ...(r.user.images?.length ? { images: r.user.images } : {}),
       ...(r.user.pastes?.length ? { pastes: r.user.pastes } : {}),
       ...(r.user.step ? { step: r.user.step } : {}),

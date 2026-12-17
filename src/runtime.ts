@@ -75,8 +75,6 @@ export interface TaskRequest {
   sessionKey?: string;
   /** 开全新上下文：不续接旧 Agent */
   freshSession?: boolean;
-  /** 外部 Agent 的探索预算：工具调用达到这个数就让它直接收尾 */
-  toolBudget?: number;
 }
 
 /** 工具定义的「组」：同一个 MCP 服务 / 同一个插件算一组，整组挂或整组不挂 */
@@ -366,7 +364,6 @@ export class Runtime {
       runId,
       sessionKey: req.sessionKey,
       freshSession: req.freshSession,
-      toolBudget: req.toolBudget,
     }).finally(() => deadline.dispose());
     return { ...result, runId, traceFile: trace.file, provider: providerName };
   }

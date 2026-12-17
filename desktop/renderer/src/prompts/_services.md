@@ -34,7 +34,7 @@ Get-ChildItem $root -Directory | Where-Object { Test-Path "$($_.FullName)\.git" 
 } | Sort-Object hits -Descending | Format-Table -AutoSize | Out-String
 ```
 
-macOS / Linux 用同样的思路写一个 shell 循环。二十来个仓库大约十几秒，这一步不占探索预算。
+macOS / Linux 用同样的思路写一个 shell 循环。二十来个仓库大约十几秒。
 
 - 命中多的前几个仓库，用 `git grep -n` 看具体命中的类和位置，判断是「真有这块业务」还是「只在注释里提了一句」。
 - 命中很少的仓库也要看一眼命中内容：下游服务经常只有一两处调用点，却是必须跟着改的。

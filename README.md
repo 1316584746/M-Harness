@@ -5,7 +5,7 @@
 ```
 src/
 ├─ core/        loop（Agent 循环）· guardrails（护栏）· context（上下文）· trace（JSONL 回放）· types
-├─ models/      openai-compat · anthropic · cli-agent · cursor-sdk
+├─ models/      openai-compat · anthropic · google · google-antigravity · cli-agent · cursor-sdk
 ├─ tools/       read_file / write_file / list_dir / run_command / http_request + 路径沙箱
 ├─ channels/    feishu · dingtalk · session（指令/切换模型）· server（HTTP 回调）
 ├─ eval/        YAML 用例 + 断言 + 跨模型对比报告
@@ -40,8 +40,8 @@ npm run desktop:dist     # 生成安装包（Windows: NSIS，macOS: dmg）
 
 | 类型 | 谁驱动循环 | 配置 `type` | 覆盖 |
 |---|---|---|---|
-| 裸模型 | harness 自己（有护栏、审批、上下文压缩、逐步 trace） | `openai-compat` / `anthropic` | OpenAI、Codex 系列模型、DeepSeek、通义、Kimi、智谱、Ollama、各类中转、Claude |
-| 外部 Agent | 外部 Agent 自己（harness 只做委托、超时、中断、进度观测） | `cli` / `cursor-sdk` | Codex CLI、Claude Code、Cursor Agent CLI、`@cursor/sdk` |
+| 裸模型 | harness 自己（有护栏、审批、上下文压缩、逐步 trace） | `openai-compat` / `anthropic` / `google` | OpenAI、Codex 系列模型、DeepSeek、通义、Kimi、智谱、Ollama、各类中转、Claude、Google Gemini（`@google/genai` SDK） |
+| 外部 Agent | 外部 Agent 自己（harness 只做委托、超时、中断、进度观测） | `cli` / `cursor-sdk` / `google-antigravity` | Codex CLI、Claude Code、Cursor Agent CLI、`@cursor/sdk`、Antigravity CLI（`agy`）、Google Antigravity 托管 Agent（`@google/genai` Interactions API） |
 
 > 外部 Agent 用自己的文件/终端工具，不受 harness 路径沙箱约束；harness 只能限制它的工作目录、时长和触发入口。
 
@@ -131,5 +131,6 @@ npm run harness -- eval evals/ --provider deepseek,claude --judge claude   # 多
 
 - 飞书已支持 lark-cli 长连接（免公网）；钉钉目前只有 **HTTP 回调** 模式（需公网地址），本机未发现钉钉 CLI，装好后可仿照 `channels/lark-cli.ts` 接入。
 - 外部 Agent（Codex / Cursor 等）暂无跨消息的会话记忆，只会把最近 6 条历史拼进提示词。
-- Cursor CLI / Codex CLI 的命令行参数是按公开用法写的预设，版本变化后可在 `providers.*.args` 覆盖。
+- Cursor CLI / Codex CLI / Antigravity CLI（`agy`）的命令行参数是按公开用法写的预设，版本变化后可在 `providers.*.args` 覆盖。
+- Google Antigravity 托管 Agent（`google-antigravity`）在 Google 云端 Linux 沙箱里执行，看不到本机工作区；要改本机仓库请用 `google`（Gemini 模型走 harness 本地工具）或 `cli` + `antigravity` 预设（本机 `agy`）。
 - 桌面端（Electron）尚未开始：`Runtime` 已和 UI 解耦，接 IPC 即可。

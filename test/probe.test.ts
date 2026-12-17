@@ -1,7 +1,7 @@
 import http from "node:http";
 import type { AddressInfo } from "node:net";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { probeKey } from "../src/models/probe";
+import { opencodePlanNote, probeKey } from "../src/models/probe";
 
 let server: http.Server;
 let base: string;
@@ -100,5 +100,25 @@ describe("probeKey", () => {
     expect((await probeKey({ type: "openai-compat", apiKey: "x" })).error).toContain("Base URL");
     expect((await probeKey({ type: "cli" })).ok).toBe(false);
     expect((await probeKey({ type: "cursor-sdk", apiKey: "" })).error).toContain("API Key");
+  });
+});
+
+describe("OpenCode 套餐说明", () => {
+  const withGo = { opencode: { models: { a: {}, b: {} } }, "opencode-go": { models: { "deepseek-v4.1-flash": {}, glm: {} } } };
+  it("订了 Go、当前是按量 Zen：提醒改成 Go 地址（不然余额为 0 会 402）", () => {
+    const n = opencodePlanNote(withGo, "https://opencode.ai/zen/v1");
+    expect(n).toContain("已订阅 OpenCode Go");
+    expect(n).toContain("2 个 Go 模型");
+    expect(n).toContain("https://opencode.ai/zen/go/v1");
+    expect(n).toContain("402");
+  });
+  it("订了 Go、用的就是 Go 地址：只说明套餐", () => {
+    const n = opencodePlanNote(withGo, "https://opencode.ai/zen/go/v1");
+    expect(n).toContain("已订阅 OpenCode Go");
+    expect(n).not.toContain("402");
+  });
+  it("没订 Go / 拿不到 Console 列表：不加说明", () => {
+    expect(opencodePlanNote({ opencode: { models: {} } }, "https://opencode.ai/zen/v1")).toBeUndefined();
+    expect(opencodePlanNote(null, "https://opencode.ai/zen/v1")).toBeUndefined();
   });
 });

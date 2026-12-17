@@ -38,11 +38,6 @@ export interface RunOptions {
   sessionKey?: string;
   /** 开全新上下文（不续接旧 Agent） */
   freshSession?: boolean;
-  /**
-   * 探索预算（工具调用次数上限）。
-   * 外部 Agent（Cursor）与本地模型 loop 都会用：到数就收尾写结论，避免只读步骤空转到超时。
-   */
-  toolBudget?: number;
 }
 
 /** 统一入口：按 provider 类型走"自驱 loop"或"委托外部 Agent" */
@@ -82,13 +77,10 @@ export async function runAgent(
   const approve = opts.approve ?? denyAll;
   const context = opts.context ?? new ContextManager({ maxTokens: 48000 }, emit);
   const maxSteps = opts.maxSteps ?? 20;
-  /** 0（或负数）= 不限步数：靠超时、中断、探索预算和下面的「重复调用」检测收尾 */
+  /** 0（或负数）= 不限步数：靠超时、中断和下面的「重复调用」检测收尾 */
   const unlimited = maxSteps <= 0;
-  const budget = opts.toolBudget && opts.toolBudget > 0 ? opts.toolBudget : 0;
   const callCounts = new Map<string, number>();
   let looping: { name: string; n: number } | undefined;
-  let budgetHit = false;
-  let usedTools = 0;
   const byName = new Map(tools.map(t => [t.name, t]));
   // 动态挂载：模型自己调 load_tools 把本轮没挂上的插件 / MCP 工具挂进来，下一步就能直接调
   const addTools = (list: Tool[]) => {
@@ -151,14 +143,6 @@ export async function runAgent(
       | { id: string; kind: "run"; tool: Tool; args: any };
     const planned: Planned[] = [];
     for (const call of toolCalls!) {
-      // 问人 / 登记下一步不计入探索预算、也不受预算封顶：它们不是「探索」，预算用完也得能停下来问、能交接
-      const free = BUDGET_FREE_TOOLS.has(call.name);
-      if (budget && usedTools >= budget && !free) {
-        budgetHit = true;
-        planned.push({ id: call.id, kind: "immediate", output: "探索预算已用完，本工具未执行。请直接基于已有信息写结论 / 产物。" });
-        continue;
-      }
-      if (!free) usedTools++;
       // 同一个工具、同样的参数反复调：多半是卡在循环里（不限步数时尤其要防着，不然要空转到超时）
       let key = call.name;
       try {
@@ -230,22 +214,15 @@ export async function runAgent(
         emit({ type: "tool_result", step, name: p.tool.name, output, ms: elapsed.get(p.id) ?? 0, id: p.id });
       }
       messages.push({ role: "tool", toolCallId: p.id, content: output.length > context.maxToolOutput + 400 ? truncate(output, context.maxToolOutput) : output });
-      if (budget && usedTools >= budget) budgetHit = true;
-    }
-    if (budgetHit) {
-      emit({ type: "agent_progress", line: `已调用 ${usedTools} 次工具，到本步的探索上限，让它直接写结论…`, kind: "status" });
-      break;
     }
     if (looping) break;
   }
-  // 步数 / 预算用完，或卡在重复调用：再让模型（不算一步、不许再调工具）把结论说清楚
+  // 步数用完，或卡在重复调用：再让模型（不算一步、不许再调工具）用几句话收尾
   let summary = "";
   if (!signal.aborted) {
     const hintText = looping
-      ? WRAP_UP.replace("步数已用完", "你在重复同样的调用")
-      : budgetHit
-        ? BUDGET_WRAP_UP
-        : WRAP_UP;
+      ? "【你在重复同样的调用，先停一下】不要再调用任何工具，直接用几句话说明：已完成什么 / 卡在哪一步 / 下一步怎么做；不要贴大段代码或复盘过程。用户回复「继续」你再接着做。"
+      : WRAP_UP;
     const hint: Msg = { role: "user", content: hintText };
     messages.push(hint);
     try {
@@ -278,26 +255,16 @@ export async function runAgent(
     }
     // 收尾提示只用于这一轮，不进历史（finish 还会统一滤一遍）：不然存进会话后，后面每轮模型都以为自己没工具
   }
-  // 探索预算到了且写出了结论：按正常完成交给 UI（产物能进左侧），别显示成「出错」
-  if (budgetHit && summary) return finish("final", summary);
   return finish(
     "max_steps",
     summary,
-    looping
-      ? `同一个调用（${looping.name}，参数相同）已重复 ${looping.n} 次，像是卡在循环里，已停止`
-      : budgetHit
-        ? `已调用 ${usedTools} 次工具，到探索上限`
-        : `超过最大步数 ${maxSteps}`,
+    looping ? `同一个调用（${looping.name}，参数相同）已重复 ${looping.n} 次，像是卡在循环里，已停止` : `超过最大步数 ${maxSteps}`,
   );
 }
 
-/** 不计入探索预算、且预算用完仍可调用的工具：问人（ask_user）与登记自动推进（advance_next） */
-const BUDGET_FREE_TOOLS = new Set(["ask_user", "advance_next"]);
 /** 同一个工具 + 同样参数累计调这么多次，就当卡在循环里 */
 const REPEAT_LIMIT = 15;
-const WRAP_UP = "【步数已用完】这次不能再调用任何工具了。请直接用文字回复（简明扼要，别贴大段代码 / 原文）：1) 已经完成了什么、查到了什么（给出具体结论 / 文件 / 数据）；2) 还有什么没做完、卡在哪；3) 建议下一步怎么做。用户回复「继续」你就接着做。";
-const BUDGET_WRAP_UP =
-  "【探索预算已用完】这次不能再调用任何工具了。请基于已经查到的信息直接写出完整结论 / 产物（简明扼要，别贴大段代码 / 原文，一般不超过 400 字）；缺的信息写进「待确认」，不要再说还要再查。";
+const WRAP_UP = "【这一轮先停在这里】不要再调用任何工具，直接用几句话说明：已完成什么 / 结果是什么，没做完的写还差哪一步（没有就不写）；不要贴大段代码或复盘过程。用户回复「继续」你再接着做。";
 
 /** 委托给自带 loop 的外部 Agent。工具由外部 Agent 自己管，harness 提供观测、超时与中断 */
 export async function runDelegate(
@@ -368,7 +335,6 @@ export async function runDelegate(
     const running = backend.run({
       prompt,
       ...(opts.sessionKey ? { sessionKey: opts.sessionKey, resumePrompt, ...(opts.freshSession ? { freshSession: true } : {}) } : {}),
-      ...(opts.toolBudget ? { toolBudget: opts.toolBudget } : {}),
       ...(opts.ask ? { ask: opts.ask } : {}),
       ...(opts.hostTools ? { hostTools: opts.hostTools } : {}),
       images: opts.images,

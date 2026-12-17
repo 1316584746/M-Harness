@@ -38,6 +38,30 @@ const rules: Array<{ test: RegExp; make: (raw: string) => Omit<RunErrorInfo, "ra
     }),
   },
   {
+    test: /GoUsageLimitError|OpenCode Go usage limit reached/i,
+    make: raw => ({
+      title: "OpenCode Go 套餐额度用完了",
+      detail: raw.match(/\((weekly|5-hour|monthly|daily)[^)]*\)/i)?.[0],
+      hints: [
+        "等额度重置后再用：5 小时窗口 / 每周一 UTC / 每月账单周期",
+        "到 https://opencode.ai/console 的 Go 页面打开 Use balance（余额兜底）或升级 Go Plus",
+        "也可以先换 DeepSeek / 智谱等其它提供方",
+      ],
+    }),
+  },
+  {
+    test: /billed from your balance|not your Go subscription|Switch to an OpenCode Go model/i,
+    make: () => ({
+      title: "OpenCode：余额为 0，当前地址按量计费",
+      detail: "这个 Key 所在的工作区有 Go 订阅，但当前 Base URL 是 Zen 按量地址（https://opencode.ai/zen/v1），请求从余额扣费，余额为空所以 402。",
+      hints: [
+        "到「设置 → 模型 → opencode」把 Base URL 改成 https://opencode.ai/zen/go/v1（Go 专用；官方文档的 https://opencode.ai/inference/go/openai/v1 也会自动规整）",
+        "点「刷新」重新加载 Go 模型列表，选一个 Go 模型（如 deepseek-v4.1-flash），再点「测试调用」",
+        "或者去 https://opencode.ai/console 充值余额，继续用按量计费",
+      ],
+    }),
+  },
+  {
     test: /free usage limit|opencode\.ai\/go|subscribe to opencode go/i,
     make: () => ({
       title: "OpenCode 免费额度用完了",

@@ -7,7 +7,7 @@ export interface ProviderInfo {
   desc: string;
   kind: "model" | "agent";
   /** 提供方类型：用来判断支不支持对话级「思考快慢」（openai-compat / cursor-sdk 才有 effort 档位） */
-  type?: "openai-compat" | "anthropic" | "cli" | "cursor-sdk";
+  type?: "openai-compat" | "anthropic" | "google" | "google-antigravity" | "cli" | "cursor-sdk";
   /** 配置里的默认模型名（cli 没有） */
   model?: string;
   /** 创建失败的原因（如缺 Key），为空表示可用 */
@@ -28,7 +28,7 @@ export interface ModelTestDTO {
   ok: boolean;
   error?: string;
   /** 实际使用的协议和地址（和填的不一样时，据此纠正配置） */
-  type?: "openai-compat" | "anthropic";
+  type?: "openai-compat" | "anthropic" | "google" | "google-antigravity";
   baseURL?: string;
   notes?: string[];
   ms?: number;
@@ -393,8 +393,6 @@ export interface RunRequest {
   sessionKey?: string;
   /** 这一轮开全新上下文，不续接 */
   fresh?: boolean;
-  /** 探索预算（只读步骤用）：外部 Agent 工具调用达到这个数就让它直接写结论 */
-  toolBudget?: number;
   /** 不给外部 Agent 挂插件工具（任务里的内置步骤用不到，挂着只会拖慢每一步） */
   noPlugins?: boolean;
   /** 插件工具按需挂载用：用户这一轮和前两轮说的话（不含系统拼上去的前言）；话里没提到的插件这一轮不挂 */

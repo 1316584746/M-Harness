@@ -11,11 +11,13 @@ import { accountLabel } from "../../../../../src/tools/provider-account-meta";
 const TYPE_LABEL: Record<string, string> = {
   "openai-compat": "OpenAI 兼容",
   anthropic: "Anthropic",
+  google: "Google Gemini",
+  "google-antigravity": "Google Antigravity",
   "cursor-sdk": "Cursor SDK",
   cli: "命令行 Agent",
 };
-const PRESETS = ["codex", "cursor-cli", "claude-code"];
-const HAS_KEY = new Set(["openai-compat", "anthropic", "cursor-sdk"]);
+const PRESETS = ["codex", "cursor-cli", "claude-code", "antigravity"];
+const HAS_KEY = new Set(["openai-compat", "anthropic", "cursor-sdk", "google", "google-antigravity"]);
 interface Draft {
   apiKey: string;
   baseURL: string;
@@ -26,6 +28,8 @@ interface Draft {
   effort: string;
   /** Cursor：快速模式（空 = 模型默认，"1" 开，"0" 关） */
   fast: string;
+  /** Google Antigravity：单次任务 token 上限（空 = 不限制） */
+  maxTotalTokens: string;
 }
 
 const fastOf = (v: unknown) => (v === true ? "1" : v === false ? "0" : "");
@@ -270,7 +274,16 @@ export function ProviderCard({
 }) {
   const type: string = conf.type;
   const envVar = envVarFor(name, conf.apiKey);
-  const initial: Draft = { apiKey: "", baseURL: conf.baseURL ?? "", model: conf.model ?? "", preset: conf.preset ?? "", command: conf.command ?? "", effort: conf.effort ?? "", fast: fastOf(conf.fast) };
+  const initial: Draft = {
+    apiKey: "",
+    baseURL: conf.baseURL ?? "",
+    model: conf.model ?? "",
+    preset: conf.preset ?? "",
+    command: conf.command ?? "",
+    effort: conf.effort ?? "",
+    fast: fastOf(conf.fast),
+    maxTotalTokens: conf.maxTotalTokens ? String(conf.maxTotalTokens) : "",
+  };
   const [orig, setOrig] = useState<Draft>(initial);
   const [d, setD] = useState<Draft>(initial);
   const probe = useKeyProbe(type, d.baseURL, d.apiKey);
@@ -295,9 +308,17 @@ export function ProviderCard({
   }, [type, envVar, conf.apiKey]);
 
   // 外部配置变化（如在「配置文件」里手改）时同步
-  const sig = JSON.stringify([conf.baseURL, conf.model, conf.preset, conf.command, conf.effort, conf.fast]);
+  const sig = JSON.stringify([conf.baseURL, conf.model, conf.preset, conf.command, conf.effort, conf.fast, conf.maxTotalTokens]);
   useEffect(() => {
-    const synced = { baseURL: conf.baseURL ?? "", model: conf.model ?? "", preset: conf.preset ?? "", command: conf.command ?? "", effort: conf.effort ?? "", fast: fastOf(conf.fast) };
+    const synced = {
+      baseURL: conf.baseURL ?? "",
+      model: conf.model ?? "",
+      preset: conf.preset ?? "",
+      command: conf.command ?? "",
+      effort: conf.effort ?? "",
+      fast: fastOf(conf.fast),
+      maxTotalTokens: conf.maxTotalTokens ? String(conf.maxTotalTokens) : "",
+    };
     setOrig(o => ({ ...o, ...synced }));
     setD(x => ({ ...x, ...synced }));
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -311,7 +332,8 @@ export function ProviderCard({
   };
 
   const req = useRequired();
-  const modelRequired = type === "openai-compat" || type === "anthropic";
+  const modelRequired = type === "openai-compat" || type === "anthropic" || type === "google" || type === "google-antigravity";
+  const isGoogle = type === "google" || type === "google-antigravity";
   // 类型和地址对不上（选了 OpenAI 兼容却填了 …/anthropic）：运行时按地址判断协议，这里显示真实协议，保存时一并纠正
   const real = type === "openai-compat" || type === "anthropic" ? normalizeEndpoint(type, d.baseURL) : { type, baseURL: d.baseURL, notes: [] as string[] };
   const [testing, setTesting] = useState(false);
@@ -348,6 +370,11 @@ export function ProviderCard({
         if (n.baseURL) p.baseURL = n.baseURL;
         else if (n.type === "anthropic") delete p.baseURL;
       }
+      if (isGoogle) {
+        const b = d.baseURL.trim();
+        if (b) p.baseURL = b;
+        else delete p.baseURL;
+      }
       if (type !== "cli") {
         if (d.model) p.model = d.model;
         else if (type === "cursor-sdk") delete p.model;
@@ -360,6 +387,11 @@ export function ProviderCard({
         // 思考强度（Thinking）：openai-compat 走 reasoning_effort；不填 = 模型默认
         if (d.effort) p.effort = d.effort;
         else delete p.effort;
+      }
+      if (type === "google-antigravity") {
+        const n = Number(d.maxTotalTokens.trim());
+        if (d.maxTotalTokens.trim() && Number.isFinite(n) && n > 0) p.maxTotalTokens = Math.round(n);
+        else delete p.maxTotalTokens;
       }
       if (type === "cli") {
         if (d.preset) p.preset = d.preset;
@@ -408,30 +440,69 @@ export function ProviderCard({
         </Field>
       )}
 
-      {(type === "openai-compat" || type === "anthropic") && (
+      {(type === "openai-compat" || type === "anthropic" || isGoogle) && (
         <Field
           label="Base URL"
           required={type === "openai-compat"}
           hint={
             type === "anthropic"
               ? "留空使用官方地址"
-              : "OpenCode 用 Zen（/zen/v1），不要用 /inference/openai"
+              : type === "google"
+                ? "留空用官方 https://generativelanguage.googleapis.com；代理 / 中转填根地址（不要带 /v1beta）"
+                : type === "google-antigravity"
+                  ? "留空用官方 https://generativelanguage.googleapis.com（Gemini API Key，走官方 @google/genai 的 Interactions API）；在 Google 云端沙箱里跑，看不到本机工作区；改本机仓库用 Google Gemini 模型或 Antigravity CLI"
+                  : "OpenCode：按量计费用 Zen（https://opencode.ai/zen/v1）；订了 Go 用 Go 地址（https://opencode.ai/zen/go/v1，粘贴官方的 …/inference/go/openai/v1 会自动规整）。两者不能混，混了会 402 余额不足 / 429 套餐额度"
           }
         >
           <input
             className={req.cls("baseURL", "input mono")}
             data-req="baseURL"
             value={d.baseURL}
-            placeholder={type === "anthropic" ? "https://api.anthropic.com" : "https://opencode.ai/zen/v1"}
+            placeholder={
+              type === "anthropic" ? "https://api.anthropic.com" : isGoogle ? "https://generativelanguage.googleapis.com" : "https://opencode.ai/zen/v1"
+            }
             onChange={e => set("baseURL", e.target.value)}
           />
         </Field>
       )}
 
       {type !== "cli" && (
-        <Field label="默认模型" required={modelRequired}>
-          <ModelPicker value={d.model} onChange={v => set("model", v)} probe={probe} placeholder={type === "cursor-sdk" ? "composer-2.5" : "模型名称"} listId={name} reqKey="model" invalid={req.bad.includes("model")} />
+        <Field
+          label="默认模型"
+          required={modelRequired}
+          hint={
+            type === "google-antigravity"
+              ? "Antigravity Agent 底层模型：gemini-4-hydrogen（默认）/ gemini-4-carbon / gemini-4-neon / gemini-3.8-flash / gemini-3.6-flash / gemini-3.5-flash-lite"
+              : undefined
+          }
+        >
+          <ModelPicker
+            value={d.model}
+            onChange={v => set("model", v)}
+            probe={probe}
+            placeholder={type === "cursor-sdk" ? "composer-2.5" : type === "google-antigravity" ? "gemini-4-hydrogen" : "模型名称"}
+            listId={name}
+            reqKey="model"
+            invalid={req.bad.includes("model")}
+          />
         </Field>
+      )}
+
+      {type === "google-antigravity" && (
+        <>
+          <Field
+            label="Token 上限（可选）"
+            hint="单次任务最多消耗多少 token（输入+输出+思考），超了返回 incomplete；留空不限制。Antigravity 是自主 Agent，不设上限时单个任务可能消耗几十万 token。"
+          >
+            <input
+              className="input mono"
+              data-testid={`ag-budget-${name}`}
+              value={d.maxTotalTokens}
+              placeholder="如 100000（留空不限制）"
+              onChange={e => set("maxTotalTokens", e.target.value)}
+            />
+          </Field>
+        </>
       )}
 
       {type === "openai-compat" && (
@@ -469,7 +540,14 @@ export function ProviderCard({
 
       {type === "cli" && (
         <>
-          <Field label="预设">
+          <Field
+            label="预设"
+            hint={
+              d.preset === "antigravity"
+                ? "Google Antigravity CLI：先装好 agy（Windows：irm https://antigravity.google/cli/install.ps1 | iex）并在终端运行一次 `agy` 登录；无头模式 `agy -p` 用本机工作区和文件"
+                : undefined
+            }
+          >
             <select className="input" value={d.preset} onChange={e => set("preset", e.target.value)}>
               <option value="">自定义命令</option>
               {PRESETS.map(p => (
@@ -489,7 +567,13 @@ export function ProviderCard({
       {msg && <div className={msg.ok ? "inline-ok" : "inline-warn"}>{msg.text}</div>}
       <div className="pcard-actions">
         {HAS_KEY.has(type) && type !== "cursor-sdk" && (
-          <button className="btn sm" data-testid={`provider-test-${name}`} disabled={testing || busy || !d.apiKey || !d.model} onClick={test} title="真发一次很小的对话请求，验证地址、Key、模型名都对得上">
+          <button
+            className="btn sm"
+            data-testid={`provider-test-${name}`}
+            disabled={testing || busy || !d.apiKey || !d.model}
+            onClick={test}
+            title={type === "google-antigravity" ? "校验 Gemini API Key / 地址（不跑云端 agent、不消耗 agent 额度）" : "真发一次很小的对话请求，验证地址、Key、模型名都对得上"}
+          >
             {testing ? "测试中…" : "测试调用"}
           </button>
         )}
@@ -527,6 +611,7 @@ export function AddProvider({
   const [force, setForce] = useState(false);
   const [testing, setTesting] = useState(false);
   const [note, setNote] = useState("");
+  const [maxTotalTokens, setMaxTotalTokens] = useState("");
   const probe = useKeyProbe(type, baseURL, key);
   const req = useRequired();
   // Key / 模型 / 类型一改，上一次的测试结论作废
@@ -538,7 +623,7 @@ export function AddProvider({
     req.clear("baseURL");
     setErr("");
     setForce(false);
-    if (type === "cli") return;
+    if (type === "cli" || type === "google" || type === "google-antigravity") return;
     const n = normalizeEndpoint(type, v);
     if (n.type !== type) {
       setType(n.type);
@@ -557,10 +642,10 @@ export function AddProvider({
     if (names.includes(name)) return setErr("已存在同名提供方");
     if (type !== "cli" && !model) return setErr("请填写默认模型");
     if (type === "openai-compat" && !baseURL) return setErr("请填写 Base URL");
-    // 按地址纠正类型、去掉粘贴时多带的接口路径
-    const ep = type === "cli" ? null : normalizeEndpoint(type, baseURL);
+    // 按地址纠正类型、去掉粘贴时多带的接口路径（仅 OpenAI 兼容 / Anthropic）
+    const ep = type === "openai-compat" || type === "anthropic" ? normalizeEndpoint(type, baseURL) : null;
     const realType = ep ? ep.type : type;
-    const realBase = ep ? ep.baseURL : baseURL;
+    const realBase = (ep ? ep.baseURL : baseURL).trim();
     if (type !== "cli" && key.trim() && !force) {
       setTesting(true);
       setErr("");
@@ -580,7 +665,16 @@ export function AddProvider({
       c.providers ??= {};
       if (type === "cli") c.providers[name] = { type, preset: "codex", timeoutSec: 900 };
       else if (realType === "anthropic") c.providers[name] = { type: "anthropic", apiKey: "${" + envVar + "}", model, ...(realBase ? { baseURL: realBase } : {}) };
-      else c.providers[name] = { type: realType, apiKey: "${" + envVar + "}", baseURL: realBase, model };
+      else {
+        const budget = Number(maxTotalTokens.trim());
+        c.providers[name] = {
+          type: realType,
+          apiKey: "${" + envVar + "}",
+          ...(realBase ? { baseURL: realBase } : {}),
+          model,
+          ...(type === "google-antigravity" && maxTotalTokens.trim() && Number.isFinite(budget) && budget > 0 ? { maxTotalTokens: Math.round(budget) } : {}),
+        };
+      }
     });
     if (!r.ok) return setErr(r.error ?? "添加失败");
     onAdded(name);
@@ -596,24 +690,50 @@ export function AddProvider({
           <input className={req.cls("name")} data-req="name" value={name} placeholder="如 qwen、my-gpt" onChange={e => (setName(e.target.value), req.clear("name"), setErr(""))} />
         </Field>
         <Field label="类型">
-          <select className="input" value={type} onChange={e => (setType(e.target.value), setNote(""), setForce(false))}>
+          <select
+            className="input"
+            value={type}
+            onChange={e => {
+              const t = e.target.value;
+              setType(t);
+              setNote("");
+              setForce(false);
+              if (t === "google-antigravity" && !model) setModel("gemini-4-hydrogen");
+            }}
+          >
             <option value="openai-compat">OpenAI 兼容（DeepSeek、Qwen、Kimi、vLLM 等）</option>
             <option value="anthropic">Anthropic</option>
-            <option value="cli">命令行 Agent（Codex / Claude Code / Cursor CLI）</option>
+            <option value="google">Google Gemini（官方 @google/genai SDK）</option>
+            <option value="google-antigravity">Google Antigravity Agent（官方 @google/genai SDK · 云端沙箱）</option>
+            <option value="cli">命令行 Agent（Codex / Claude Code / Cursor CLI / Antigravity CLI）</option>
           </select>
         </Field>
       </div>
-      {(type === "openai-compat" || type === "anthropic") && (
+      {(type === "openai-compat" || type === "anthropic" || type === "google" || type === "google-antigravity") && (
         <Field
           label="Base URL"
           required={type === "openai-compat"}
-          hint={type === "anthropic" ? "留空使用官方地址；填 …/anthropic 结尾的兼容地址也行" : "OpenCode 用 Zen（/zen/v1），不要用 /inference/openai"}
+          hint={
+            type === "anthropic"
+              ? "留空使用官方地址；填 …/anthropic 结尾的兼容地址也行"
+              : type === "google"
+                ? "留空用官方 https://generativelanguage.googleapis.com；代理 / 中转填根地址（不要带 /v1beta）"
+                : type === "google-antigravity"
+                  ? "留空用官方 https://generativelanguage.googleapis.com（Gemini API Key）；在 Google 云端沙箱里跑，不读写本机文件"
+                  : "OpenCode：按量计费用 Zen（https://opencode.ai/zen/v1）；订了 Go 用 Go 地址（https://opencode.ai/zen/go/v1，粘贴官方的 …/inference/go/openai/v1 会自动规整）"
+          }
         >
           <input
             className={req.cls("baseURL", "input mono")}
             data-req="baseURL"
             value={baseURL}
-            placeholder={type === "anthropic" ? "https://api.anthropic.com" : "https://opencode.ai/zen/v1"}
+            placeholder={
+              type === "anthropic"
+                ? "https://api.anthropic.com"
+                : type === "google" || type === "google-antigravity"
+                  ? "https://generativelanguage.googleapis.com"
+                  : "https://opencode.ai/zen/v1"
+            }
             onChange={e => onBase(e.target.value)}
           />
           {note && <div className="field-hint">{note}，类型已自动切换</div>}
@@ -625,9 +745,18 @@ export function AddProvider({
             <KeyInput value={key} onChange={setKey} />
             <KeyInfo probe={probe} />
           </Field>
-          <Field label="默认模型" required>
+          <Field
+            label="默认模型"
+            required
+            hint={type === "google-antigravity" ? "gemini-4-hydrogen（默认）/ gemini-4-carbon / gemini-4-neon / gemini-3.8-flash / gemini-3.6-flash / gemini-3.5-flash-lite" : undefined}
+          >
             <ModelPicker value={model} onChange={v => (setModel(v), req.clear("model"), setErr(""))} probe={probe} listId="add" reqKey="model" invalid={req.bad.includes("model")} />
           </Field>
+          {type === "google-antigravity" && (
+            <Field label="Token 上限（可选）" hint="单次任务最多消耗多少 token；留空不限制（不设上限时单个任务可能消耗几十万 token）">
+              <input className="input mono" value={maxTotalTokens} placeholder="如 100000（留空不限制）" onChange={e => setMaxTotalTokens(e.target.value)} />
+            </Field>
+          )}
         </>
       )}
       {err && <div className="inline-warn">{err}</div>}

@@ -1,4 +1,4 @@
-import { normalizeEndpoint } from "./endpoint";
+import { isOpenCodeGo, normalizeEndpoint } from "./endpoint";
 
 /** 探测 API Key：校验有效性、拉取可用模型列表、尽可能取回 Key 所属账号信息。 */
 
@@ -35,8 +35,49 @@ const TIMEOUT_MS = 12_000;
 
 export async function probeKey(req: ProbeRequest): Promise<ProbeResult> {
   if (req.type === "cursor-sdk") return probeCursor(req.apiKey ?? "", !!req.skipUser);
+  // Antigravity 托管 Agent 用同一把 Gemini API Key，模型列表 / Key 校验走同一个 /v1beta/models
+  if (req.type === "google" || req.type === "google-antigravity") return probeGoogle(req);
   if (req.type === "anthropic" || req.type === "openai-compat") return probeHttp(req);
   return { ok: false, error: "该类型不支持获取模型列表" };
+}
+
+/** Google Gemini：GET /v1beta/models（x-goog-api-key），过滤只支持 generateContent 的模型 */
+async function probeGoogle(raw: ProbeRequest): Promise<ProbeResult> {
+  const key = (raw.apiKey ?? "").trim();
+  if (!key) return { ok: false, error: "请先填写 API Key" };
+  const root = (raw.baseURL ?? "").trim().replace(/\/+$/, "") || "https://generativelanguage.googleapis.com";
+  if (!/^https?:\/\//i.test(root)) return { ok: false, error: "Base URL 必须以 http:// 或 https:// 开头" };
+  const apiBase = /\/v1(beta|alpha)?$/i.test(root) ? root : `${root}/v1beta`;
+  const url = `${apiBase}/models?pageSize=1000`;
+  try {
+    const ac = new AbortController();
+    const timer = setTimeout(() => ac.abort(), TIMEOUT_MS);
+    let res: Response;
+    try {
+      res = await fetch(url, { headers: { "x-goog-api-key": key }, signal: ac.signal });
+    } finally {
+      clearTimeout(timer);
+    }
+    if (res.status === 400 || res.status === 401 || res.status === 403) return { ok: false, error: "API Key 无效或没有权限" };
+    if (res.status === 429) return { ok: false, error: "请求太频繁或额度用完（429）" };
+    if (!res.ok) return { ok: false, error: `服务商返回 HTTP ${res.status}` };
+    const json: any = await res.json().catch(() => null);
+    const rawModels: any[] = Array.isArray(json?.models) ? json.models : [];
+    const models: string[] = [];
+    const labels: Record<string, string> = {};
+    for (const m of rawModels) {
+      const name = String(m?.name ?? "").replace(/^models\//, "");
+      if (!name) continue;
+      const methods = Array.isArray(m?.supportedGenerationMethods) ? m.supportedGenerationMethods.map(String) : [];
+      if (methods.length && !methods.includes("generateContent")) continue;
+      models.push(name);
+      if (typeof m?.displayName === "string" && m.displayName && m.displayName !== name) labels[name] = m.displayName;
+    }
+    if (!models.length) return { ok: false, error: "没有拿到模型列表（这个 Key 可能没开通 Gemini API）" };
+    return { ok: true, models: [...new Set(models)].sort(), labels };
+  } catch (e: any) {
+    return { ok: false, error: e?.name === "AbortError" ? "请求超时" : (e?.message ?? String(e)) };
+  }
 }
 
 async function probeCursor(apiKey: string, skipUser = false): Promise<ProbeResult> {
@@ -182,10 +223,34 @@ async function timedFetch(url: string, headers: Record<string, string>): Promise
   }
 }
 
+/**
+ * 从 Console 模型列表（/console/api/v1/models）里读出 OpenCode 套餐信息：
+ * 回应里带 opencode-go 就说明这个 Key 的工作区订了 Go；当前地址不是 Go 地址时提醒切过去（不然按量扣余额，余额 0 就 402）。
+ */
+export function opencodePlanNote(consoleModels: any, baseURL: string): string | undefined {
+  if (!consoleModels || typeof consoleModels !== "object" || Array.isArray(consoleModels)) return undefined;
+  const go = (consoleModels as any)["opencode-go"];
+  if (!go || typeof go !== "object") return undefined;
+  const goCount = go.models && typeof go.models === "object" ? Object.keys(go.models).length : 0;
+  const count = goCount ? `（${goCount} 个 Go 模型）` : "";
+  if (isOpenCodeGo(baseURL)) return `Key 有效 · 已订阅 OpenCode Go${count}`;
+  return `Key 有效 · 已订阅 OpenCode Go${count}。当前 Base URL 是按量计费的 Zen 地址，余额为 0 时会 402；要用 Go 套餐请把 Base URL 改成 https://opencode.ai/zen/go/v1`;
+}
+
 /** 通用的 OpenAI 兼容接口没有"查账号"的标准端点：能查到余额的服务商就带上余额，否则只说明 Key 有效。 */
 async function accountInfo(req: ProbeRequest, base: string, headers: Record<string, string>): Promise<KeyUser> {
   try {
     const host = new URL(base).hostname;
+    if (/(^|\.)opencode\.ai$/i.test(host)) {
+      const key = (req.apiKey ?? "").trim();
+      if (key) {
+        const r = await timedFetch("https://opencode.ai/console/api/v1/models", { authorization: `Bearer ${key}` });
+        if (r.ok) {
+          const note = opencodePlanNote(await r.json().catch(() => null), base);
+          if (note) return { note };
+        }
+      }
+    }
     if (/(^|\.)deepseek\.com$/i.test(host)) {
       const r = await timedFetch(new URL("/user/balance", base).toString(), headers);
       if (r.ok) {

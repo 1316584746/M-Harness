@@ -4,6 +4,8 @@ import { z } from "zod";
 import { anthropic } from "./models/anthropic";
 import { cliAgent, CLI_PRESETS } from "./models/cli-agent";
 import { cursorSdk } from "./models/cursor-sdk";
+import { google } from "./models/google";
+import { googleAntigravity } from "./models/google-antigravity";
 import { normalizeEndpoint } from "./models/endpoint";
 import { openaiCompat } from "./models/openai-compat";
 import type { Provider } from "./core/types";
@@ -28,11 +30,32 @@ const ProviderCfg = z.discriminatedUnion("type", [
   }),
   z.object({
     type: z.literal("cli"),
-    preset: z.enum(["codex", "cursor-cli", "claude-code"]).optional(),
+    preset: z.enum(["codex", "cursor-cli", "claude-code", "antigravity"]).optional(),
     command: z.string().optional(),
     args: z.array(z.string()).optional(),
     promptVia: z.enum(["arg", "stdin", "file"]).optional(),
     timeoutSec: z.number().optional(),
+  }),
+  z.object({
+    type: z.literal("google"),
+    apiKey: z.string().default(""),
+    model: z.string(),
+    /** 可选：自定义 Gemini API 根地址（代理 / 中转），不填用官方 https://generativelanguage.googleapis.com */
+    baseURL: z.string().optional(),
+    temperature: z.number().optional(),
+    maxTokens: z.number().optional(),
+  }),
+  z.object({
+    type: z.literal("google-antigravity"),
+    apiKey: z.string().default(""),
+    /** 底层 Gemini 模型：不填用 gemini-4-hydrogen */
+    model: z.string().default("gemini-4-hydrogen"),
+    /** 可选：自定义 Gemini API 根地址（代理 / 中转） */
+    baseURL: z.string().optional(),
+    /** 可选：单次任务 token 上限（agent_config.max_total_tokens）；不填不限制 */
+    maxTotalTokens: z.number().optional(),
+    /** 可选：Antigravity agent 名；不填用 antigravity-preview-09-2026 */
+    agent: z.string().optional(),
   }),
   z.object({
     type: z.literal("cursor-sdk"),
@@ -93,7 +116,7 @@ export const ConfigSchema = z.object({
   traceDir: z.string().default(".traces"),
   system: z
     .string()
-    .default("你是一个可靠的助手，可以使用工具完成任务。回答使用中文，简洁准确；不确定时先说明，不要编造。"),
+    .default("你是一个可靠的助手，可以使用工具完成任务。回答使用中文，简洁准确；能查就查、能定就定，别编造。"),
   /** 规则：自定义的长期指令，每次运行都拼进 system prompt；项目里的 AGENTS.md / .cursor/rules 也会自动读取 */
   rules: z
     .object({
@@ -388,6 +411,10 @@ export class ProviderRegistry {
         return `OpenAI 兼容 · ${c.model} @ ${c.baseURL}`;
       case "anthropic":
         return `Anthropic · ${c.model}`;
+      case "google":
+        return `Google Gemini · ${c.model}${c.baseURL ? ` @ ${c.baseURL}` : ""}`;
+      case "google-antigravity":
+        return `Google Antigravity · ${c.model || "gemini-4-hydrogen"}${c.baseURL ? ` @ ${c.baseURL}` : ""}`;
       case "cli":
         return `CLI Agent · ${c.preset ?? c.command}`;
       case "cursor-sdk":
@@ -406,7 +433,7 @@ export class ProviderRegistry {
     if (hit) return hit;
     const c = this.cfg.providers[name];
     if (!c) throw new Error(this.names().length === 0 ? "还没有配置模型：到「设置 → 模型」里添加一个并填好 Key" : `未知 provider：${name || "（未选择）"}，可用：${this.names().join(", ")}`);
-    let withModel: ProviderConfig = model && (c.type === "openai-compat" || c.type === "anthropic" || c.type === "cursor-sdk") ? { ...c, model } : c;
+    let withModel: ProviderConfig = model && (c.type === "openai-compat" || c.type === "anthropic" || c.type === "cursor-sdk" || c.type === "google" || c.type === "google-antigravity") ? { ...c, model } : c;
     if (effort && (withModel.type === "openai-compat" || withModel.type === "cursor-sdk")) withModel = withEffort(withModel, effort);
     const p = buildProvider(name, withModel);
     this.cache.set(k, p);
@@ -417,7 +444,8 @@ export class ProviderRegistry {
   modelOf(name: string): string | undefined {
     const c = this.cfg.providers[name];
     if (!c) return undefined;
-    if (c.type === "openai-compat" || c.type === "anthropic") return c.model;
+    if (c.type === "openai-compat" || c.type === "anthropic" || c.type === "google") return c.model;
+    if (c.type === "google-antigravity") return c.model || "gemini-4-hydrogen";
     if (c.type === "cursor-sdk") return c.model ?? "composer-2.5";
     return undefined;
   }
@@ -458,6 +486,12 @@ export function buildProvider(name: string, c: ProviderConfig): Provider {
     case "anthropic":
       needKey(name, c.apiKey);
       return { kind: "model", id: name, adapter: anthropic({ id: name, ...c }) };
+    case "google":
+      needKey(name, c.apiKey);
+      return { kind: "model", id: name, adapter: google({ id: name, ...c }) };
+    case "google-antigravity":
+      needKey(name, c.apiKey);
+      return { kind: "agent", id: name, backend: googleAntigravity({ id: name, ...c }) };
     case "cli": {
       const preset = c.preset ? CLI_PRESETS[c.preset] : undefined;
       const command = c.command ?? preset?.command;

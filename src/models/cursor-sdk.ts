@@ -216,7 +216,7 @@ export const SUBAGENTS: Record<string, { description: string; prompt: string; mo
 export function cursorSdk(o: CursorSdkOptions): AgentBackend {
   return {
     id: o.id,
-    async run({ prompt, resumePrompt, sessionKey, freshSession, toolBudget, images, cwd, signal, onProgress, ask, hostTools }) {
+    async run({ prompt, resumePrompt, sessionKey, freshSession, images, cwd, signal, onProgress, ask, hostTools }) {
       const pkg = "@cursor/sdk";
       let mod: any;
       try {
@@ -280,19 +280,9 @@ export function cursorSdk(o: CursorSdkOptions): AgentBackend {
         onProgress?.("任务已提交，等待 Cursor 开始处理…", "status");
         try {
           const seen = new Set<string>();
-          const budget = toolBudget && toolBudget > 0 ? toolBudget : 0;
-          const calls = new Set<string>();
-          let cut = false;
-          const consume = async (cur: any, limit: number) => {
+          const consume = async (cur: any) => {
             for await (const m of cur.stream()) {
               for (const [line, kind] of describeMessage(m, seen)) onProgress?.(line, kind);
-              newToolCalls(m, calls);
-              if (limit && !cut && calls.size >= limit) {
-                // 探索预算用完：叫停这一轮，下面让同一个 Agent 直接收尾
-                cut = true;
-                onProgress?.(`已调用 ${calls.size} 次工具，到本步的探索上限，让它直接写结论…`, "status");
-                void cur.cancel?.();
-              }
             }
             return cur.wait();
           };
@@ -326,27 +316,18 @@ export function cursorSdk(o: CursorSdkOptions): AgentBackend {
             let err: unknown;
             let thrown = false;
             try {
-              r = await consume(run, budget);
+              r = await consume(run);
               if (r.status === "error" && isRetryable(r.error?.message)) err = new Error(r.error?.message);
             } catch (e) {
               err = e ?? new Error("未知错误");
               thrown = true;
             }
             if (err === undefined) break;
-            if (signal.aborted || cut || attempt >= RECONNECT_DELAYS.length || !isRetryable(err)) {
+            if (signal.aborted || attempt >= RECONNECT_DELAYS.length || !isRetryable(err)) {
               if (thrown) throw err;
               break; // 不再重试：交给下面按 r.status 报原来的错
             }
             await reconnect();
-          }
-          if (cut && !signal.aborted) {
-            const first = toUsage(r.usage)?.total ?? 0;
-            run = await agent.send(wrapUpPrompt(calls.size));
-            r = await consume(run, 0);
-            if (signal.aborted) throw new Error("已中断");
-            if (r.status !== "finished") throw new Error(r.error?.message ?? `Cursor run ${r.status}`);
-            const second = toUsage(r.usage)?.total ?? 0;
-            return { text: r.result ?? "", usage: first + second ? { input: 0, output: 0, total: first + second } : undefined };
           }
           if (signal.aborted) throw new Error("已中断");
           if (r.status !== "finished") throw new Error(r.error?.message ?? `Cursor run ${r.status}`);
@@ -429,31 +410,6 @@ export function describeMessage(m: any, seen?: Set<string>): Array<[string, "thi
       break;
   }
   return out;
-}
-
-/**
- * 统计流里新出现的工具调用（按 id 去重，同一次调用的 running / completed 只算一次），记进 calls。
- * 返回这条消息新增了几次。
- */
-/** 不计入探索预算的工具：问人、登记下一步（它们不是探索，不能把预算吃掉） */
-const BUDGET_FREE_TOOL_NAMES = new Set(["ask_user", "advance_next"]);
-
-export function newToolCalls(m: any, calls: Set<string>): number {
-  let n = 0;
-  const add = (id: unknown, name?: unknown) => {
-    if (typeof id !== "string" || !id || calls.has(id)) return;
-    if (typeof name === "string" && BUDGET_FREE_TOOL_NAMES.has(name)) return;
-    calls.add(id);
-    n++;
-  };
-  if (m?.type === "tool_call") add(m.call_id, m.name ?? m.tool_name);
-  else if (m?.type === "assistant") for (const b of m.message?.content ?? []) if (b?.type === "tool_use") add(b.id, b.name);
-  return n;
-}
-
-/** 到探索上限后发给同一个 Agent 的收尾指令（它已经记得读过的内容） */
-export function wrapUpPrompt(used: number): string {
-  return `【探索预算已用完】你这一步已经调用了 ${used} 次工具，不能再调用任何工具了。现在只基于已经读到的内容，直接写出这一步完整的产物（按要求的格式）。没查清的细节写进「待确认」，并明说是假设；不要说「我再查一下」。`;
 }
 
 /** Cursor SDK 的 usage 字段各家版本不一致、还可能带上成本 / 窗口等数字：只取明确的 token 字段，别把每个数字都加起来 */

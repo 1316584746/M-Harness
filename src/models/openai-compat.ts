@@ -1,5 +1,6 @@
 import type { ModelAdapter, ModelReply, Msg, ProgressKind, ToolCall, ToolSpec } from "../core/types";
 import { trimReasoning } from "../core/context";
+import { newOpenCodeSession, opencodeHeaders } from "./endpoint";
 import { postJson, postJsonStream, safeParseArgs, streamNotSupported, toJsonSchema } from "./http";
 import { loadImages } from "./images";
 import { assistantFromOpenAIMessage, contentIsReasoningFallback, peelThinkTags } from "./reply-text";
@@ -32,10 +33,12 @@ export { assistantFromOpenAIMessage, textOf } from "./reply-text";
 export function openaiCompat(o: OpenAICompatOptions): ModelAdapter {
   const url = o.baseURL.replace(/\/+$/, "") + "/chat/completions";
   const profile = detectOpenAICompat(o.baseURL, o.model);
+  // OpenCode Go 必须带稳定的 x-opencode-session，否则 400 MissingSessionID；同一适配器复用同一个会话 ID
+  const ocHeaders = opencodeHeaders(o.baseURL, newOpenCodeSession());
   return {
     id: o.id,
     async chat(messages, tools, signal, onProgress): Promise<ModelReply> {
-      const headers = { authorization: `Bearer ${o.apiKey}`, ...o.extraHeaders };
+      const headers = { authorization: `Bearer ${o.apiKey}`, ...ocHeaders, ...o.extraHeaders };
       const body = buildBody(o, messages, tools, profile);
       try {
         return await chatStream(url, headers, body, signal, onProgress);

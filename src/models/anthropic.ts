@@ -1,4 +1,5 @@
 import type { ModelAdapter, ModelReply, Msg, ToolCall } from "../core/types";
+import { newOpenCodeSession, opencodeHeaders } from "./endpoint";
 import { postJson, toJsonSchema } from "./http";
 import { loadImages } from "./images";
 import { assistantFromAnthropicBlocks, contentIsReasoningFallback } from "./reply-text";
@@ -19,6 +20,7 @@ export function anthropic(o: AnthropicOptions): ModelAdapter {
   const base = (o.baseURL ?? "https://api.anthropic.com").replace(/\/+$/, "");
   const official = /^https?:\/\/api\.anthropic\.com$/i.test(base);
   const url = base + "/v1/messages";
+  const ocHeaders = opencodeHeaders(base, newOpenCodeSession());
   return {
     id: o.id,
     async chat(messages, tools, signal): Promise<ModelReply> {
@@ -39,7 +41,7 @@ export function anthropic(o: AnthropicOptions): ModelAdapter {
       const json = await postJson(
         url,
         // 官方只认 x-api-key；各家的 Anthropic 兼容地址（智谱、Kimi、MiniMax…）有的认 x-api-key，有的认 Bearer，两个都带
-        { "x-api-key": o.apiKey, "anthropic-version": "2023-06-01", ...(official ? {} : { authorization: `Bearer ${o.apiKey}` }) },
+        { "x-api-key": o.apiKey, "anthropic-version": "2023-06-01", ...(official ? {} : { authorization: `Bearer ${o.apiKey}` }), ...ocHeaders },
         body,
         signal,
       );

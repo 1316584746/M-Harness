@@ -23,6 +23,8 @@ export const CLI_PRESETS: Record<string, Omit<CliAgentOptions, "id">> = {
   "cursor-cli": { command: "cursor-agent", args: ["-p", "{prompt}"], promptVia: "arg" },
   // Claude Code：`claude -p` 非交互，提示词走 stdin
   "claude-code": { command: "claude", args: ["-p"], promptVia: "stdin" },
+  // Google Antigravity CLI：`agy -p "<prompt>"` 无头模式（需本机装好 agy 并 `agy` 登录过一次）
+  antigravity: { command: "agy", args: ["-p", "{prompt}"], promptVia: "arg" },
 };
 
 /** 把任意 CLI Agent 包装成 AgentBackend：harness 只负责启动、观测、超时、中断 */

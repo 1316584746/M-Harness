@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { AppState, AskRequest, FileChangeDTO, HarnessEvent, Msg } from "../../../shared/api";
 import { api } from "../api";
-import { CHAT_BUDGET, hasNoExploreBudget, isStatusCheck, REVISE_CHAT_BUDGET, skipPluginsFor, STATUS_CHECK_BUDGET, toolBudgetFor } from "./budget";
+import { isStatusCheck, skipPluginsFor } from "./budget";
 import { type PasteRef, pasteBlock } from "./pasteText";
 import { applyQueuedEdit } from "./queueEdit";
 import { groupCatchUp } from "./groupCatchUp";
@@ -286,27 +286,14 @@ export function useChatStore(state: AppState, storageKey = KEY) {
       try {
         // 群里别人 @ 机器人问过、答过的（上次运行之后新记的）：补给模型当背景，追问时接得上
         // 「继续」/ 点续跑：把上一轮做到哪了整理给模型，并带上已写入 history 的工具过程，接着做而不是重开
-        // 推进动作：关插件 + 全量/改稿预算；右侧追问同步产物（revise）：保留插件，但有预算的步骤仍限工具次数
+        // 推进动作：关插件；右侧追问同步产物（revise）：保留插件
         const asAction = !!opts?.step && !opts?.revise;
-        const budgetMode = opts?.revise || opts?.rework ? "revise" : "full";
-        const stepBudget = toolBudgetFor(opts?.step?.id, budgetMode);
-        // 无步骤的自由对话也要有探索上限：否则一句追问就能无限调工具（扫仓库 / 拉 wiki）拖到几分钟
+        // 短确认只给一句速度提示（不限制工具次数；工具调用的次数额度已全部取消）
         const statusCheck = !opts?.step && isStatusCheck(text);
-        const budget =
-          stepBudget ??
-          (!opts?.step
-            ? statusCheck
-              ? STATUS_CHECK_BUDGET
-              : opts?.rework
-                ? REVISE_CHAT_BUDGET
-                : CHAT_BUDGET
-            : opts?.rework && !hasNoExploreBudget(opts?.step?.id)
-              ? REVISE_CHAT_BUDGET
-              : undefined);
         const paceHint = statusCheck
           ? "\n\n【短确认】用户只是在问上一轮是不是改完了。先看对话里已有结论；不够再 git status / diff --stat 一眼。用几句话回答是/否和还剩什么，不要重新实现、不要编译、不要大范围搜索、不要去拉飞书文档/wiki。\n"
           : !opts?.step
-            ? "\n\n【速度】这是对话追问，不是整步重做：优先用已有对话和产物作答；确需查证时少调工具，禁止为了「再确认一遍」去扫全仓或反复拉 wiki / 编译。\n"
+            ? "\n\n【对话·简短】这是对话：直接用已有对话和产物作答，只给结果 / 结论 / 改了什么与验证情况，几条要点或 1~3 句就够；不要写「待确认」「未确定」「假设」「下一步建议」这类清单，也不要复述过程。用户让你加 / 改东西就直接做完再报结果；小细节按合理默认处理，不要摆出来让用户确认。确需查证时别做无谓的重复全仓扫描 / 反复拉 wiki。\n"
             : "";
         const lastRun = lastRunFromTurns(cur?.turns ?? []);
         const cont = opts?.fresh ? undefined : parseContinue(text);
@@ -316,7 +303,7 @@ export function useChatStore(state: AppState, storageKey = KEY) {
             ? continuePrompt(lastRun, "")
             : "";
         const input = groupCatchUp(cur?.turns ?? []) + resumeBlock + paceHint + (runInput ?? text) + pasteBlock(opts?.pastes);
-        r = await api.run({ runKey: key, ...(opts?.groupReq ? { groupReq: opts.groupReq } : { mirror: { title: mirrorTitle, question: text } }), input, images: opts?.images?.length ? opts.images : undefined, provider: prov, history, workspace: ws, model: mdl, effort: eff, disabledTools: off.length ? off : undefined, sessionKey: sid, ...(opts?.fresh ? { fresh: true } : {}), ...(budget ? { toolBudget: budget } : {}), ...(asAction && skipPluginsFor(opts?.step?.id) ? { noPlugins: true } : { pluginTexts: [text, ...(cur?.turns ?? []).filter(t => t.role === "user").slice(-2).reverse().map(t => t.text)] }) });
+        r = await api.run({ runKey: key, ...(opts?.groupReq ? { groupReq: opts.groupReq } : { mirror: { title: mirrorTitle, question: text } }), input, images: opts?.images?.length ? opts.images : undefined, provider: prov, history, workspace: ws, model: mdl, effort: eff, disabledTools: off.length ? off : undefined, sessionKey: sid, ...(opts?.fresh ? { fresh: true } : {}), ...(asAction && skipPluginsFor(opts?.step?.id) ? { noPlugins: true } : { pluginTexts: [text, ...(cur?.turns ?? []).filter(t => t.role === "user").slice(-2).reverse().map(t => t.text)] }) });
       } catch (e: any) {
         // 主进程那边崩了 / 通道断了：不能让这一轮永远停在「运行中」，按失败处理并给出原因
         r = { reason: "error", text: "", error: `和后台的连接出问题了：${e?.message ?? e}`, steps: 0, tokens: 0, messages: history, traceFile: "", runId: "" } as Awaited<ReturnType<typeof api.run>>;
