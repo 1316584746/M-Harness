@@ -17,6 +17,17 @@ describe("Google Gemini（ACP / gemini --acp）", () => {
     expect(withKey.get("g2")).toMatchObject({ kind: "agent" });
   });
 
+  it("配置 env 透传保留且 ${VAR} 在 parseConfig 时展开（走 API Key 登录的接法）", () => {
+    process.env.MH_TEST_GEMINI_KEY = "sk-test";
+    try {
+      const cfg = parseConfig({ providers: { g: { type: "google", model: "gemini-2.5-flash", env: { GEMINI_API_KEY: "${MH_TEST_GEMINI_KEY}" } } } });
+      expect((cfg.providers.g as { env?: Record<string, string> }).env).toEqual({ GEMINI_API_KEY: "sk-test" });
+      expect(new ProviderRegistry(cfg).get("g")).toMatchObject({ kind: "agent" });
+    } finally {
+      delete process.env.MH_TEST_GEMINI_KEY;
+    }
+  });
+
   it("google() 返回 AgentBackend", () => {
     const b = google({ id: "g", model: "gemini-2.5-flash" });
     expect(b.id).toBe("g");

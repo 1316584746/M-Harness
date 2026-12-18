@@ -30,17 +30,17 @@ interface SectionDef {
   keywords?: string;
 }
 const SECTIONS: Array<SectionDef | "divider"> = [
-  { id: "models", label: "模型", icon: "brain", color: "#7c5cff", keywords: "api key 密钥 provider agent cursor deepseek openai claude" },
+  { id: "models", label: "模型", icon: "brain", color: "#7768a6", keywords: "api key 密钥 provider agent cursor deepseek openai claude" },
   { id: "general", label: "偏好", icon: "settings", color: "#8a8f98", keywords: "外观 主题 字体 缩放 工作区 开机 自启动 启动 更新 版本 数据目录 IDE idea cursor vscode 代码跳转" },
-  { id: "safety", label: "安全与限制", icon: "shield", color: "#1fb36b", keywords: "权限 审批 读取 写入 执行 命令 网络" },
-  { id: "repos", label: "代码仓库", icon: "folder", color: "#f59a23", keywords: "git github gitlab gitee token 分支 clone" },
-  { id: "office", label: "办公集成", icon: "chat", color: "#2f7bff", keywords: "飞书 钉钉 lark meegle 消息通道 项目管理" },
-  { id: "connections", label: "连接", icon: "link", color: "#0ea5e9", keywords: "连接 xxljob xxl-job 调度 数据库 mysql postgresql oracle redis 服务器 ssh 终端 terminal 环境 机器 connection" },
+  { id: "safety", label: "安全与限制", icon: "shield", color: "#577d45", keywords: "权限 审批 读取 写入 执行 命令 网络" },
+  { id: "repos", label: "代码仓库", icon: "folder", color: "#c48a3f", keywords: "git github gitlab gitee token 分支 clone" },
+  { id: "office", label: "办公集成", icon: "chat", color: "#52779f", keywords: "飞书 钉钉 lark meegle 消息通道 项目管理" },
+  { id: "connections", label: "连接", icon: "link", color: "#6d93a8", keywords: "连接 xxljob xxl-job 调度 数据库 mysql postgresql oracle redis 服务器 ssh 终端 terminal 环境 机器 connection" },
   "divider",
-  { id: "skills", label: "SKILLS", icon: "flask", color: "#a855f7", keywords: "skill skills SKILL.md 技能" },
-  { id: "mcp", label: "MCP", icon: "plug", color: "#16a6a6", keywords: "mcp server 服务 工具 npx uvx" },
-  { id: "rules", label: "RULES", icon: "file", color: "#6366f1", keywords: "rule rules 提示词 约定 AGENTS" },
-  { id: "actions", label: "ACTIONS", icon: "play", color: "#ec4899", keywords: "action actions 快捷动作 提示词模板" },
+  { id: "skills", label: "SKILLS", icon: "flask", color: "#9678a8", keywords: "skill skills SKILL.md 技能" },
+  { id: "mcp", label: "MCP", icon: "plug", color: "#5f8f8a", keywords: "mcp server 服务 工具 npx uvx" },
+  { id: "rules", label: "RULES", icon: "file", color: "#7078a8", keywords: "rule rules 提示词 约定 AGENTS" },
+  { id: "actions", label: "ACTIONS", icon: "play", color: "#b06a7d", keywords: "action actions 快捷动作 提示词模板" },
 ];
 
 function Row({ title, desc, children }: { title: string; desc?: ReactNode; children?: ReactNode }) {

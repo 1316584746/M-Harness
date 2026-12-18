@@ -45,6 +45,8 @@ const ProviderCfg = z.discriminatedUnion("type", [
     command: z.string().optional(),
     /** ACP 参数，默认 ["--acp"] */
     args: z.array(z.string()).optional(),
+    /** 透传给 gemini CLI 子进程的环境变量；如 {"GEMINI_API_KEY":"${GOOGLE_GEMINI_API_KEY}"} 走 API Key 登录（免浏览器 OAuth，值里的 ${VAR} 会展开） */
+    env: z.record(z.string(), z.string()).optional(),
     /** 兼容旧字段：已忽略 */
     baseURL: z.string().optional(),
     temperature: z.number().optional(),
@@ -503,9 +505,10 @@ export function buildProvider(name: string, c: ProviderConfig): Provider {
       needKey(name, c.apiKey);
       return { kind: "model", id: name, adapter: anthropic({ id: name, ...c }) };
     case "google":
-      return { kind: "agent", id: name, backend: google({ id: name, ...c }) };
+      // ACP 子进程：能续接旧会话，但不接 hostTools / ask / 图片内联（run 里没有这几个参数）
+      return { kind: "agent", id: name, backend: google({ id: name, ...c }), caps: { resume: true } };
     case "google-antigravity":
-      return { kind: "agent", id: name, backend: googleAntigravity({ id: name, ...c }) };
+      return { kind: "agent", id: name, backend: googleAntigravity({ id: name, ...c }), caps: { resume: true } };
     case "cli": {
       const preset = c.preset ? CLI_PRESETS[c.preset] : undefined;
       const command = c.command ?? preset?.command;
@@ -513,6 +516,8 @@ export function buildProvider(name: string, c: ProviderConfig): Provider {
       return {
         kind: "agent",
         id: name,
+        // 纯 CLI 进程：hostTools / ask / 图片内联 / 续接全不支持（每次新进程、只吃 prompt）
+        caps: {},
         backend: cliAgent({
           id: name,
           command,
@@ -524,6 +529,7 @@ export function buildProvider(name: string, c: ProviderConfig): Provider {
     }
     case "cursor-sdk":
       needKey(name, c.apiKey);
-      return { kind: "agent", id: name, backend: cursorSdk({ id: name, apiKey: c.apiKey, model: c.model, ...(c.effort ? { effort: c.effort } : {}), ...(c.fast !== undefined ? { fast: c.fast } : {}) }) };
+      // Cursor SDK 是能力最全的外部 Agent：customTools 注入、ask_user、图片内联、会话续接都接上了
+      return { kind: "agent", id: name, backend: cursorSdk({ id: name, apiKey: c.apiKey, model: c.model, ...(c.effort ? { effort: c.effort } : {}), ...(c.fast !== undefined ? { fast: c.fast } : {}) }), caps: { hostTools: true, ask: true, imagesInline: true, resume: true } };
   }
 }

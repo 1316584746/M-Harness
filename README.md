@@ -44,6 +44,8 @@ npm run desktop:dist     # 生成安装包（Windows: NSIS，macOS: dmg）
 | 外部 Agent | 外部 Agent 自己（harness 只做委托、超时、中断、进度观测） | `cli` / `cursor-sdk` / `google` / `google-antigravity` | Codex CLI、Claude Code、Cursor Agent CLI、`@cursor/sdk`、Google Gemini ACP（`gemini --acp`）、Google Antigravity ACP（`agy acp`，本机 CLI 登录） |
 
 > 外部 Agent 用自己的文件/终端工具，不受 harness 路径沙箱约束；harness 只能限制它的工作目录、时长和触发入口。
+>
+> 软件自身能力（工具、插件、MCP、技能、审批、提问、上下文）只做一套实现，与供给方无关；每个供给方声明能被软件驱动到什么程度（`cursor-sdk` 可注入全部软件工具并可提问、内联图片、续接会话；`google` / `google-antigravity` 的 ACP 可续接会话；纯 `cli` 只能吃提示词），接不住的能力在界面和提示词里明确降级，不为单个厂商另做一套。模型本身的差异（思考参数、是否支持图片等）仍按各厂商适配。
 
 ## 快速开始
 

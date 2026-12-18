@@ -30,3 +30,16 @@ describe("运行失败文案：OpenCode Go / 按量余额", () => {
     expect(e.hints.join("\n")).toContain("Use balance");
   });
 });
+
+describe("运行失败文案：命令不存在", () => {
+  it("找不到命令 agy（ACP 客户端已归一化）→ 点名是哪个命令找不到", () => {
+    const e = explainRunError("找不到命令 agy（请先安装并保证在 PATH 中，或在设置里填绝对路径）");
+    expect(e.title).toContain("找不到命令行 Agent");
+    expect(e.detail ?? "").toContain("agy");
+  });
+
+  it("Windows cmd 中文报错原文（不是内部或外部命令）→ 同样归到命令不存在", () => {
+    const e = explainRunError("agy 已退出（码 1）：'agy' 不是内部或外部命令，也不是可运行的程序或批处理文件。");
+    expect(e.title).toContain("找不到命令行 Agent");
+  });
+});

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { blockedSteps, builtinSteps, composeStep, correspondingStepId, flowSteps, moveItem, skillTemplate, templateOf, visibleSteps } from "../desktop/renderer/src/lib/actionSteps";
+import { blockedSteps, builtinSteps, composeStep, correspondingStepId, flowSteps, landingStepName, moveItem, skillTemplate, templateOf, visibleSteps, type FlowSlot } from "../desktop/renderer/src/lib/actionSteps";
 
 describe("推进任务：合成要发出去的话", () => {
   it("模板里有 {{input}}：替换成指令", () => {
@@ -208,5 +208,51 @@ describe("推进任务：联调 / 提测要有关联仓库才能选（联调分�
   it("没关联仓库：联调和提测都置灰并说明原因", () => {
     expect(blockedSteps(cfg, []).dev).toContain("关联");
     expect(blockedSteps(cfg, []).ship).toContain("关联");
+  });
+  it("替换型自定义顶在提测/联调槽位上时同样拦截（按对应关系认）", () => {
+    const withRepl = { actions: [{ id: "my-ship", name: "我的提测", prompt: "x", replaces: "ship", replacing: true }, { id: "my-dev", name: "我的联调", prompt: "x", replaces: "dev", replacing: true }] };
+    const b = blockedSteps(withRepl, []);
+    expect(b["my-ship"]).toContain("关联代码仓库");
+    expect(b["my-dev"]).toContain("关联代码仓库");
+    expect(blockedSteps(withRepl, ["api"])).toEqual({});
+  });
+  it("只是对应同一步但没开替换的自定义不另设拦截（合进通用步槽位、按通用 id 拦）", () => {
+    const noRepl = { actions: [{ id: "alt-ship", name: "提测备选", prompt: "x", replaces: "ship", replacing: false }] };
+    const b = blockedSteps(noRepl, []);
+    expect(b.ship).toContain("关联");
+    expect(b["alt-ship"]).toBeUndefined();
+  });
+});
+
+describe("进入任务的默认落点：停在流程当前节点", () => {
+  const slots: FlowSlot[] = [
+    { id: "analysis", name: "业务分析", ids: ["analysis"], names: ["业务分析"] },
+    { id: "plan", name: "方案设计", ids: ["plan"], names: ["方案设计"] },
+    { id: "build", name: "进行开发", ids: ["build"], names: ["进行开发"] },
+  ];
+  const r = (stepId: string, stepName: string, status: string) => ({ stepId, stepName, status });
+
+  it("有正在跑的步 → 落到它", () => {
+    expect(landingStepName(slots, [r("analysis", "业务分析", "done"), r("build", "进行开发", "running")])).toBe("进行开发");
+  });
+  it("最近执行且完成（黄点当前步）→ 落到它", () => {
+    expect(landingStepName(slots, [r("analysis", "业务分析", "done"), r("plan", "方案设计", "done")])).toBe("方案设计");
+  });
+  it("前面小步重跑失败、后面大步已完成 → 落到最远已完成步，不回退到失败步产物", () => {
+    expect(
+      landingStepName(slots, [
+        r("analysis", "业务分析", "done"),
+        r("plan", "方案设计", "done"),
+        r("build", "进行开发", "done"),
+        r("plan", "方案设计", "error"),
+      ]),
+    ).toBe("进行开发");
+  });
+  it("尚无完成步（如首步就失败）→ 落回最近执行的失败步", () => {
+    expect(landingStepName(slots, [r("plan", "方案设计", "error")])).toBe("方案设计");
+  });
+  it("一轮没跑过 → 空串（调用方沿用旧默认）", () => {
+    expect(landingStepName(slots, [])).toBe("");
+    expect(landingStepName(slots, [{}, { status: "done" }])).toBe("");
   });
 });

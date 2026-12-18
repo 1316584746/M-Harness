@@ -125,6 +125,60 @@ export function flowSteps(cfg: Cfg): FlowSlot[] {
   return out;
 }
 
+export interface LandingRoundLike {
+  stepId?: string;
+  stepName?: string;
+  /** 该轮 AI 状态：done / running / error / aborted 等 */
+  status?: string;
+}
+
+/**
+ * 进入任务时的默认落点步名（左侧产物停靠处），按流程现状而不是最后一轮算：
+ * 正在跑的步 → 黄点当前步（最近执行且已完成）→ 流程最远已完成的那一步（后面小步重跑失败也不回退到失败步的产物上）→
+ * 最近执行的步（尚无任何完成步、如首步就失败时落回它本身）。都没有则返回空串（沿用旧默认：最新一轮带步的运行）。
+ */
+export function landingStepName(slots: FlowSlot[], rounds: LandingRoundLike[]): string {
+  const latestById = new Map<string, LandingRoundLike>();
+  const lastIdxById = new Map<string, number>();
+  let runningId: string | undefined;
+  let lastExecutedId: string | undefined;
+  rounds.forEach((r, i) => {
+    if (!r.stepId) return;
+    latestById.set(r.stepId, r);
+    lastIdxById.set(r.stepId, i);
+    lastExecutedId = r.stepId;
+    if (r.status === "running") runningId = r.stepId;
+  });
+  const infos = slots.map(d => {
+    let latest: LandingRoundLike | undefined;
+    let latestIdx = -1;
+    for (const id of d.ids) {
+      const idx = lastIdxById.get(id);
+      if (idx !== undefined && idx > latestIdx) {
+        latestIdx = idx;
+        latest = latestById.get(id);
+      }
+    }
+    const state = !latest ? "todo" : latest.status === "running" ? "running" : latest.status === "done" ? (runningId || !d.ids.includes(lastExecutedId ?? "") ? "done" : "current") : "failed";
+    return { d, state, latest };
+  });
+  const pick = (inf: (typeof infos)[number] | undefined) => inf?.latest?.stepName ?? inf?.d.name ?? "";
+  const runId = runningId;
+  if (runId) {
+    const inf = infos.find(i => i.d.ids.includes(runId));
+    if (inf) return pick(inf);
+  }
+  const cur = infos.find(i => i.state === "current");
+  if (cur) return pick(cur);
+  for (let i = infos.length - 1; i >= 0; i--) if (infos[i].state === "done") return pick(infos[i]);
+  const lastId = lastExecutedId;
+  if (lastId) {
+    const inf = infos.find(i => i.d.ids.includes(lastId));
+    if (inf) return pick(inf);
+  }
+  return "";
+}
+
 /** 数组里把第 i 项和相邻项换位置（越界不动） */
 export function moveItem<T>(list: T[], i: number, dir: -1 | 1): T[] {
   const j = i + dir;
@@ -173,12 +227,18 @@ export function branchNote(rs: Array<{ name: string; ok: boolean; branch?: strin
   return `## 开发分支（软件已处理好，不用再新建、不用再问用户）\n\n${lines.join("\n")}\n\n在这个分支上开发，不要切回基线分支改代码。`;
 }
 
-/** 现在做不了的自带步骤：id → 原因。联调要把开发分支合进仓库的 master（或配置的联调分支）、提测要推送并建 MR，没关联仓库都没法做 */
-export function blockedSteps(_cfg: Cfg, repoNames: string[]): Record<string, string> {
-  if (!repoNames.length)
-    return {
-      dev: "还没有关联代码仓库，联调不知道往哪个仓库送",
-      ship: "还没有关联代码仓库，提测不知道往哪个仓库送",
-    };
-  return {};
+/**
+ * 现在做不了的步骤：id → 原因。联调要把开发分支合进仓库的 master（或配置的联调分支）、提测要推送并建 MR，没关联仓库都没法做。
+ * 开了「替换」的自定义顶在 dev/ship 槽位上时槽 id 是自定义的，按对应关系（replaces）同样拦截，别让它绕过没仓拦截直接去跑。
+ */
+export function blockedSteps(cfg: Cfg, repoNames: string[]): Record<string, string> {
+  if (repoNames.length) return {};
+  const out: Record<string, string> = {
+    dev: "还没有关联代码仓库，联调不知道往哪个仓库送",
+    ship: "还没有关联代码仓库，提测不知道往哪个仓库送",
+  };
+  for (const c of customActions(cfg)) {
+    if (!c.hidden && c.replacing && (c.replaces === "dev" || c.replaces === "ship")) out[c.id] = out[c.replaces]!;
+  }
+  return out;
 }

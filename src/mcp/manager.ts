@@ -7,6 +7,7 @@ import type { Transport } from "@modelcontextprotocol/sdk/shared/transport.js";
 import type { McpServerConfig } from "../config";
 import type { Risk, Tool } from "../core/types";
 import { isReadOnlyTool } from "./readonly";
+import { decodeCliText } from "../models/cli-check";
 
 export type McpState = "disabled" | "idle" | "connecting" | "ready" | "error";
 
@@ -44,7 +45,7 @@ interface Entry {
   client?: Client;
   tools: RawTool[];
   connecting?: Promise<void>;
-  stderr: string;
+  stderr: Buffer;
 }
 
 const CONNECT_TIMEOUT_MS = 60_000;
@@ -90,7 +91,7 @@ export class McpManager {
     for (const [name, cfg] of Object.entries(servers)) {
       const e = this.entries.get(name);
       if (e) e.cfg = cfg; // disabledTools / permission 变化不需要重连
-      else this.entries.set(name, { cfg, key: connKey(cfg), state: cfg.enabled ? "idle" : "disabled", tools: [], stderr: "" });
+      else this.entries.set(name, { cfg, key: connKey(cfg), state: cfg.enabled ? "idle" : "disabled", tools: [], stderr: Buffer.alloc(0) });
     }
   }
 
@@ -180,7 +181,7 @@ export class McpManager {
   private async connect(name: string, e: Entry): Promise<void> {
     e.state = "connecting";
     e.error = undefined;
-    e.stderr = "";
+    e.stderr = Buffer.alloc(0);
     const cfg = e.cfg;
     try {
       const client = await withTimeout(this.open(e, cfg), CONNECT_TIMEOUT_MS, "连接");
@@ -209,7 +210,7 @@ export class McpManager {
       };
     } catch (err: any) {
       e.state = "error";
-      const tail = e.stderr.trim().split(/\r?\n/).slice(-4).join("\n");
+      const tail = decodeCliText(e.stderr).trim().split(/\r?\n/).slice(-4).join("\n");
       e.error = `${err?.message ?? err}${tail ? `\n${tail}` : ""}`;
       await this.close(e);
     }
@@ -225,7 +226,7 @@ export class McpManager {
         cwd: cfg.cwd || undefined,
         stderr: "pipe",
       });
-      transport.stderr?.on("data", (b: Buffer) => (e.stderr = (e.stderr + b.toString("utf8")).slice(-4000)));
+      transport.stderr?.on("data", (b: Buffer) => (e.stderr = Buffer.from(Buffer.concat([e.stderr, b]).subarray(-4000))));
       const client = mk();
       await client.connect(transport as Transport);
       return client;

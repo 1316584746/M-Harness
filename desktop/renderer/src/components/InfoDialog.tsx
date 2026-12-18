@@ -1,7 +1,13 @@
 import { useEffect, useState } from "react";
 import type { RepoInfo } from "../../../shared/api";
-import { prdUrlError, taskUrl, type Task } from "../lib/taskStore";
-import { Icon } from "./Icon";
+import { docKind, prdUrlError, taskUrl, type Task, type TaskDoc } from "../lib/taskStore";
+import { Icon, type IconName } from "./Icon";
+
+const DOC_KIND: Record<ReturnType<typeof docKind>, { label: string; icon: IconName }> = {
+  url: { label: "URL", icon: "link" },
+  path: { label: "路径", icon: "folder" },
+  text: { label: "文本", icon: "file" },
+};
 
 export interface InfoDialogProps {
   task: Task;
@@ -23,6 +29,38 @@ export function InfoDialog({ task, repos, sourceText, schedule, onClose, onSave,
   const [reqId, setReqId] = useState(task.reqId ?? "");
   const [prd, setPrd] = useState(task.prdUrl ?? "");
   const prdErr = prdUrlError(prd);
+  // 任务文档（原来「上下文」弹窗里的第二个标签页，已并进这里）：清单发给 AI 前一起带上，增删立即保存（与原来一致，不等底部「保存」）
+  const docs = task.docs ?? [];
+  const [docTitle, setDocTitle] = useState("");
+  const [docContent, setDocContent] = useState("");
+  const [openDoc, setOpenDoc] = useState<string | null>(null);
+  const addDoc = () => {
+    const c = docContent.trim();
+    if (!c) return;
+    const t = docTitle.trim() || c.replace(/\s+/g, " ").slice(0, 24);
+    onSave({ docs: [...docs, { id: `d${Date.now().toString(36)}`, title: t, content: c, added: Date.now() }] });
+    setDocTitle("");
+    setDocContent("");
+  };
+  const delDoc = (id: string) => onSave({ docs: docs.filter(d => d.id !== id) });
+  const DocRow = ({ d }: { d: TaskDoc }) => {
+    const k = DOC_KIND[docKind(d.content)];
+    const isOpen = openDoc === d.id;
+    return (
+      <div className={`cx-item${isOpen ? " open" : ""}`} data-testid="ctx-doc">
+        <button className="cx-item-head" onClick={() => setOpenDoc(isOpen ? null : d.id)} aria-expanded={isOpen}>
+          <Icon name={k.icon} size={14} />
+          <b>{d.title}</b>
+          <span className="cx-preview">{d.content.replace(/\s+/g, " ")}</span>
+          <span className="cx-tag">{k.label}</span>
+        </button>
+        <button className="cx-del" onClick={() => delDoc(d.id)} title="删除" aria-label="删除">
+          <Icon name="trash" size={14} />
+        </button>
+        {isOpen && (k.label === "URL" ? <a className="cx-full cx-linkfull" href={d.content.trim()} target="_blank" rel="noreferrer">{d.content.trim()}</a> : <pre className="cx-full">{d.content}</pre>)}
+      </div>
+    );
+  };
   const current = task.repos[0] ?? "";
   const [repo, setRepo] = useState(current);
 
@@ -89,7 +127,56 @@ export function InfoDialog({ task, repos, sourceText, schedule, onClose, onSave,
             PRD 链接 <span className="adv-opt">（选填）</span>
           </label>
           <input id="if-prd" className="cx-input" value={prd} onChange={e => setPrd(e.target.value)} placeholder="https://xxx.feishu.cn/wiki/…" spellCheck={false} data-testid="info-prd" />
-          {prdErr ? <span className="if-hint" style={{ color: "var(--bad)" }}>{prdErr}</span> : <span className="if-hint">会随任务说明发给 AI，方案设计会写进「PRD 链接」；也可以在「任务上下文」里加更多文档</span>}
+          {prdErr ? <span className="if-hint" style={{ color: "var(--bad)" }}>{prdErr}</span> : <span className="if-hint">会随任务说明发给 AI，方案设计会写进「PRD 链接」；更多文档在下面的「任务文档」里加</span>}
+        </div>
+
+        <div className="if-field" data-testid="info-docs">
+          <span className="cx-label">
+            任务文档 <span className="num" data-testid="info-docs-num">{docs.length + (task.context.trim() ? 1 : 0)}</span>
+          </span>
+          <span className="if-hint">每次发给 AI 前都会带上这些清单；链接和本机文件由 AI 按需读取（点条目看全文）</span>
+          {task.context.trim() && (
+            <div className="cx-item" data-testid="ctx-legacy">
+              <button className="cx-item-head" onClick={() => setOpenDoc(openDoc === "legacy" ? null : "legacy")} aria-expanded={openDoc === "legacy"}>
+                <Icon name="file" size={14} />
+                <b>补充说明</b>
+                <span className="cx-preview">{task.context.replace(/\s+/g, " ")}</span>
+                <span className="cx-tag">文本</span>
+              </button>
+              <button className="cx-del" onClick={() => onSave({ context: "" })} title="删除" aria-label="删除">
+                <Icon name="trash" size={14} />
+              </button>
+              {openDoc === "legacy" && <pre className="cx-full">{task.context}</pre>}
+            </div>
+          )}
+          {docs.map(d => (
+            <DocRow key={d.id} d={d} />
+          ))}
+          <div className="cx-form-title">
+            <Icon name="plus" size={14} /> 添加新文档
+          </div>
+          <label className="cx-label" htmlFor="if-doc-title">
+            标题
+          </label>
+          <input id="if-doc-title" className="cx-input" value={docTitle} onChange={e => setDocTitle(e.target.value)} placeholder="如：后端技术方案 / 设计稿 / 开发补充" data-testid="ctx-title" />
+          <label className="cx-label" htmlFor="if-doc-content">
+            内容
+          </label>
+          <textarea
+            id="if-doc-content"
+            className="cx-input cx-area"
+            value={docContent}
+            onChange={e => setDocContent(e.target.value)}
+            onKeyDown={e => e.key === "Enter" && (e.ctrlKey || e.metaKey) && addDoc()}
+            placeholder="贴 URL / 给绝对路径 / 直接写文本"
+            data-testid="ctx-content"
+          />
+          <div className="cx-form-foot">
+            <span className="cx-hint">Ctrl+Enter 添加</span>
+            <button className="cx-add" onClick={addDoc} disabled={!docContent.trim()} data-testid="ctx-add">
+              添加
+            </button>
+          </div>
         </div>
 
         <div className="if-field">

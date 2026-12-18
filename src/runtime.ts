@@ -5,7 +5,7 @@ import { PausableDeadline } from "./core/deadline";
 import { Guardrails, approveAll, denyAll, type Approver } from "./core/guardrails";
 import { run } from "./core/loop";
 import { createJsonlTrace, fanout, newRunId } from "./core/trace";
-import type { Asker, Emit, HostTool, Msg, RunResult, Tool } from "./core/types";
+import { providerCaps, type Asker, type Emit, type HostTool, type Msg, type RunResult, type Tool } from "./core/types";
 import { askUserTool } from "./tools/ask-user";
 import { toHostTools } from "./tools/host-tools";
 import { AGENT_EFFICIENCY, AGENT_GUARDS, agentSafetyPrompt } from "./prompt/agent-safety";
@@ -168,9 +168,10 @@ export class Runtime {
    * 所以访客只能用「模型」类 provider（工具走本软件护栏）：首选的是就用它，否则退到第一个可用的模型类 provider；一个都没有返回 undefined。
    */
   guestProvider(preferred: string): string | undefined {
+    // 只能由软件驱动的（driven）供给方：工具全走本软件护栏，外部 Agent 用不了这条约束
     const isModel = (n: string) => {
       try {
-        return this.registry.get(n).kind === "model";
+        return providerCaps(this.registry.get(n)).driven;
       } catch {
         return false;
       }
@@ -193,6 +194,8 @@ export class Runtime {
     const mode = req.mode ?? "local";
     const providerName = req.provider ?? this.config.defaultProvider;
     const provider = this.registry.get(providerName, req.model, req.effort);
+    // 能力只看声明不看厂商名：下面组装工具/提示/转发参数都按 caps 来（driven = 走软件 loop）
+    const caps = providerCaps(provider);
     const runId = newRunId();
     const trace = createJsonlTrace(path.resolve(this.config.traceDir), runId);
     const emit = fanout(trace.emit, req.emit);
@@ -202,7 +205,7 @@ export class Runtime {
 
     const root = req.workspace ? path.resolve(req.workspace) : this.workspace;
     await this.prepare();
-    const skills = provider.kind === "model" ? this.allSkills(root).filter(s => s.enabled) : [];
+    const skills = caps.driven ? this.allSkills(root).filter(s => s.enabled) : [];
     const localRead = mode === "local" && !req.guest ? (this.extra?.readTools?.() ?? []) : [];
     const off = new Set(req.disabledTools ?? []);
     const take = (t: Tool) => !off.has(t.name);
@@ -224,10 +227,11 @@ export class Runtime {
     const pluginScope = req.pluginTexts ? scopePluginTools(allPluginTools, scopeTexts) : undefined;
     const pluginTools = pluginScope ? pluginScope.keep : allPluginTools;
 
-    // 模型走 API tools；外部 Agent 走 hostTools。两边 MCP 都按限额 / 点名挂载（模型限额更严）
-    const wantMcp = !req.guest && (provider.kind === "model" || (provider.kind === "agent" && !req.noPlugins));
+    // 模型走 API tools；外部 Agent 走 hostTools（接不住的后端 caps.hostTools=false，组装了也白组装，下面按声明收口）。
+    // 两边 MCP 都按限额 / 点名挂载（模型限额更严）
+    const wantMcp = !req.guest && (caps.driven || (provider.kind === "agent" && !req.noPlugins));
     const mcpScope = wantMcp
-      ? scopeMcpTools(allMcpTools, this.mcp.status(), scopeTexts, provider.kind === "model" ? MCP_MOUNT_MODEL_LIMIT : undefined)
+      ? scopeMcpTools(allMcpTools, this.mcp.status(), scopeTexts, caps.driven ? MCP_MOUNT_MODEL_LIMIT : undefined)
       : undefined;
 
     // 工具定义每一步都要重发（不经过上下文裁剪）：MCP / 插件按整组受 token 预算封顶。
@@ -246,7 +250,7 @@ export class Runtime {
     const unmountedForLoad = [...allMcpTools, ...allPluginTools].filter(t => !mountedNames.has(t.name) && take(t));
 
     const baseTools =
-      provider.kind === "model"
+      caps.driven
         ? [
             ...coreTools,
             ...optionalMcp,
@@ -267,21 +271,22 @@ export class Runtime {
           ]
         : coreTools;
 
-    // 外部 Agent 用自己的终端和文件工具、不受路径沙箱约束：用提示词划好操作边界（有人可问时让它用 ask_user 问）
-    const safety = provider.kind === "agent" ? agentSafetyPrompt(root, !!req.ask) : undefined;
+    // 外部 Agent 用自己的终端和文件工具、不受路径沙箱约束：用提示词划好操作边界。
+    // caps.ask=false 的后端接不住提问通道：提示里不许让它用不存在的 ask_user，改走「回复里说明、等用户决定」
+    const safety = provider.kind === "agent" ? agentSafetyPrompt(root, !!req.ask && caps.ask) : undefined;
     // 模型同样需要效率与命令约束（以前只给效率提示，不落临时文件 / 不跑 --fix 这些没告诉它）
-    const modelEfficiency = provider.kind === "model" ? `${AGENT_EFFICIENCY}\n\n${AGENT_GUARDS}` : undefined;
+    const modelEfficiency = caps.driven ? `${AGENT_EFFICIENCY}\n\n${AGENT_GUARDS}` : undefined;
     const guard = this.guardFor(mode, req.guest);
     const signal = req.signal ?? new AbortController().signal;
     // 整次运行的超时：AI 等操作人回答问题 / 批准写操作的时间不算（否则人离开一会儿回来就是「运行超时」）
-    const timeoutMs = (provider.kind === "model" ? this.config.limits.timeoutSec : Math.max(this.config.limits.timeoutSec, this.config.limits.agentTimeoutSec)) * 1000;
+    const timeoutMs = (caps.driven ? this.config.limits.timeoutSec : Math.max(this.config.limits.timeoutSec, this.config.limits.agentTimeoutSec)) * 1000;
     const deadline = new PausableDeadline(timeoutMs);
     const approve: Approver = deadline.wrap(approveRaw);
     const ask: Asker | undefined = req.ask && deadline.wrap(req.ask);
 
     // 外部 Agent 自己有终端能跑 git，但它没法读仓库的分支约定、也没有托管平台令牌：把 git_repos（读）和 git_mr（建合并请求）挂给它
     const gitHost: Record<string, HostTool> = {};
-    if (provider.kind === "agent" && mode === "local" && !req.guest) {
+    if (provider.kind === "agent" && caps.hostTools && mode === "local" && !req.guest) {
       for (const t of [...coreTools.filter(x => x.name === "git_repos" || x.name === "git_mr"), ...localRead.filter(take)]) {
         gitHost[t.name] = {
           description: t.description,
@@ -294,10 +299,11 @@ export class Runtime {
         };
       }
     }
-    // 外部 Agent：插件 + MCP 挂 hostTools；模型已经把同批工具放进 baseTools
-    const agentPlugins = provider.kind === "agent" ? optionalPlugins : [];
+    // 外部 Agent：插件 + MCP 挂 hostTools；模型已经把同批工具放进 baseTools。
+    // 接不住 hostTools 的后端（纯 CLI / ACP）：不组装、不在提示里承诺这些工具，能力走 prompt 降级说明。
+    const agentPlugins = provider.kind === "agent" && caps.hostTools ? optionalPlugins : [];
     const mcpHost: Record<string, HostTool> =
-      provider.kind === "agent" && mcpScope
+      provider.kind === "agent" && caps.hostTools && mcpScope
         ? {
             ...toHostTools(optionalMcp, { guard, approve, root, signal, ask, emit }),
             find_tool: findToolHostTool({
@@ -310,21 +316,23 @@ export class Runtime {
           }
         : {};
     const mcpPrompt =
-      mcpScope && (optionalMcp.length || mcpScope.dropped.length || capMcp.droppedGroups.length || mcpScope.unavailable.length || this.mcp.status().length)
+      mcpScope && (caps.driven || caps.hostTools) && (optionalMcp.length || mcpScope.dropped.length || capMcp.droppedGroups.length || mcpScope.unavailable.length || this.mcp.status().length)
         ? mcpNote({ ...mcpScope, keep: optionalMcp, dropped: [...mcpScope.dropped, ...capMcp.droppedGroups] }, optionalMcp)
         : undefined;
     const hostTools =
-      provider.kind === "agent"
+      provider.kind === "agent" && caps.hostTools
         ? { ...toHostTools(agentPlugins, { guard, approve, root, signal, ask, emit }), ...mcpHost, ...gitHost, ...(req.hostTools ?? {}) }
         : undefined;
 
     // 按需挂载时没挂上的插件：模型自己调 load_tools 按需挂；外部 Agent 只能查（find_tool）后请用户点名
     const droppedNote = pluginDropped.length
-      ? provider.kind === "model"
+      ? caps.driven
         ? `【未挂载的插件】为了少占上下文，这一轮先没挂这些插件的工具：${pluginDropped.join("、")}。需要时**自己调 load_tools（关键词 / 插件名）把它们挂上用**，不用等用户点名；确实没有（没装 / 没配）再告诉用户。`
-        : `【未挂载的插件】为了少占上下文，这一轮没有挂上这些插件的工具：${pluginDropped.join("、")}。用户的话里没提到它们；如果任务确实需要，先调 find_tool 看能不能用，能用的请在回复里告诉用户“需要用 xxx 插件，请在话里点名”，不要自己去装客户端或另找办法。`
+        : caps.hostTools
+          ? `【未挂载的插件】为了少占上下文，这一轮没有挂上这些插件的工具：${pluginDropped.join("、")}。用户的话里没提到它们；如果任务确实需要，先调 find_tool 看能不能用，能用的请在回复里告诉用户“需要用 xxx 插件，请在话里点名”，不要自己去装客户端或另找办法。`
+          : `【未挂载的插件】这一轮没有挂上这些插件的工具：${pluginDropped.join("、")}。这轮你的运行方式里没有插件工具通道；如果任务确实需要它们，在回复里告诉用户“需要用 xxx 插件，请在话里点名”（用户在消息里点名后会按可用方式挂载），不要自己去装客户端或另找办法。`
       : undefined;
-    const mountedPlugins = provider.kind === "model" ? optionalPlugins : agentPlugins;
+    const mountedPlugins = caps.driven ? optionalPlugins : agentPlugins;
     const pluginNote = mountedPlugins.length
       ? `【插件工具】你可以直接调用名字以 plugin__ 开头的工具，它们是用户在「插件中心」里允许你用的插件能力（${[...new Set(mountedPlugins.map(t => t.name.split("__")[1]))].join("、")}）。用户让你操作这些插件对应的东西（查数据库、发 HTTP 请求、连服务器等）时，优先用它们，不要自己去装客户端或另找办法；写操作会弹窗让用户批准。`
       : undefined;
@@ -356,15 +364,18 @@ export class Runtime {
       stallMs: this.config.limits.stallSec * 1000,
       guard,
       approve,
-      ask,
+      // 提问通道按声明转发：接不住 ask 的外部后端不给（给了也只会被忽略，但提示文案已按 caps 收口，这里保持一致）
+      ask: provider.kind === "agent" && !caps.ask ? undefined : ask,
       ...(hostTools && Object.keys(hostTools).length ? { hostTools } : {}),
       context: new ContextManager({ maxTokens: contextTokens, reserveTokens: toolsTokens(baseTools) }, emit),
       emit,
       signal: req.signal,
       root,
       runId,
-      sessionKey: req.sessionKey,
-      freshSession: req.freshSession,
+      caps,
+      // 续接只在声明支持 resume 的后端启用；每次新进程的 CLI 不转发 sessionKey
+      sessionKey: caps.resume ? req.sessionKey : undefined,
+      freshSession: caps.resume ? req.freshSession : undefined,
     }).finally(() => deadline.dispose());
     return { ...result, runId, traceFile: trace.file, provider: providerName };
   }

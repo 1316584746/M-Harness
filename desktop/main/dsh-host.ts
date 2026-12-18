@@ -1,6 +1,7 @@
 import { spawn, type ChildProcessWithoutNullStreams } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
+import { decodeCliText } from "../../src/models/cli-check";
 import { DSH_NOTE, foreignId, type LocalPluginInfo, type PluginEntry } from "../shared/plugins";
 import { installDeps, installNpmPackage, untgz, type NpmOpts } from "./dsh-npm";
 import { ensureRuntime, HOST_PACKAGES, SHIM_NAMES, type RuntimeOpts } from "./dsh-shims";
@@ -142,7 +143,8 @@ class Runner {
   private buf = "";
   private seq = 0;
   private pending = new Map<number, Pending>();
-  private err = "";
+  private errChunks: Buffer[] = [];
+  private errBytes = 0;
   dead?: string;
   private idle?: ReturnType<typeof setTimeout>;
   loaded?: { name?: string; version?: string; tools: AiRawTool[]; warnings: string[] };
@@ -157,7 +159,7 @@ class Runner {
   }
 
   get stderr(): string {
-    return this.err.trim();
+    return decodeCliText(Buffer.concat(this.errChunks)).trim();
   }
 
   start(): void {
@@ -173,8 +175,12 @@ class Runner {
         if (line) this.onLine(line);
       }
     });
-    child.stderr.setEncoding("utf8");
-    child.stderr.on("data", (s: string) => (this.err = (this.err + s).slice(-ERR_KEEP)));
+    child.stderr.on("data", (b: Buffer) => {
+      const buf = Buffer.from(b);
+      this.errChunks.push(buf);
+      this.errBytes += buf.length;
+      while (this.errBytes > ERR_KEEP && this.errChunks.length > 1) this.errBytes -= this.errChunks.shift()!.length;
+    });
     child.stdin.on("error", () => {});
     child.on("exit", (code, sig) => this.die(`插件进程已退出（${sig ?? `退出码 ${code}`}）${this.stderr ? `：${this.stderr.slice(-400)}` : ""}`));
     child.on("error", e => this.die(`插件进程启动失败：${e.message}`));

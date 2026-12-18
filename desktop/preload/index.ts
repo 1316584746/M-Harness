@@ -147,7 +147,7 @@ const api: HarnessApi = {
   switchBranch: (dir, branch) => ipcRenderer.invoke("repo:switch-branch", dir, branch),
   listBranches: dir => ipcRenderer.invoke("repo:branches", dir),
   probeGitHost: req => ipcRenderer.invoke("githost:probe", req),
-  setTheme: theme => ipcRenderer.invoke("theme:set", theme),
+  setTheme: (theme, titlebarColor) => ipcRenderer.invoke("theme:set", theme, titlebarColor),
 
   run: req => ipcRenderer.invoke("run:start", req),
   abort: runKey => ipcRenderer.invoke("run:abort", runKey),

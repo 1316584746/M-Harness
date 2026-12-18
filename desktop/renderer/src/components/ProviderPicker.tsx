@@ -18,7 +18,8 @@ export function ProviderPicker({
   const box = useRef<HTMLDivElement>(null);
   const cur = providers.find(p => p.name === value);
   const [q, setQ] = useState("");
-  const shown = providers.filter(p => matchOption({ value: p.name, label: p.name, hint: p.desc }, q));
+  // 只展示可用的：配置不完整（problem 非空，如缺 Key）的提供方在任务页选择器里不出现，免得选了也跑不起来；设置页仍列全部以便补配置
+  const shown = providers.filter(p => !p.problem && matchOption({ value: p.name, label: p.name, hint: p.desc }, q));
 
   useEffect(() => {
     if (!open) return;
@@ -50,7 +51,7 @@ export function ProviderPicker({
         <div className="menu" role="listbox">
           <div className="menu-title">选择模型 / Agent</div>
           <input className="input menu-search" data-testid="provider-search" placeholder="搜索" value={q} onChange={e => setQ(e.target.value)} autoFocus />
-          {shown.length === 0 && <div className="menu-empty">没有匹配的</div>}
+          {shown.length === 0 && <div className="menu-empty">{q ? "没有匹配的" : "没有可用的提供方，到「设置 → 模型」配置 Key"}</div>}
           {shown.map(p => (
             <button
               key={p.name}

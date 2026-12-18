@@ -11,6 +11,8 @@ export class FeishuChannel implements Channel {
 
   private token?: { value: string; expiresAt: number };
   private botOpenId?: string | null;
+  /** 取机器人 open_id 失败后的冷却到期时间：失败不永久记住，冷却后重试（启动时一次抖动不该让群聊一直认不出 @） */
+  private botOpenIdRetryAt = 0;
   private seen = new Map<string, number>();
 
   constructor(private cfg: FeishuCfg, private fetchImpl: typeof fetch = fetch) {}
@@ -121,19 +123,23 @@ export class FeishuChannel implements Channel {
     return j.tenant_access_token;
   }
 
-  /** 群里是否 @ 了本机器人；取不到机器人 open_id 时退化为"有人被 @" */
+  /** 群里是否 @ 了本机器人；取不到机器人 open_id 时退化为"有人被 @"（取不到只冷却 60 秒后重试，不永久记住） */
   private async mentionsBot(mentions: any[] | undefined): Promise<boolean> {
     if (!mentions?.length) return false;
     if (this.botOpenId === undefined) {
+      if (Date.now() < this.botOpenIdRetryAt) return true;
       try {
         const token = await this.tenantToken();
         const res = await this.fetchImpl(`${this.cfg.apiBase}/open-apis/bot/v3/info`, {
           headers: { authorization: `Bearer ${token}` },
         });
         const j: any = await res.json();
-        this.botOpenId = j?.bot?.open_id ?? null;
+        const id = j?.bot?.open_id;
+        if (typeof id === "string" && id) this.botOpenId = id;
+        else throw new Error("bot info 里没有 open_id");
       } catch {
-        this.botOpenId = null;
+        this.botOpenIdRetryAt = Date.now() + 60_000;
+        return true;
       }
     }
     if (!this.botOpenId) return true;
@@ -149,7 +155,9 @@ export class FeishuChannel implements Channel {
       .createHash("sha256")
       .update(ts + nonce + this.cfg.encryptKey + req.rawBody)
       .digest("hex");
-    return calc === sig;
+    const a = Buffer.from(calc);
+    const b = Buffer.from(sig);
+    return a.length === b.length && crypto.timingSafeEqual(a, b);
   }
 
   private isDuplicate(id: string | undefined): boolean {

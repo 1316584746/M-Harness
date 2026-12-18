@@ -108,6 +108,7 @@
    - **校验失败就不推送合流分支，也不建 MR**；判断是 feature 本身的问题，还是合入测试分支后才出现的，如实报给用户。
    - 用例数、通过数从测试报告里统计，不要估。
 7. 推送合流分支：`push -u origin <合流分支>:<合流分支>`，核对远端 HEAD；记下 `rev-parse HEAD` 和 `remote get-url origin`。
+   - ⚠️ 若仓库是 **GitLab** 且 `git_mr` 工具不可用（或没配令牌）：这次推送就**直接带上**建 MR 的 push option（`-o merge_request.create -o merge_request.target=<测试分支> -o merge_request.title="<标题>"`，标题按第 5 节规则定），一步推完建好 MR。**不要先裸推、事后再补推一次**——分支已推且无新提交时 GitLab 会直接回 `Everything up-to-date` 并忽略 push option，MR 不会建、命令却显示成功。
 8. **切回 feature**：`git -C <仓> checkout <feature>`，确认没有停在游离 HEAD。
 
 ### 5. 创建合并请求
@@ -118,6 +119,7 @@
 1. 调用 `git_mr` 工具。
 2. 工具不可用或没配令牌，且仓库是 **GitLab**：用 push option，命令写进临时脚本执行，**只用创建类选项**（`merge_request.create`、`merge_request.target`、`merge_request.title`），显式写出来源和目标分支名：
    `git -C <仓> push origin <合流分支>:<合流分支> -o merge_request.create -o merge_request.target=<测试分支> -o merge_request.title="<标题>"`
+   - ⚠️ 这招只在**真有新提交被推上去时**生效：若第 7 步已把该分支推完（`Everything up-to-date`），GitLab 会忽略 push option、MR 建不出来但命令照样成功，别据此报成功。走到这里才发现要兜底时，先在合流分支上 `git commit --allow-empty -m "提测：创建合并请求"` 造一个新提交再带 option 推，并核对返回里真的出现了 MR 链接；核对不到就走第 3 条手动链接，不要猜。
 3. 仍然不行：给用户一条手动创建链接，分支名里有中文或 `/` 时**必须做 URL 编码**。
    - GitLab：`<仓库网址>/-/merge_requests/new?merge_request[source_branch]=<编码后的合流分支>&merge_request[target_branch]=<编码后的测试分支>`
    - GitHub：`<仓库网址>/compare/<测试分支>...<合流分支>?expand=1`

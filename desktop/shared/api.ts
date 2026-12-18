@@ -790,8 +790,8 @@ export interface HarnessApi {
   onUpdate(cb: (s: UpdateStateDTO) => void): () => void;
   /** 界面缩放（1 = 100%） */
   setZoom(factor: number): Promise<void>;
-  /** 同步窗口标题栏按钮（最小化/最大化/关闭）的配色 */
-  setTheme(theme: "light" | "dark"): Promise<void>;
+  /** 同步窗口标题栏按钮（最小化/最大化/关闭）的配色；titlebarColor 为渲染层标题栏实际底色（--nav），按钮区与自绘标题栏同源、不再两边各写一份色 */
+  setTheme(theme: "light" | "dark", titlebarColor?: string): Promise<void>;
   run(req: RunRequest): Promise<RunOutcome>;
   /** 某次运行里某个改动文件的 diff 正文（空串 = 没有 / 已过期） */
   runChangePatch(runId: string, file: string): Promise<string>;

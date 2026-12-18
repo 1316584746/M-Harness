@@ -17,6 +17,10 @@ import { loadProjectRules } from "../../src/prompt/rules";
 import { SKILL_NAME } from "../../src/prompt/skills";
 import { Runtime } from "../../src/runtime";
 import { probeKey } from "../../src/models/probe";
+import { CLI_PRESETS } from "../../src/models/cli-agent";
+import { commandExists } from "../../src/models/cli-check";
+import { DEFAULT_GEMINI_ACP_COMMAND } from "../../src/models/google";
+import { DEFAULT_ANTIGRAVITY_ACP_COMMAND } from "../../src/models/google-antigravity";
 import { pricingForModels } from "../../src/models/model-pricing";
 import { pingModel } from "../../src/models/ping";
 import { forgetAccount, listAccounts, rememberAccount, vendorKey } from "../../src/tools/provider-accounts";
@@ -364,6 +368,17 @@ export class Backend {
         kind = this.rt.registry.get(name).kind;
       } catch (e: any) {
         problem = e?.message ?? String(e);
+      }
+      // cli / Google ACP 还要查本机命令到底在不在：预置条目配置齐全不等于装好了，不查的话没装的 codex 也会一路绿灯、选了才发现跑不起来
+      if (!problem) {
+        const pc = this.config.providers[name];
+        if (pc?.type === "cli") {
+          const cmd = pc.command ?? CLI_PRESETS[pc.preset ?? ""]?.command;
+          if (cmd && !commandExists(cmd, this.home)) problem = `找不到命令 ${cmd}（请先安装，或在设置里填绝对路径）`;
+        } else if (pc?.type === "google" || pc?.type === "google-antigravity") {
+          const cmd = (pc.command ?? "").trim() || (pc.type === "google" ? DEFAULT_GEMINI_ACP_COMMAND : DEFAULT_ANTIGRAVITY_ACP_COMMAND);
+          if (!commandExists(cmd, this.home)) problem = `找不到命令 ${cmd}（请先安装 CLI 并保证在 PATH 中，或填绝对路径）`;
+        }
       }
       return { name, desc: this.rt.registry.describe(name), kind, ...(this.config.providers[name] ? { type: this.config.providers[name]!.type } : {}), model: this.rt.registry.modelOf(name), problem };
     });

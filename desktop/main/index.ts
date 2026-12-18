@@ -75,9 +75,10 @@ function send(channel: string, payload: unknown) {
 }
 
 const OVERLAY = {
-  // 颜色和高度要与渲染层 .titlebar 一致（背景 var(--bg)，高 40px 含 1px 下边线），否则窗口按钮区会和标题栏像断开
-  dark: { color: "#181818", symbolColor: "#c8c8c8", height: 39 },
-  light: { color: "#f7f7f8", symbolColor: "#333333", height: 39 },
+  // 兜底色与渲染层 .titlebar 实际底色（var(--nav)：浅色与内容底 --bg 同为 #f3ecdd、深色 #141414；
+  // 高 40px 含 1px 下边线，覆盖层 39px）对齐；正常路径走渲染层在 theme:set 里报的计算色为准
+  dark: { color: "#141414", symbolColor: "#c8c8c8", height: 39 },
+  light: { color: "#f3ecdd", symbolColor: "#333333", height: 39 },
 };
 
 const ICON = path.join(app.getAppPath(), "build", "icon.png");
@@ -417,10 +418,13 @@ function registerIpc() {
   );
   ipcMain.handle("models:list", (_e, req) => backend.listModels(req ?? {}));
   ipcMain.handle("models:test", (_e, req) => backend.testModel(req ?? {}));
-  ipcMain.handle("theme:set", (_e, theme: string) => {
+  ipcMain.handle("theme:set", (_e, theme: string, titlebarColor?: string) => {
     if (process.platform === "darwin" || !win || win.isDestroyed()) return;
     try {
-      win.setTitleBarOverlay(theme === "light" ? OVERLAY.light : OVERLAY.dark);
+      const fallback = theme === "light" ? OVERLAY.light : OVERLAY.dark;
+      // 渲染层报来的 .titlebar 实际底色优先（--nav 计算值），形状不对（空/老版本桥）才用兜底色
+      const color = typeof titlebarColor === "string" && /^#[0-9a-f]{6}$/i.test(titlebarColor.trim()) ? titlebarColor.trim() : fallback.color;
+      win.setTitleBarOverlay({ color, symbolColor: fallback.symbolColor, height: fallback.height });
     } catch {
       /* 平台不支持则忽略 */
     }

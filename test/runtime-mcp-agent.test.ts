@@ -22,7 +22,8 @@ function fakeMcp() {
 async function run(opts: { input: string; provider?: "agent" | "model"; disabledTools?: string[] }) {
   let got: any;
   const rt = new Runtime(parseConfig({ traceDir: path.join(os.tmpdir(), "m-harness-test-mcp-agent"), defaultProvider: "ag" }), { mcp: fakeMcp() });
-  const agent = { kind: "agent" as const, id: "ag", backend: { id: "ag", run: async (i: any) => ((got = i), { text: "好" }) } };
+  // 这个假后端模拟能接 hostTools 的外部 Agent（同 cursor-sdk）：能力要显式声明，没声明默认接不住
+  const agent = { kind: "agent" as const, id: "ag", caps: { hostTools: true, ask: true, imagesInline: true, resume: true }, backend: { id: "ag", run: async (i: any) => ((got = i), { text: "好" }) } };
   (rt.registry as any).cache.set("ag", agent);
   await rt.runTask({ input: opts.input, provider: "ag", disabledTools: opts.disabledTools, approve: async () => true });
   return got;

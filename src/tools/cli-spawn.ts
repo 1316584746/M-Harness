@@ -2,6 +2,7 @@ import { spawn, type ChildProcessWithoutNullStreams, type SpawnOptions } from "n
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { decodeCliText } from "../models/cli-check";
 
 /**
  * 启动官方 CLI（lark-cli / meegle / dws）的统一入口。解决三个桌面端常见问题：
@@ -135,19 +136,19 @@ let probing: Promise<string | undefined> | null = null;
 export function ensureNpmBinOnPath(force = false): Promise<string | undefined> {
   if (probing && !force) return probing;
   probing = new Promise<string | undefined>(resolve => {
-    let out = "";
+    const chunks: Buffer[] = [];
     let child;
     try {
       child = spawnCli("npm", ["prefix", "-g"], { stdio: ["ignore", "pipe", "ignore"] });
     } catch {
       return resolve(undefined);
     }
-    child.stdout?.on("data", (b: Buffer) => (out += b.toString("utf8")));
+    child.stdout?.on("data", (b: Buffer) => chunks.push(Buffer.from(b)));
     const timer = setTimeout(() => child.kill(), 15_000);
     child.on("error", () => (clearTimeout(timer), resolve(undefined)));
     child.on("close", code => {
       clearTimeout(timer);
-      const prefix = out.trim().split(/\r?\n/).pop()?.trim();
+      const prefix = decodeCliText(Buffer.concat(chunks)).trim().split(/\r?\n/).pop()?.trim();
       if (code !== 0 || !prefix) return resolve(undefined);
       npmPrefix = prefix;
       const dir = WIN ? prefix : path.join(prefix, "bin");

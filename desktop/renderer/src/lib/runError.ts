@@ -23,10 +23,10 @@ const rules: Array<{ test: RegExp; make: (raw: string) => Omit<RunErrorInfo, "ra
     }),
   },
   {
-    test: /无法启动 .+：|spawn .*ENOENT|ENOENT|not recognized as an internal|command not found|找不到命令/i,
+    test: /无法启动 .+：|spawn .*ENOENT|ENOENT|not recognized as an internal|不是内部或外部命令|command not found|找不到命令/i,
     make: raw => ({
       title: "找不到命令行 Agent，没能启动",
-      detail: raw.match(/无法启动 [^：]+/)?.[0],
+      detail: raw.match(/无法启动 [^：]+|找不到命令 [^\s（]+/)?.[0],
       hints: ["确认对应的命令行工具（codex / cursor-agent / claude）已经安装，并且在终端里能直接运行", "装在特殊位置的话，到「设置 → 模型」里把命令写成完整路径"],
     }),
   },

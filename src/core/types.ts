@@ -147,9 +147,43 @@ export interface AgentBackend {
   run(input: DelegateInput): Promise<{ text: string; usage?: Usage }>;
 }
 
+/**
+ * 一个供给方能被软件驱动到什么程度（能力声明，2026-12-18 收口）。
+ * 软件自身能力（工具循环、护栏、技能、MCP、插件、提问、进度…）只实现一套：
+ * - driven（裸模型）：软件按 messages+tools 驱动，能力全量可用；
+ * - 外部 Agent：按声明决定软件工具能不能注入（hostTools）、能不能提问（ask）、
+ *   图片内联还是只列路径（imagesInline）、能不能续接旧会话（resume）。
+ * 声明缺失时按 kind 推导默认（见 providerCaps），手写假 Provider 不受影响。
+ */
+export interface ProviderCaps {
+  /** 接受 hostTools 注入（插件 / MCP / git / 自定义工具） */
+  hostTools?: boolean;
+  /** 有提问通道：运行时把 ask_user 挂给它；没声明就不要在提示里让它用 ask_user */
+  ask?: boolean;
+  /** 图片内联进请求体（缺省：model 类为 true——适配器自己读图；agent 类为 false，只在 prompt 里列路径） */
+  imagesInline?: boolean;
+  /** 支持 sessionKey 续接上一轮 Agent（服务端记得上下文） */
+  resume?: boolean;
+}
+
+/** 归一后的能力（driven 由 kind 决定，其余按声明、缺省 false，model 类图片缺省 true） */
+export function providerCaps(p: Provider): Required<ProviderCaps> & { driven: boolean } {
+  const c = p.caps ?? {};
+  return {
+    driven: p.kind === "model",
+    hostTools: !!c.hostTools,
+    ask: !!c.ask,
+    imagesInline: c.imagesInline ?? p.kind === "model",
+    resume: !!c.resume,
+  };
+}
+
+/** providerCaps() 的归一结果（运行时组件之间传递这份，不再重复推导） */
+export type ResolvedProviderCaps = ReturnType<typeof providerCaps>;
+
 export type Provider =
-  | { kind: "model"; id: string; adapter: ModelAdapter }
-  | { kind: "agent"; id: string; backend: AgentBackend };
+  | { kind: "model"; id: string; adapter: ModelAdapter; caps?: ProviderCaps }
+  | { kind: "agent"; id: string; backend: AgentBackend; caps?: ProviderCaps };
 
 export type HarnessEvent =
   | { type: "run_start"; runId: string; provider: string; input: string }

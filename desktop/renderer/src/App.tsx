@@ -321,7 +321,10 @@ function Shell({ state, refresh }: { state: AppState; refresh: () => void }) {
     localStorage.setItem("theme", theme);
   }, [theme]);
   useEffect(() => {
-    void api.setTheme(theme);
+    // 按钮区颜色取标题栏实际底色（--nav 的计算值）：标题栏、侧栏、状态栏共用 --nav，
+    // 主进程那边若再写一份死颜色迟早和这里漂移出一道看得见的缝
+    const nav = getComputedStyle(document.documentElement).getPropertyValue("--nav").trim();
+    void api.setTheme(theme, /^#[0-9a-f]{6}$/i.test(nav) ? nav : undefined);
   }, [theme]);
 
   const sessions = [...store.sessions].sort((a, b) => b.updated - a.updated);

@@ -2,6 +2,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { spawn } from "node:child_process";
 import type { AgentBackend } from "../core/types";
+import { CLI_NOT_FOUND_RE, decodeCliText } from "./cli-check";
 
 export interface CliAgentOptions {
   id: string;
@@ -54,20 +55,32 @@ export function cliAgent(o: CliAgentOptions): AgentBackend {
           : spawn(o.command, args, { cwd, env: { ...process.env, ...o.env } });
 
         let out = "";
-        let errBuf = "";
-        let pending = "";
+        const errChunks: Buffer[] = [];
+        // 输出先按字节攒、按行切开再整行解码：按块 toString("utf8") 会把跨块汉字切成乱码，
+        // Windows 控制台的 GBK 输出也要靠整段择优解码（decodeCliText）；换行字节在 UTF-8/GBK 里都不会混进多字节字符内部，按字节切行安全
+        let pendingOut: Buffer = Buffer.alloc(0);
+        let pendingErr: Buffer = Buffer.alloc(0);
+        const drainLines = (buf: Buffer, emit: (s: string) => void): Buffer => {
+          let rest = buf;
+          for (;;) {
+            const i = rest.indexOf(0x0a);
+            if (i < 0) break;
+            emit(decodeCliText(rest.subarray(0, i + 1)));
+            rest = rest.subarray(i + 1);
+          }
+          return Buffer.from(rest);
+        };
         child.stdout.on("data", (b: Buffer) => {
-          const s = b.toString("utf8");
-          out += s;
-          pending += s;
-          const lines = pending.split("\n");
-          pending = lines.pop() ?? "";
-          for (const l of lines) if (l.trim()) onProgress?.(l, "text");
+          pendingOut = drainLines(Buffer.concat([pendingOut, b]), s => {
+            out += s;
+            if (s.trim()) onProgress?.(s.trim(), "text");
+          });
         });
         child.stderr.on("data", (b: Buffer) => {
-          const s = b.toString("utf8");
-          errBuf += s;
-          for (const l of s.split("\n")) if (l.trim()) onProgress?.(l.trim(), "status");
+          errChunks.push(Buffer.from(b));
+          pendingErr = drainLines(Buffer.concat([pendingErr, b]), s => {
+            if (s.trim()) onProgress?.(s.trim(), "status");
+          });
         });
         onProgress?.(`已启动 ${o.command}，等待输出…`, "status");
 
@@ -86,8 +99,21 @@ export function cliAgent(o: CliAgentOptions): AgentBackend {
         child.on("close", code => {
           clearTimeout(timer);
           signal.removeEventListener("abort", onAbort);
+          if (pendingOut.length) {
+            const s = decodeCliText(pendingOut);
+            out += s;
+            if (s.trim()) onProgress?.(s.trim(), "text");
+          }
+          if (pendingErr.length) {
+            const s = decodeCliText(pendingErr);
+            if (s.trim()) onProgress?.(s.trim(), "status");
+          }
           if (signal.aborted) return reject(new Error("已中断"));
-          if (code !== 0) return reject(new Error(`${o.command} 退出码 ${code}：${(errBuf || out).slice(-500)}`));
+          if (code !== 0) {
+            const detail = decodeCliText(Buffer.concat(errChunks)).trim() || out.trim();
+            if (CLI_NOT_FOUND_RE.test(detail)) return reject(new Error(`找不到命令 ${o.command}（请先安装并保证在 PATH 中，或填绝对路径）`));
+            return reject(new Error(`${o.command} 退出码 ${code}：${detail.slice(-500)}`));
+          }
           resolve({ text: out.trim() });
         });
 

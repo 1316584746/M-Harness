@@ -10,6 +10,7 @@ import type { ApprovalCardIO } from "./group-task";
 import { approvalCard, approvalDoneCard, askCard, askDoneCard, parseCardAction, progressCard, type CardAction } from "./cards";
 import type { AskCardIO } from "./ask-gate";
 import { MAX_FILES, MAX_IMAGES, TIMEOUT_CODE, withRetry, downloadResource, explainFeishuError, fetchChatContext, fetchMessage, parseAttachments, parseJsonLoose, quoteBlock, quoteLimiter, type Exec } from "./feishu-api";
+import { decodeCliText } from "../models/cli-check";
 
 /** 群里提问做得比较久才另发一条 @ 提问人的提醒（改卡片不会推送；很快就答完的，人还在看着，不用再打扰） */
 const NOTIFY_AFTER_MS = 20_000;
@@ -116,6 +117,9 @@ export class LarkCliChannel {
   }
 
   private spawnConsumer(key: string, onEvent: (ev: any) => void) {
+    // 已有活着的 consumer 就别再起一个（start 被重复调用时防双开，两份订阅会互相抢消息；旧的死掉后由它自己的 close 处理重连）
+    const alive = this.consumers.get(key)?.child;
+    if (alive && alive.exitCode === null && alive.signalCode === null) return;
     const slot = this.consumers.get(key) ?? { backoff: 2000 };
     this.consumers.set(key, slot);
     const args = [...this.cfg.binArgs, "event", "consume", key, "--as", "bot"];
@@ -556,8 +560,11 @@ export const callTimeoutMs = (args: string[]): number => (args.includes("PATCH")
 export function runOnce(cfg: LarkCliCfg, args: string[], stdin?: string, cwd?: string, timeoutMs = callTimeoutMs(args)): Promise<{ code: number; stdout: string; stderr: string }> {
   return new Promise(resolve => {
     const child = spawnCli(cfg.bin, args, cwd ? { cwd } : {});
-    let stdout = "";
-    let stderr = "";
+    // 按块 += 字符串会把跨块切开的中文解坏（本机踩过的乱码同类）：先攒字节，结束时整段解码（UTF-8 优先、GBK 兜底）
+    const outChunks: Buffer[] = [];
+    const errChunks: Buffer[] = [];
+    const outText = () => decodeCliText(Buffer.concat(outChunks));
+    const errText = () => decodeCliText(Buffer.concat(errChunks));
     let settled = false;
     const done = (r: { code: number; stdout: string; stderr: string }) => {
       if (settled) return;
@@ -571,13 +578,14 @@ export function runOnce(cfg: LarkCliCfg, args: string[], stdin?: string, cwd?: s
       } catch {
         /* 已经退出 */
       }
-      done({ code: TIMEOUT_CODE, stdout, stderr: `lark-cli 超时（${timeoutMs}ms）${stderr ? " " + stderr : ""}` });
+      const err = errText();
+      done({ code: TIMEOUT_CODE, stdout: outText(), stderr: `lark-cli 超时（${timeoutMs}ms）${err ? " " + err : ""}` });
     }, timeoutMs);
     timer.unref?.();
-    child.stdout.on("data", d => (stdout += d));
-    child.stderr.on("data", d => (stderr += d));
-    child.on("error", e => done({ code: -1, stdout, stderr: e.message }));
-    child.on("close", code => done({ code: code ?? -1, stdout, stderr }));
+    child.stdout.on("data", d => outChunks.push(Buffer.from(d)));
+    child.stderr.on("data", d => errChunks.push(Buffer.from(d)));
+    child.on("error", e => done({ code: -1, stdout: outText(), stderr: e.message }));
+    child.on("close", code => done({ code: code ?? -1, stdout: outText(), stderr: errText() }));
     child.stdin.on("error", () => {});
     child.stdin.end(stdin ?? "", "utf8");
   });

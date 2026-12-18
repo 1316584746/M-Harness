@@ -28,9 +28,15 @@ export function startServer(rt: Runtime, channels = buildChannels(rt), log = con
   const devEnabled = isLoopback(host);
 
   const server = http.createServer(async (req, res) => {
+    res.on("error", () => {}); // 对方先断开（回调超时重发常见）时别让写响应抛未处理错误拖垮进程
     const send = (status: number, body: unknown) => {
-      res.writeHead(status, { "content-type": "application/json; charset=utf-8" });
-      res.end(JSON.stringify(body));
+      if (res.writableEnded || res.destroyed) return;
+      try {
+        res.writeHead(status, { "content-type": "application/json; charset=utf-8" });
+        res.end(JSON.stringify(body));
+      } catch {
+        /* 对方已经走了 */
+      }
     };
     try {
       const url = new URL(req.url ?? "/", `http://${req.headers.host ?? "localhost"}`);

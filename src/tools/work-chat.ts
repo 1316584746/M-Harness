@@ -1,6 +1,7 @@
 import { runMeegle, type FeishuProjectConfig } from "./feishu-project";
 import { spawnCli } from "./cli-spawn";
 import { parseJson } from "./workbench";
+import { decodeCliText } from "../models/cli-check";
 
 /** 一个需求（飞书项目工作项）对应的飞书群 */
 export interface WorkChat {
@@ -63,7 +64,7 @@ function larkApi(cfg: LarkBin, apiPath: string, as: "user" | "bot"): Promise<unk
     child.on("error", () => (clearTimeout(timer), resolve(null)));
     child.on("close", () => {
       clearTimeout(timer);
-      resolve(parseJson(Buffer.concat(out).toString("utf8")));
+      resolve(parseJson(decodeCliText(Buffer.concat(out))));
     });
     child.stdin.on("error", () => {});
     child.stdin.end();
@@ -133,8 +134,8 @@ export function createChat(lark: LarkBin | undefined, req: { name: string; descr
     child.on("error", e => (clearTimeout(timer), resolve({ ok: false, error: `找不到 lark-cli：${e.message}` })));
     child.on("close", async code => {
       clearTimeout(timer);
-      const so = Buffer.concat(out).toString("utf8");
-      const se = Buffer.concat(err).toString("utf8");
+      const so = decodeCliText(Buffer.concat(out));
+      const se = decodeCliText(Buffer.concat(err));
       const id = code === 0 ? parseChatRef(so) : undefined;
       if (!id) return resolve({ ok: false, error: explainCliError(so, se) || `建群失败（lark-cli 退出码 ${code}）` });
       const info = await chatInfo(cfg, id).catch(() => ({}) as { name?: string; status?: string });
@@ -160,7 +161,7 @@ function larkSearch(cfg: LarkBin, query: string): Promise<unknown | null> {
     child.on("error", () => (clearTimeout(timer), resolve(null)));
     child.on("close", () => {
       clearTimeout(timer);
-      resolve(parseJson(Buffer.concat(out).toString("utf8")));
+      resolve(parseJson(decodeCliText(Buffer.concat(out))));
     });
     child.stdin.on("error", () => {});
     child.stdin.end();

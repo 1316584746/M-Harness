@@ -18,6 +18,8 @@ const TYPE_LABEL: Record<string, string> = {
   cli: "命令行 Agent",
 };
 const PRESETS = ["codex", "cursor-cli", "claude-code", "antigravity"];
+/** 预设名 → 实际命令名（与后端 CLI_PRESETS 对齐，仅文案展示用，让用户看清留空时跑的是哪个命令） */
+const PRESET_COMMAND: Record<string, string> = { codex: "codex", "cursor-cli": "cursor-agent", "claude-code": "claude", antigravity: "agy" };
 const HAS_KEY = new Set(["openai-compat", "anthropic", "cursor-sdk"]);
 /** Google 两类走本机 ACP CLI，不需要 API Key */
 const ACP_CLI = new Set(["google", "google-antigravity"]);
@@ -473,8 +475,8 @@ export function ProviderCard({
           label="CLI 命令"
           hint={
             type === "google-antigravity"
-              ? "默认 agy（ACP 读本机工作区）。需登录：终端运行 agy login，浏览器里用 Google 账号授权一次"
-              : "默认 gemini（ACP 读本机工作区）。需登录：终端运行 gemini，选 Login with Google 登录一次"
+              ? "留空默认 agy（ACP 读本机工作区），不在 PATH 时才填绝对路径。登录：终端运行 agy login，浏览器里用 Google 账号授权一次"
+              : "留空默认 gemini（ACP 读本机工作区），不在 PATH 时才填绝对路径。登录：终端运行 gemini，选 Login with Google 登录一次"
           }
         >
           <input
@@ -574,8 +576,12 @@ export function ProviderCard({
               ))}
             </select>
           </Field>
-          <Field label="命令" required={!d.preset} hint="留空使用预设命令">
-            <input className={req.cls("command", "input mono")} data-req="command" value={d.command} placeholder="codex" onChange={e => set("command", e.target.value)} />
+          <Field
+            label="命令"
+            required={!d.preset}
+            hint={d.preset ? `留空使用预设命令 ${PRESET_COMMAND[d.preset] ?? d.preset}；填了则覆盖（不在 PATH 时填绝对路径）` : "没选预设时必填：可执行文件名或绝对路径"}
+          >
+            <input className={req.cls("command", "input mono")} data-req="command" value={d.command} placeholder={d.preset ? PRESET_COMMAND[d.preset] ?? d.preset : "如 codex"} onChange={e => set("command", e.target.value)} />
           </Field>
         </>
       )}
@@ -761,8 +767,8 @@ export function AddProvider({
           label="CLI 命令"
           hint={
             type === "google-antigravity"
-              ? "默认 agy，需先登录：终端运行 agy login，浏览器里用 Google 账号授权一次"
-              : "默认 gemini，需先登录：终端运行 gemini，选 Login with Google 登录一次"
+              ? "留空默认 agy，不在 PATH 时才填绝对路径。登录：终端运行 agy login 浏览器授权一次"
+              : "留空默认 gemini，不在 PATH 时才填绝对路径。登录：运行 gemini 选 Login with Google 一次"
           }
         >
           <input

@@ -25,7 +25,7 @@ export function haveVersions(market: MarketResult | null): Record<string, string
   return out;
 }
 
-const COLORS = ["#3b82f6", "#8b5cf6", "#10b981", "#f59e0b", "#ef4444", "#06b6d4", "#ec4899", "#6366f1", "#14b8a6", "#f97316"];
+const COLORS = ["#6d87a8", "#8a7aa8", "#6d9a72", "#c49a52", "#bf6a5a", "#6d9aa8", "#b07788", "#777fa5", "#6d9a8d", "#c07f4e"];
 
 /** 没有图标的插件：取名字第一个字，按名字挑一个稳定的颜色 */
 export function Avatar({ name, size = 36 }: { name: string; size?: number }) {

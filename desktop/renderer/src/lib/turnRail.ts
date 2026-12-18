@@ -15,7 +15,7 @@ export interface RailItem {
 }
 
 /** 回答去掉 markdown 记号后截一小段，给悬停卡片用 */
-export function plainSnippet(md: string, max = 140): string {
+export function plainSnippet(md: string, max = 90): string {
   // 流式输出时每个字都会重算一遍所有轮次的摘要：只看开头一段，免得很长的回答把界面拖慢
   const s = md
     .slice(0, 6000)
@@ -35,7 +35,7 @@ export function railItems(turns: RailTurn[]): RailItem[] {
     const t = turns[i]!;
     if (t.role !== "user") continue;
     const a = turns[i + 1]?.role === "assistant" ? turns[i + 1]! : undefined;
-    out.push({ id: t.id, ask: plainSnippet(t.text, 80) || "（图片）", reply: a ? plainSnippet(a.text || "", 140) || (a.status === "running" ? "回答中…" : "") : "" });
+    out.push({ id: t.id, ask: plainSnippet(t.text, 48) || "（图片）", reply: a ? plainSnippet(a.text || "", 90) || (a.status === "running" ? "回答中…" : "") : "" });
   }
   return out;
 }

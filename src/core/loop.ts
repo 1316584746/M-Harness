@@ -1,6 +1,6 @@
 import { ContextManager, dropControlHints, slimMessagesForHistory, truncate } from "./context";
 import { Guardrails, denyAll, type Approver } from "./guardrails";
-import type { Asker, Emit, HarnessEvent, HostTool, ModelAdapter, Msg, Provider, RunResult, Tool } from "./types";
+import type { Asker, Emit, HarnessEvent, HostTool, ModelAdapter, Msg, Provider, ResolvedProviderCaps, RunResult, Tool } from "./types";
 import { newRunId } from "./trace";
 import { ToolOutputStore } from "../tools/tool-output";
 import type { PausableDeadline } from "./deadline";
@@ -36,6 +36,8 @@ export interface RunOptions {
   /** 沙箱根目录 */
   root: string;
   runId?: string;
+  /** 供给方能力声明（归一后的）：委托路径按它决定转发哪些参数（图片内联/续接等），不给则按 kind 默认 */
+  caps?: ResolvedProviderCaps;
   /** 外部 Agent 的会话标识：同一个值 = 续接同一个 Agent（见 DelegateInput.sessionKey） */
   sessionKey?: string;
   /** 开全新上下文（不续接旧 Agent） */
@@ -391,7 +393,8 @@ export async function runDelegate(
       ...(opts.sessionKey ? { sessionKey: opts.sessionKey, resumePrompt, ...(opts.freshSession ? { freshSession: true } : {}) } : {}),
       ...(opts.ask ? { ask: opts.ask } : {}),
       ...(opts.hostTools ? { hostTools: opts.hostTools } : {}),
-      images: opts.images,
+      // 图片内联按声明转发：不支持的后端只在 prompt 里列路径（上面 prompt 已包含），别把图片当内联参数塞给它
+      images: opts.caps && !opts.caps.imagesInline ? undefined : opts.images,
       cwd: opts.root,
       signal,
       onProgress: (line, kind) => {

@@ -64,7 +64,8 @@ export class DingtalkChannel implements Channel {
 
   verify(timestamp: string, sign: string, now = Date.now()): boolean {
     if (!timestamp || !sign) return false;
-    if (Math.abs(now - Number(timestamp)) > 3600_000) return false;
+    const ts = Number(timestamp);
+    if (!Number.isFinite(ts) || Math.abs(now - ts) > 3600_000) return false;
     const expect = dingtalkSign(timestamp, this.cfg.appSecret);
     const a = Buffer.from(expect);
     const c = Buffer.from(sign);

@@ -13,7 +13,7 @@ import { FlowLive, FlowTranscript } from "../components/FlowRun";
 import { ConvoAi, ConvoUser } from "../components/Convo";
 import { AdvanceDialog, type AdvanceOptions } from "../components/AdvanceDialog";
 import { CommitConfirmDialog, type CommitDraft } from "../components/CommitConfirmDialog";
-import { ContextDialog } from "../components/ContextDialog";
+import { SessionContext } from "../components/SessionContext";
 import { JumpToBottom, TurnRail } from "../components/TurnRail";
 import { StepFlow, type StepFlowItem } from "../components/StepFlow";
 
@@ -31,7 +31,7 @@ import { usePasteText } from "../lib/pasteText";
 import { useAtBottom, useStickBottom } from "../lib/useStickBottom";
 import { parseGroupTag } from "../../../../src/channels/group-task";
 import { isRunning, type ChatStore, type StepRef, type Turn } from "../lib/chatStore";
-import { blockedSteps, branchNote, composeStep, flowSteps, visibleSteps } from "../lib/actionSteps";
+import { blockedSteps, branchNote, composeStep, flowSteps, landingStepName, visibleSteps } from "../lib/actionSteps";
 import { isProductRevision, latestProductsFromTurns, productDisplayRound, productRevisionExtra, resolveProductRevision } from "../lib/taskArtifacts";
 import { parseContinue } from "../../../../src/prompt/continue";
 import { verifyAdvance } from "../lib/advance";
@@ -211,9 +211,14 @@ export function TaskPage({
   const [sel, setSel] = useState<number | null>(null);
   const [tabKey, setTabKey] = useState<string | null>(null);
   const selRound = rounds.find(r => r.n === sel && r.user.step);
-  // 默认停在最新一个「动作」的产物上；一个动作都没跑过时，左边什么产物都没有
+  // 进入任务默认停在流程当前节点（见 landingStepName：正在跑的 > 黄点当前步 > 最远已完成步 > 最近执行步）；
+  // 一个动作都没跑过时，左边什么产物都没有
+  const preferredKey = useMemo(
+    () => landingStepName(flowSteps(parseCfg(state.configText)), rounds.map(r => ({ stepId: r.user.step?.id, stepName: r.user.step?.name, status: r.ai?.status }))),
+    [rounds, state.configText],
+  );
   const lastStep = [...rounds].reverse().find(r => r.user.step);
-  const activeKey = selRound ? stepKey(selRound) : (tabKey ?? (lastStep ? stepKey(lastStep) : ""));
+  const activeKey = selRound ? stepKey(selRound) : (tabKey ?? (preferredKey || (lastStep ? stepKey(lastStep) : "")));
   const cur = selRound ?? stepTabs.find(t => t.key === activeKey)?.round ?? lastStep;
   /** 左侧当前产物对应的步骤：右侧自由追问默认绑到它，改完同步覆盖左边 */
   const activeProductStep = cur?.user.step;
@@ -338,7 +343,8 @@ export function TaskPage({
   const [grp, setGrp] = useState<WorkChatDTO | null>(null);
   const [grpBusy, setGrpBusy] = useState(false);
   const [grpOpen, setGrpOpen] = useState(false);
-  const [ctxOpen, setCtxOpen] = useState(false);
+  /** 上下文看板：会话上下文从弹窗里移出来，直接在左侧区域展示（盖过产物区，再点一次切回）。任务文档清单已并进「基本信息」弹窗 */
+  const [ctxBoard, setCtxBoard] = useState(false);
   const [infoOpen, setInfoOpen] = useState(false);
   const [advOpen, setAdvOpen] = useState(false);
   /** 页眉流程条点灰步打开推进弹窗时预选的那一步（点输入框旁的推进按钮时清空） */
@@ -368,7 +374,7 @@ export function TaskPage({
     }
     // 一步一槽（flowSteps）：开了替换的自定义顶位只算自己的；对应同一步的其它跑法（含老配置同名自定义）
     // 合进那一步槽位，状态/次数按槽里最后一轮合算，不在末尾另起同名步骤
-    return flowSteps(parseCfg(state.configText)).map(d => {
+    const items: StepFlowItem[] = flowSteps(parseCfg(state.configText)).map(d => {
       let latest: (typeof rounds)[number] | undefined;
       let latestIdx = -1;
       let count = 0;
@@ -384,7 +390,11 @@ export function TaskPage({
       const state: StepFlowItem["state"] = !latest ? "todo" : st === "running" ? "running" : st === "done" ? (runningId || !d.ids.includes(lastExecutedId ?? "") ? "done" : "current") : "failed";
       return { id: d.id, name: d.name, state, count, on: d.names.includes(activeKey), blockedReason: blocked[d.id], pickName: latest?.user.step?.name ?? d.name };
     });
-  }, [state.configText, rounds, activeKey, blocked]);
+    // 终点节点「任务完成」：无条件追加在 flowSteps 之后——设置里加了独立自定义动作时它们排在前面，完成永远最后。
+    // 它不是动作步骤（没有 stepId 轮次、也不进 landingStepName 的槽位计算），状态只看任务本身是否已完成。
+    items.push({ id: "__done__", name: "任务完成", state: task.done ? "done" : "todo", count: 0, on: false, terminal: true });
+    return items;
+  }, [state.configText, rounds, activeKey, blocked, task.done]);
   /** chatId：指定要读的群（刚关联 / 刚创建时用）；null = 用飞书项目里的默认群；不传 = 任务上记着的群，没有就用默认 */
   const loadGroup = useCallback(
     async (chatId?: string | null) => {
@@ -909,15 +919,21 @@ export function TaskPage({
               >
                 <div className="flow-proc" data-testid="flow-proc">
                   <FlowTranscript events={r.ai.events} times={r.ai.times?.length === r.ai.events.length ? r.ai.times : undefined} startedAt={r.ai.startedAt} running={st === "running"} brief={!!r.user.step} />
-                  {/* 步骤轮（方案设计 / 进行开发…）：完整正文除了左侧产物栏，对话里也直接贴出来（以前不贴，用户以为没产出） */}
+                  {/* 步骤轮（方案设计 / 进行开发…）：正文就是这一步的产物、已同步到左侧产物栏，对话里不再全贴一遍（长文把事件流淹了），只给一行提示；点它回左侧看这份产物（右侧铺满/看板开着时顺带切回来） */}
                   {r.user.step && st === "done" && r.ai.text?.trim() && (
-                    <div className="ft-say step-product" data-testid="flow-step-product">
-                      <Markdown text={repairFlatMarkdown(r.ai.text)} />
-                      <div className="step-summary-note">
-                        <a className="link" onClick={() => (setSel(r.n), setTabKey(null))}>
-                          在左侧「{r.user.step.name}」产物栏查看 →
-                        </a>
-                      </div>
+                    <div className="step-summary-note" data-testid="flow-step-product">
+                      已同步到左侧「{r.user.step.name}」产物栏，
+                      <a
+                        className="link"
+                        onClick={() => {
+                          setCtxBoard(false);
+                          setFlowMode("normal");
+                          setSel(r.n);
+                          setTabKey(null);
+                        }}
+                      >
+                        点这里查看 →
+                      </a>
                     </div>
                   )}
                   {/* 自由对话（无 step）：事件流若仍没有主文，用落盘 text 兜底。追问同步产物走 brief，正文在左侧，这里不重复贴 */}
@@ -973,19 +989,8 @@ export function TaskPage({
         </span>
         <span className="chip">{SOURCE_TEXT[task.source]}</span>
         <span className="spacer" />
-        {!task.done && (
-          <button
-            className="btn sm"
-            data-testid="task-suspend"
-            title={task.suspended ? "恢复（取消挂起）" : "挂起（先放一边，以后再继续）"}
-            onClick={() => tasks.quiet(task.id, { suspended: !task.suspended })}
-          >
-            <Icon name={task.suspended ? "play" : "pause"} size={14} /> {task.suspended ? "恢复" : "挂起"}
-          </button>
-        )}
-        <button className="btn sm" data-testid="task-done" onClick={() => tasks.update(task.id, { done: !task.done })}>
-          <Icon name="check" size={14} /> {task.done ? "重新打开" : "完成"}
-        </button>
+        {/* 页眉只留「放弃」：挂起/恢复在侧边栏任务条目上也有；完成/重新打开已做成流程条末尾的终点节点（点「任务完成」）。
+            放弃留在这里是因为它有两步确认（放弃→确认放弃），侧边栏那个 × 是点一下直接删、没有确认。 */}
         {confirmDrop ? (
           <button className="btn sm danger" data-testid="task-drop-confirm" onClick={() => onRemove(task.id)} onBlur={() => setConfirmDrop(false)} autoFocus>
             确认放弃
@@ -1007,6 +1012,7 @@ export function TaskPage({
           setAdvStepId(blocked[it.id] ? null : it.id);
           setAdvOpen(true);
         }}
+        onFinish={() => tasks.update(task.id, { done: !task.done })}
       />
 
       <div className="task-bar" ref={bar}>
@@ -1103,8 +1109,8 @@ export function TaskPage({
           <button className={`act-chip ${infoOpen ? "on" : ""}`} data-testid="task-info-btn" onClick={() => setInfoOpen(true)}>
             <Icon name="info" size={13} /> 基本信息
           </button>
-          <button className={`act-chip ${ctxOpen ? "on" : ""}`} data-testid="task-ctx-btn" onClick={() => setCtxOpen(true)}>
-            <Icon name="list" size={13} /> 上下文
+          <button className={`act-chip ${ctxBoard ? "on" : ""}`} data-testid="task-ctx-board-btn" onClick={() => setCtxBoard(b => !b)} title="这段任务对话的上下文构成、token、耗时和时间线（来自「上下文洞察」插件），在左侧区域展示">
+            <Icon name="list" size={13} /> 上下文看板
           </button>
           <div className="pop-wrap">
             <button className={`act-chip ${pop === "mcp" ? "on" : ""}`} data-testid="task-mcp-btn" onClick={() => setPop(pop === "mcp" ? null : "mcp")}>
@@ -1165,7 +1171,6 @@ export function TaskPage({
         />
       )}
       {infoOpen && <InfoDialog task={task} repos={repos} sourceText={SOURCE_TEXT[task.source]} schedule={range(task)} onClose={() => setInfoOpen(false)} onSave={patch => tasks.update(task.id, patch)} onRepos={setTaskRepos} />}
-      {ctxOpen && <ContextDialog task={task} turns={turns} onClose={() => setCtxOpen(false)} onChange={patch => tasks.update(task.id, patch)} />}
       {grpOpen && (
         <GroupDialog
           task={task}
@@ -1182,7 +1187,23 @@ export function TaskPage({
 
       <div className="task-body" ref={bodyRef} data-flow={flowMode} data-testid="task-body" style={{ ["--flow-w" as string]: `${flowW}px` }}>
         <div className="task-main">
-          {cur ? (
+          {ctxBoard ? (
+            <>
+              <div className="out-tabs" data-testid="ctx-board-head">
+                <span className="out-title">
+                  <Icon name="list" size={13} /> 上下文看板
+                  <em>只看本任务这段对话</em>
+                </span>
+                <span className="spacer" />
+                <button className="btn sm ghost" data-testid="ctx-board-close" onClick={() => setCtxBoard(false)}>
+                  <Icon name="x" size={13} /> 回到产物
+                </button>
+              </div>
+              <div className="ctx-board-body" data-testid="ctx-board">
+                <SessionContext convId={`task-${task.id}`} turns={turns} />
+              </div>
+            </>
+          ) : cur ? (
             <>
               <div className="out-tabs">
                 <span className="out-title">

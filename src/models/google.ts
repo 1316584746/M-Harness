@@ -8,6 +8,8 @@ export interface GoogleOptions {
   command?: string;
   /** ACP 参数，默认 ["--acp"] */
   args?: string[];
+  /** 透传给子进程的环境变量（如 GEMINI_API_KEY 走 API Key 登录，免浏览器 OAuth） */
+  env?: Record<string, string>;
   /** 兼容旧配置：已忽略（改走本机 CLI 登录） */
   apiKey?: string;
   baseURL?: string;
@@ -42,6 +44,7 @@ export function google(o: GoogleOptions): AgentBackend {
     command,
     args,
     model: o.model,
+    env: o.env,
     label: "Google Gemini",
   });
 }

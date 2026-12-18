@@ -5,6 +5,7 @@ import path from "node:path";
 import tls from "node:tls";
 import { CONN_FIELDS, DEFAULTS, fieldVisible, isSecretField, type ConnTestResult, type ConnectionInput } from "../shared/connections";
 import { testSls } from "./sls";
+import { decodeCliText } from "../../src/models/cli-check";
 
 /**
  * 测试连接：只做「能不能连上、对面是不是想要的服务」这类探测，不执行任何业务操作。
@@ -190,7 +191,7 @@ async function gitlabCall(fetchImpl: typeof fetch, url: string, init: { method?:
       const r = https.request(url, { method: init.method ?? "GET", headers: init.headers, rejectUnauthorized: false, timeout: TIMEOUT }, res => {
         const chunks: Buffer[] = [];
         res.on("data", d => chunks.push(d));
-        res.on("end", () => resolve({ status: res.statusCode ?? 0, text: Buffer.concat(chunks).toString("utf8") }));
+        res.on("end", () => resolve({ status: res.statusCode ?? 0, text: decodeCliText(Buffer.concat(chunks)) }));
       });
       r.on("timeout", () => r.destroy(Object.assign(new Error("timeout"), { name: "TimeoutError" })));
       r.on("error", reject);

@@ -1,4 +1,5 @@
 import { spawn, type ChildProcessWithoutNullStreams } from "node:child_process";
+import { decodeCliText } from "../../src/models/cli-check";
 
 /**
  * 插件后台程序（sidecar）：一个常驻子进程，stdin / stdout 走 JSON-RPC 2.0，日志走 stderr。
@@ -73,7 +74,8 @@ export class Sidecar {
   private raw: Buffer = Buffer.alloc(0);
   private seq = 0;
   private pending = new Map<number, Pending>();
-  private err = "";
+  private errChunks: Buffer[] = [];
+  private errBytes = 0;
   private dead?: string;
   capabilities: string[] = [];
 
@@ -89,7 +91,7 @@ export class Sidecar {
 
   /** 最近的 stderr（出错时给用户看） */
   get stderr(): string {
-    return this.err.trim();
+    return decodeCliText(Buffer.concat(this.errChunks)).trim();
   }
 
   async start(): Promise<void> {
@@ -101,8 +103,12 @@ export class Sidecar {
       child.stdout.setEncoding("utf8");
       child.stdout.on("data", (s: string) => this.onData(s));
     }
-    child.stderr.setEncoding("utf8");
-    child.stderr.on("data", (s: string) => (this.err = (this.err + s).slice(-ERR_KEEP)));
+    child.stderr.on("data", (b: Buffer) => {
+      const buf = Buffer.from(b);
+      this.errChunks.push(buf);
+      this.errBytes += buf.length;
+      while (this.errBytes > ERR_KEEP && this.errChunks.length > 1) this.errBytes -= this.errChunks.shift()!.length;
+    });
     child.stdin.on("error", () => {});
     const spawnErr = new Promise<never>((_, reject) => child.once("error", e => reject(new Error(`启动失败：${e.message}`))));
     child.on("exit", (code, sig) => this.die(`后台程序已退出（${sig ?? `退出码 ${code}`}）${this.stderr ? `：${this.stderr.slice(-300)}` : ""}`));

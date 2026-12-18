@@ -1,5 +1,6 @@
 import { spawn, type ChildProcessWithoutNullStreams } from "node:child_process";
 import type { ProgressKind } from "../core/types";
+import { CLI_NOT_FOUND_RE, decodeCliText } from "./cli-check";
 
 /** ACP JSON-RPC 消息（一行一条，禁止内嵌换行） */
 type JsonRpcMsg = {
@@ -40,7 +41,8 @@ export class AcpClient {
   private pending = new Map<number | string, { resolve: (v: any) => void; reject: (e: Error) => void }>();
   private onUpdate: AcpUpdateHandler | undefined;
   private closed = false;
-  private stderr = "";
+  private stderrChunks: Buffer[] = [];
+  private stderrBytes = 0;
 
   constructor(private readonly opts: AcpClientOptions) {}
 
@@ -65,15 +67,23 @@ export class AcpClient {
         }) as ChildProcessWithoutNullStreams);
 
     this.child.stdout.setEncoding("utf8");
-    this.child.stderr.setEncoding("utf8");
     this.child.stdout.on("data", (chunk: string) => this.onStdout(chunk));
-    this.child.stderr.on("data", (chunk: string) => {
-      this.stderr += chunk;
+    // stderr 是给人看的诊断文本：Windows 上常是 GBK 控制台输出，先攒字节、退出时按整段解码（UTF-8 优先、解不干净回退 GBK），
+    // 按块 setEncoding("utf8") 收会把中文报错解成满屏乱码（agy 没装时实际踩到过）
+    this.child.stderr.on("data", (chunk: Buffer) => {
+      const b = Buffer.from(chunk);
+      this.stderrChunks.push(b);
+      this.stderrBytes += b.length;
+      while (this.stderrBytes > 65_536 && this.stderrChunks.length > 1) this.stderrBytes -= this.stderrChunks.shift()!.length;
     });
     this.child.on("error", e => this.failAll(new Error(`无法启动 ${this.opts.command}：${e.message}（是否已安装并在 PATH 中？）`)));
     this.child.on("close", code => {
       this.closed = true;
-      const tip = (this.stderr || "").trim().slice(-400);
+      const tip = decodeCliText(Buffer.concat(this.stderrChunks)).trim().slice(-400);
+      if (CLI_NOT_FOUND_RE.test(tip)) {
+        this.failAll(new Error(`找不到命令 ${this.opts.command}（请先安装并保证在 PATH 中，或在设置里填绝对路径）`));
+        return;
+      }
       this.failAll(new Error(`${this.opts.command} 已退出（码 ${code ?? "?"}）${tip ? "：" + tip : ""}`));
     });
 
