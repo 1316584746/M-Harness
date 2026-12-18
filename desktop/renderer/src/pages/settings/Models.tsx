@@ -7,6 +7,7 @@ import { SearchSelect } from "../../components/SearchSelect";
 import { envVarFor, useConfigEditor, type Cfg } from "../../lib/configEdit";
 import { normalizeEndpoint } from "../../../../shared/endpoint";
 import { accountLabel } from "../../../../../src/tools/provider-account-meta";
+import { PRICE_TAG_LABEL, type ModelPriceTag } from "../../../../../src/models/model-pricing";
 
 const TYPE_LABEL: Record<string, string> = {
   "openai-compat": "OpenAI 兼容",
@@ -17,7 +18,9 @@ const TYPE_LABEL: Record<string, string> = {
   cli: "命令行 Agent",
 };
 const PRESETS = ["codex", "cursor-cli", "claude-code", "antigravity"];
-const HAS_KEY = new Set(["openai-compat", "anthropic", "cursor-sdk", "google", "google-antigravity"]);
+const HAS_KEY = new Set(["openai-compat", "anthropic", "cursor-sdk"]);
+/** Google 两类走本机 ACP CLI，不需要 API Key */
+const ACP_CLI = new Set(["google", "google-antigravity"]);
 interface Draft {
   apiKey: string;
   baseURL: string;
@@ -28,7 +31,7 @@ interface Draft {
   effort: string;
   /** Cursor：快速模式（空 = 模型默认，"1" 开，"0" 关） */
   fast: string;
-  /** Google Antigravity：单次任务 token 上限（空 = 不限制） */
+  /** Google Antigravity：单次任务 token 上限（空 = 不限制；ACP 模式下已忽略） */
   maxTotalTokens: string;
 }
 
@@ -132,8 +135,8 @@ interface ProbeState {
   res?: KeyProbeDTO;
 }
 
-/** Key（和 Base URL）一变化就自动校验，并拉取模型列表与账号信息（防抖 0.6 秒，旧请求结果会被丢弃） */
-function useKeyProbe(type: string, baseURL: string, apiKey: string) {
+/** Key / Base URL / ACP 命令一变化就自动校验并拉模型列表（防抖 0.6 秒，旧请求结果会被丢弃） */
+function useKeyProbe(type: string, baseURL: string, apiKey: string, command = "") {
   const [st, setSt] = useState<ProbeState>({ status: "idle" });
   const [tick, setTick] = useState(0);
   const seq = useRef(0);
@@ -141,9 +144,11 @@ function useKeyProbe(type: string, baseURL: string, apiKey: string) {
   useEffect(() => {
     const key = apiKey.trim();
     const url = baseURL.trim();
-    const ready = HAS_KEY.has(type) && key.length >= 8 && (type !== "openai-compat" || /^https?:\/\//i.test(url));
+    const cmd = command.trim();
+    const readyAcp = ACP_CLI.has(type);
+    const readyKey = HAS_KEY.has(type) && key.length >= 8 && (type !== "openai-compat" || /^https?:\/\//i.test(url));
     const my = ++seq.current;
-    if (!ready) {
+    if (!readyAcp && !readyKey) {
       setSt({ status: "idle" });
       return;
     }
@@ -151,15 +156,18 @@ function useKeyProbe(type: string, baseURL: string, apiKey: string) {
     const wait = delay.current;
     delay.current = 600;
     const t = setTimeout(async () => {
-      const r = await api.listModels({ type, baseURL: url, apiKey: key });
+      const r = await api.listModels(
+        readyAcp ? { type, ...(cmd ? { command: cmd } : {}) } : { type, baseURL: url, apiKey: key },
+      );
       if (my === seq.current) setSt({ status: r.ok ? "ok" : "bad", res: r });
     }, wait);
     return () => clearTimeout(t);
-  }, [type, baseURL, apiKey, tick]);
+  }, [type, baseURL, apiKey, command, tick]);
   return {
     ...st,
     models: st.res?.models ?? [],
     labels: st.res?.labels ?? {},
+    pricing: st.res?.pricing ?? ({} as Record<string, ModelPriceTag>),
     refresh: () => {
       delay.current = 0;
       setTick(n => n + 1);
@@ -182,7 +190,7 @@ function KeyInfo({ probe }: { probe: ReturnType<typeof useKeyProbe> }) {
     return (
       <div className="keyinfo loading" data-testid="key-info">
         <Icon name="refresh" size={15} />
-        <div>正在验证 Key 并加载模型…</div>
+        <div>正在检测并加载模型…</div>
       </div>
     );
   if (probe.status === "bad" || !probe.res?.ok)
@@ -235,10 +243,13 @@ function ModelPicker({
   reqKey?: string;
   invalid?: boolean;
 }) {
-  const { models, labels } = probe;
+  const { models, labels, pricing } = probe;
   const options = useMemo(
-    () => [...(value && !models.includes(value) ? [{ value, label: value, hint: "当前，不在列表中" }] : []), ...models.map(m => ({ value: m, label: labels[m] ?? m, hint: labels[m] ? m : undefined }))],
-    [models, labels, value],
+    () => [
+      ...(value && !models.includes(value) ? [{ value, label: value, hint: "当前，不在列表中" }] : []),
+      ...models.map(m => ({ value: m, label: labels[m] ?? m, hint: labels[m] ? m : undefined, tag: pricing[m] ? PRICE_TAG_LABEL[pricing[m]] : undefined, tagKind: pricing[m] })),
+    ],
+    [models, labels, pricing, value],
   );
   return (
     <div className="inputrow">
@@ -286,7 +297,8 @@ export function ProviderCard({
   };
   const [orig, setOrig] = useState<Draft>(initial);
   const [d, setD] = useState<Draft>(initial);
-  const probe = useKeyProbe(type, d.baseURL, d.apiKey);
+  const isGoogle = ACP_CLI.has(type);
+  const probe = useKeyProbe(type, d.baseURL, d.apiKey, d.command);
   const [msg, setMsg] = useState<{ ok: boolean; text: string } | null>(null);
   const [busy, setBusy] = useState(false);
 
@@ -333,16 +345,20 @@ export function ProviderCard({
 
   const req = useRequired();
   const modelRequired = type === "openai-compat" || type === "anthropic" || type === "google" || type === "google-antigravity";
-  const isGoogle = type === "google" || type === "google-antigravity";
   // 类型和地址对不上（选了 OpenAI 兼容却填了 …/anthropic）：运行时按地址判断协议，这里显示真实协议，保存时一并纠正
   const real = type === "openai-compat" || type === "anthropic" ? normalizeEndpoint(type, d.baseURL) : { type, baseURL: d.baseURL, notes: [] as string[] };
   const [testing, setTesting] = useState(false);
   const test = async () => {
     setTesting(true);
     setMsg(null);
-    const r = await api.testModel({ type, baseURL: d.baseURL, apiKey: d.apiKey, model: d.model, ...(type === "openai-compat" && d.effort ? { effort: d.effort } : {}) });
+    const r = await api.testModel({
+      type,
+      ...(isGoogle
+        ? { model: d.model, ...(d.command.trim() ? { command: d.command.trim() } : {}) }
+        : { baseURL: d.baseURL, apiKey: d.apiKey, model: d.model, ...(type === "openai-compat" && d.effort ? { effort: d.effort } : {}) }),
+    });
     setTesting(false);
-    setMsg(r.ok ? { ok: true, text: `测试调用成功（${r.ms} ms）${r.notes?.length ? "；" + r.notes.join("；") : ""}` } : { ok: false, text: `测试调用没通过：${r.error}` });
+    setMsg(r.ok ? { ok: true, text: `测试成功（${r.ms} ms）${r.notes?.length ? "；" + r.notes.join("；") : ""}` } : { ok: false, text: `测试没通过：${r.error}` });
   };
   const save = async () => {
     const miss = req.check([
@@ -371,9 +387,11 @@ export function ProviderCard({
         else if (n.type === "anthropic") delete p.baseURL;
       }
       if (isGoogle) {
-        const b = d.baseURL.trim();
-        if (b) p.baseURL = b;
-        else delete p.baseURL;
+        delete p.baseURL;
+        delete p.apiKey;
+        delete p.maxTotalTokens;
+        if (d.command.trim()) p.command = d.command.trim();
+        else delete p.command;
       }
       if (type !== "cli") {
         if (d.model) p.model = d.model;
@@ -387,11 +405,6 @@ export function ProviderCard({
         // 思考强度（Thinking）：openai-compat 走 reasoning_effort；不填 = 模型默认
         if (d.effort) p.effort = d.effort;
         else delete p.effort;
-      }
-      if (type === "google-antigravity") {
-        const n = Number(d.maxTotalTokens.trim());
-        if (d.maxTotalTokens.trim() && Number.isFinite(n) && n > 0) p.maxTotalTokens = Math.round(n);
-        else delete p.maxTotalTokens;
       }
       if (type === "cli") {
         if (d.preset) p.preset = d.preset;
@@ -440,27 +453,41 @@ export function ProviderCard({
         </Field>
       )}
 
-      {(type === "openai-compat" || type === "anthropic" || isGoogle) && (
+      {isGoogle && (
+        <Field
+          label="CLI 命令"
+          hint={
+            type === "google-antigravity"
+              ? "默认 agy。本机需已安装 Antigravity CLI，并在终端运行过一次 agy 登录。走 ACP（agy acp），能读写本机工作区"
+              : "默认 gemini。本机需已安装 Gemini CLI，并在终端登录过。走 ACP（gemini --acp），能读写本机工作区"
+          }
+        >
+          <input
+            className="input mono"
+            data-testid={`acp-cmd-${name}`}
+            value={d.command}
+            placeholder={type === "google-antigravity" ? "agy" : "gemini"}
+            onChange={e => set("command", e.target.value)}
+          />
+          <KeyInfo probe={probe} />
+        </Field>
+      )}
+
+      {(type === "openai-compat" || type === "anthropic") && (
         <Field
           label="Base URL"
           required={type === "openai-compat"}
           hint={
             type === "anthropic"
               ? "留空使用官方地址"
-              : type === "google"
-                ? "留空用官方 https://generativelanguage.googleapis.com；代理 / 中转填根地址（不要带 /v1beta）"
-                : type === "google-antigravity"
-                  ? "留空用官方 https://generativelanguage.googleapis.com（Gemini API Key，走官方 @google/genai 的 Interactions API）；在 Google 云端沙箱里跑，看不到本机工作区；改本机仓库用 Google Gemini 模型或 Antigravity CLI"
-                  : "OpenCode：按量计费用 Zen（https://opencode.ai/zen/v1）；订了 Go 用 Go 地址（https://opencode.ai/zen/go/v1，粘贴官方的 …/inference/go/openai/v1 会自动规整）。两者不能混，混了会 402 余额不足 / 429 套餐额度"
+              : "OpenCode：按量计费用 Zen（https://opencode.ai/zen/v1）；订了 Go 用 Go 地址（https://opencode.ai/zen/go/v1，粘贴官方的 …/inference/go/openai/v1 会自动规整）。两者不能混，混了会 402 余额不足 / 429 套餐额度"
           }
         >
           <input
             className={req.cls("baseURL", "input mono")}
             data-req="baseURL"
             value={d.baseURL}
-            placeholder={
-              type === "anthropic" ? "https://api.anthropic.com" : isGoogle ? "https://generativelanguage.googleapis.com" : "https://opencode.ai/zen/v1"
-            }
+            placeholder={type === "anthropic" ? "https://api.anthropic.com" : "https://opencode.ai/zen/v1"}
             onChange={e => set("baseURL", e.target.value)}
           />
         </Field>
@@ -472,8 +499,10 @@ export function ProviderCard({
           required={modelRequired}
           hint={
             type === "google-antigravity"
-              ? "Antigravity Agent 底层模型：gemini-4-hydrogen（默认）/ gemini-4-carbon / gemini-4-neon / gemini-3.8-flash / gemini-3.6-flash / gemini-3.5-flash-lite"
-              : undefined
+              ? "Antigravity 底层模型：gemini-4-hydrogen（默认，免费）/ gemini-4-carbon（收费）/ gemini-4-neon（收费）/ gemini-3.8-flash（免费）等"
+              : type === "google"
+                ? "经 ACP 透传给 Gemini CLI；实际可用集以本机登录账号为准"
+                : undefined
           }
         >
           <ModelPicker
@@ -486,23 +515,6 @@ export function ProviderCard({
             invalid={req.bad.includes("model")}
           />
         </Field>
-      )}
-
-      {type === "google-antigravity" && (
-        <>
-          <Field
-            label="Token 上限（可选）"
-            hint="单次任务最多消耗多少 token（输入+输出+思考），超了返回 incomplete；留空不限制。Antigravity 是自主 Agent，不设上限时单个任务可能消耗几十万 token。"
-          >
-            <input
-              className="input mono"
-              data-testid={`ag-budget-${name}`}
-              value={d.maxTotalTokens}
-              placeholder="如 100000（留空不限制）"
-              onChange={e => set("maxTotalTokens", e.target.value)}
-            />
-          </Field>
-        </>
       )}
 
       {type === "openai-compat" && (
@@ -566,17 +578,17 @@ export function ProviderCard({
       {real.notes.length > 0 && !msg && <div className="field-hint">{real.notes.join("；")}（保存时会一并纠正）</div>}
       {msg && <div className={msg.ok ? "inline-ok" : "inline-warn"}>{msg.text}</div>}
       <div className="pcard-actions">
-        {HAS_KEY.has(type) && type !== "cursor-sdk" && (
+        {(HAS_KEY.has(type) && type !== "cursor-sdk") || isGoogle ? (
           <button
             className="btn sm"
             data-testid={`provider-test-${name}`}
-            disabled={testing || busy || !d.apiKey || !d.model}
+            disabled={testing || busy || (isGoogle ? !d.model : !d.apiKey || !d.model)}
             onClick={test}
-            title={type === "google-antigravity" ? "校验 Gemini API Key / 地址（不跑云端 agent、不消耗 agent 额度）" : "真发一次很小的对话请求，验证地址、Key、模型名都对得上"}
+            title={isGoogle ? "检测本机 CLI 是否可启动（不跑完整 ACP 会话）" : "真发一次很小的对话请求，验证地址、Key、模型名都对得上"}
           >
-            {testing ? "测试中…" : "测试调用"}
+            {testing ? "测试中…" : isGoogle ? "检测 CLI" : "测试调用"}
           </button>
-        )}
+        ) : null}
         <button className="btn primary sm" data-testid={`provider-save-${name}`} disabled={(!dirty && isDefault) || busy} onClick={save}>
           {isDefault ? "保存" : "保存并设为全局使用"}
         </button>
@@ -606,16 +618,17 @@ export function AddProvider({
   const [baseURL, setBaseURL] = useState("");
   const [model, setModel] = useState("");
   const [key, setKey] = useState("");
+  const [command, setCommand] = useState("");
   const [err, setErr] = useState("");
   /** 测试调用没通过：给出原因，再点一次「仍然添加」才会保存 */
   const [force, setForce] = useState(false);
   const [testing, setTesting] = useState(false);
   const [note, setNote] = useState("");
-  const [maxTotalTokens, setMaxTotalTokens] = useState("");
-  const probe = useKeyProbe(type, baseURL, key);
+  const isGoogle = ACP_CLI.has(type);
+  const probe = useKeyProbe(type, baseURL, key, command);
   const req = useRequired();
   // Key / 模型 / 类型一改，上一次的测试结论作废
-  useEffect(() => setForce(false), [key, model, type]);
+  useEffect(() => setForce(false), [key, model, type, command]);
 
   /** 地址一填就按地址判断协议：…/anthropic 结尾的是 Anthropic 兼容地址，类型自动切过去 */
   const onBase = (v: string) => {
@@ -623,7 +636,7 @@ export function AddProvider({
     req.clear("baseURL");
     setErr("");
     setForce(false);
-    if (type === "cli" || type === "google" || type === "google-antigravity") return;
+    if (type === "cli" || isGoogle) return;
     const n = normalizeEndpoint(type, v);
     if (n.type !== type) {
       setType(n.type);
@@ -646,14 +659,18 @@ export function AddProvider({
     const ep = type === "openai-compat" || type === "anthropic" ? normalizeEndpoint(type, baseURL) : null;
     const realType = ep ? ep.type : type;
     const realBase = (ep ? ep.baseURL : baseURL).trim();
-    if (type !== "cli" && key.trim() && !force) {
+    if ((HAS_KEY.has(type) && key.trim() && !force) || (isGoogle && !force)) {
       setTesting(true);
       setErr("");
-      const t = await api.testModel({ type: realType, baseURL: realBase, apiKey: key.trim(), model });
+      const t = await api.testModel(
+        isGoogle
+          ? { type: realType, model, ...(command.trim() ? { command: command.trim() } : {}) }
+          : { type: realType, baseURL: realBase, apiKey: key.trim(), model },
+      );
       setTesting(false);
       if (!t.ok) {
         setForce(true);
-        return setErr(`测试调用没通过：${t.error}。改好后再点「添加」；确定没问题也可以点「仍然添加」。`);
+        return setErr(`测试没通过：${t.error}。改好后再点「添加」；确定没问题也可以点「仍然添加」。`);
       }
     }
     const envVar = envVarFor(name, "");
@@ -664,15 +681,19 @@ export function AddProvider({
     const r = await update(c => {
       c.providers ??= {};
       if (type === "cli") c.providers[name] = { type, preset: "codex", timeoutSec: 900 };
-      else if (realType === "anthropic") c.providers[name] = { type: "anthropic", apiKey: "${" + envVar + "}", model, ...(realBase ? { baseURL: realBase } : {}) };
+      else if (isGoogle) {
+        c.providers[name] = {
+          type: realType,
+          model,
+          ...(command.trim() ? { command: command.trim() } : {}),
+        };
+      } else if (realType === "anthropic") c.providers[name] = { type: "anthropic", apiKey: "${" + envVar + "}", model, ...(realBase ? { baseURL: realBase } : {}) };
       else {
-        const budget = Number(maxTotalTokens.trim());
         c.providers[name] = {
           type: realType,
           apiKey: "${" + envVar + "}",
           ...(realBase ? { baseURL: realBase } : {}),
           model,
-          ...(type === "google-antigravity" && maxTotalTokens.trim() && Number.isFinite(budget) && budget > 0 ? { maxTotalTokens: Math.round(budget) } : {}),
         };
       }
     });
@@ -699,70 +720,70 @@ export function AddProvider({
               setNote("");
               setForce(false);
               if (t === "google-antigravity" && !model) setModel("gemini-4-hydrogen");
+              if (t === "google" && !model) setModel("gemini-2.5-flash");
             }}
           >
             <option value="openai-compat">OpenAI 兼容（DeepSeek、Qwen、Kimi、vLLM 等）</option>
             <option value="anthropic">Anthropic</option>
-            <option value="google">Google Gemini（官方 @google/genai SDK）</option>
-            <option value="google-antigravity">Google Antigravity Agent（官方 @google/genai SDK · 云端沙箱）</option>
+            <option value="google">Google Gemini（本机 gemini --acp）</option>
+            <option value="google-antigravity">Google Antigravity（本机 agy acp）</option>
             <option value="cli">命令行 Agent（Codex / Claude Code / Cursor CLI / Antigravity CLI）</option>
           </select>
         </Field>
       </div>
-      {(type === "openai-compat" || type === "anthropic" || type === "google" || type === "google-antigravity") && (
+      {(type === "openai-compat" || type === "anthropic") && (
         <Field
           label="Base URL"
           required={type === "openai-compat"}
           hint={
             type === "anthropic"
               ? "留空使用官方地址；填 …/anthropic 结尾的兼容地址也行"
-              : type === "google"
-                ? "留空用官方 https://generativelanguage.googleapis.com；代理 / 中转填根地址（不要带 /v1beta）"
-                : type === "google-antigravity"
-                  ? "留空用官方 https://generativelanguage.googleapis.com（Gemini API Key）；在 Google 云端沙箱里跑，不读写本机文件"
-                  : "OpenCode：按量计费用 Zen（https://opencode.ai/zen/v1）；订了 Go 用 Go 地址（https://opencode.ai/zen/go/v1，粘贴官方的 …/inference/go/openai/v1 会自动规整）"
+              : "OpenCode：按量计费用 Zen（https://opencode.ai/zen/v1）；订了 Go 用 Go 地址（https://opencode.ai/zen/go/v1，粘贴官方的 …/inference/go/openai/v1 会自动规整）"
           }
         >
           <input
             className={req.cls("baseURL", "input mono")}
             data-req="baseURL"
             value={baseURL}
-            placeholder={
-              type === "anthropic"
-                ? "https://api.anthropic.com"
-                : type === "google" || type === "google-antigravity"
-                  ? "https://generativelanguage.googleapis.com"
-                  : "https://opencode.ai/zen/v1"
-            }
+            placeholder={type === "anthropic" ? "https://api.anthropic.com" : "https://opencode.ai/zen/v1"}
             onChange={e => onBase(e.target.value)}
           />
           {note && <div className="field-hint">{note}，类型已自动切换</div>}
         </Field>
       )}
+      {isGoogle && (
+        <Field
+          label="CLI 命令"
+          hint={type === "google-antigravity" ? "默认 agy；需本机安装并登录 Antigravity CLI" : "默认 gemini；需本机安装并登录 Gemini CLI"}
+        >
+          <input
+            className="input mono"
+            value={command}
+            placeholder={type === "google-antigravity" ? "agy" : "gemini"}
+            onChange={e => setCommand(e.target.value)}
+          />
+          <KeyInfo probe={probe} />
+        </Field>
+      )}
+      {type !== "cli" && !isGoogle && (
+        <Field label="API Key">
+          <KeyInput value={key} onChange={setKey} />
+          <KeyInfo probe={probe} />
+        </Field>
+      )}
       {type !== "cli" && (
-        <>
-          <Field label="API Key">
-            <KeyInput value={key} onChange={setKey} />
-            <KeyInfo probe={probe} />
-          </Field>
-          <Field
-            label="默认模型"
-            required
-            hint={type === "google-antigravity" ? "gemini-4-hydrogen（默认）/ gemini-4-carbon / gemini-4-neon / gemini-3.8-flash / gemini-3.6-flash / gemini-3.5-flash-lite" : undefined}
-          >
-            <ModelPicker value={model} onChange={v => (setModel(v), req.clear("model"), setErr(""))} probe={probe} listId="add" reqKey="model" invalid={req.bad.includes("model")} />
-          </Field>
-          {type === "google-antigravity" && (
-            <Field label="Token 上限（可选）" hint="单次任务最多消耗多少 token；留空不限制（不设上限时单个任务可能消耗几十万 token）">
-              <input className="input mono" value={maxTotalTokens} placeholder="如 100000（留空不限制）" onChange={e => setMaxTotalTokens(e.target.value)} />
-            </Field>
-          )}
-        </>
+        <Field
+          label="默认模型"
+          required
+          hint={type === "google-antigravity" ? "gemini-4-hydrogen（默认）/ gemini-4-carbon / gemini-4-neon / gemini-3.8-flash 等" : undefined}
+        >
+          <ModelPicker value={model} onChange={v => (setModel(v), req.clear("model"), setErr(""))} probe={probe} listId="add" reqKey="model" invalid={req.bad.includes("model")} />
+        </Field>
       )}
       {err && <div className="inline-warn">{err}</div>}
       <div className="pcard-actions">
         <button className="btn primary sm" data-testid="provider-add-confirm" disabled={testing} onClick={add}>
-          {testing ? "正在测试连接…" : force ? "仍然添加" : "添加"}
+          {testing ? "正在检测…" : force ? "仍然添加" : "添加"}
         </button>
         <button className="btn sm" onClick={onDone}>
           取消

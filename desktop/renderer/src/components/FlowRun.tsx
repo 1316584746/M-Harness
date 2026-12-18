@@ -67,10 +67,10 @@ export function FlowRow({ it }: { it: FlowItem }) {
   );
 }
 
-function Seg({ seg, endAt, live, i, defaultOpen }: { seg: FlowSeg; endAt: number; live: boolean; i: number; /** 运行中的轮次默认摊开成扁平事件流行（像 Flowship 那样能直接看到思考 / shell） */ defaultOpen?: boolean }) {
+function Seg({ seg, endAt, live, i }: { seg: FlowSeg; endAt: number; live: boolean; i: number }) {
   const [open, setOpen] = useState<boolean | undefined>(undefined);
-  // 完成的轮次默认折叠成「工作过程 · N 步」；运行中（defaultOpen）摊开看每一行
-  const isOpen = open ?? !!defaultOpen;
+  // 「工作过程」默认收起（运行中也一样）：思考/工具行逐行摊开只会刷屏，实时进度看底部 FlowLive 一行，要看细节再点开
+  const isOpen = open ?? false;
   // 向用户提的问题和他的回答不藏进「工作过程」，直接留在对话里；还在等回答的（运行中）由下面的作答表单显示
   const isAsk = (x: FlowItem): x is Extract<FlowItem, { kind: "tool" }> => x.kind === "tool" && isAskTool(x.name, x.arg);
   const asks = seg.items.filter(isAsk).filter(x => x.status !== "running");
@@ -133,7 +133,7 @@ export const FlowTranscript = memo(function FlowTranscript({ events, times, star
   return (
     <div className="ft" data-testid="flow-transcript">
       {segs.map((s, k) => (
-        <Seg key={k} seg={s} i={k} endAt={end(k)} live={running && k === segs.length - 1} defaultOpen={running} />
+        <Seg key={k} seg={s} i={k} endAt={end(k)} live={running && k === segs.length - 1} />
       ))}
     </div>
   );

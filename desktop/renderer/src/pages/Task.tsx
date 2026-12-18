@@ -14,7 +14,8 @@ import { ConvoAi, ConvoUser } from "../components/Convo";
 import { AdvanceDialog, type AdvanceOptions } from "../components/AdvanceDialog";
 import { CommitConfirmDialog, type CommitDraft } from "../components/CommitConfirmDialog";
 import { ContextDialog } from "../components/ContextDialog";
-import { TurnRail } from "../components/TurnRail";
+import { JumpToBottom, TurnRail } from "../components/TurnRail";
+import { StepFlow, type StepFlowItem } from "../components/StepFlow";
 
 import { GroupDialog } from "../components/GroupDialog";
 import { InfoDialog } from "../components/InfoDialog";
@@ -27,10 +28,10 @@ import { ImageStrip } from "../components/ImageStrip";
 import { useImageAttach } from "../lib/useImageAttach";
 import { PasteStrip } from "../components/PasteChips";
 import { usePasteText } from "../lib/pasteText";
-import { useStickBottom } from "../lib/useStickBottom";
+import { useAtBottom, useStickBottom } from "../lib/useStickBottom";
 import { parseGroupTag } from "../../../../src/channels/group-task";
 import { isRunning, type ChatStore, type StepRef, type Turn } from "../lib/chatStore";
-import { blockedSteps, branchNote, composeStep, visibleSteps } from "../lib/actionSteps";
+import { blockedSteps, branchNote, builtinSteps, composeStep, visibleSteps } from "../lib/actionSteps";
 import { isProductRevision, latestProductsFromTurns, productDisplayRound, productRevisionExtra, resolveProductRevision } from "../lib/taskArtifacts";
 import { parseContinue } from "../../../../src/prompt/continue";
 import { verifyAdvance } from "../lib/advance";
@@ -340,11 +341,52 @@ export function TaskPage({
   const [ctxOpen, setCtxOpen] = useState(false);
   const [infoOpen, setInfoOpen] = useState(false);
   const [advOpen, setAdvOpen] = useState(false);
+  /** 页眉流程条点灰步打开推进弹窗时预选的那一步（点输入框旁的推进按钮时清空） */
+  const [advStepId, setAdvStepId] = useState<string | null>(null);
   /** 已经连续自动推进了几步（用户自己发消息 / 点推进后清零） */
   const chainRef = useRef(0);
   // 推进任务里的「自定义」= 设置 → ACTIONS 里配的动作
   const steps = useMemo(() => visibleSteps(parseCfg(state.configText)), [state.configText]);
   const blocked = useMemo(() => blockedSteps(parseCfg(state.configText), task.repos), [state.configText, reposKey]);
+  // 页眉流程条每步的状态：最新一轮为准——运行中黄转圈、完成绿✓、失败/中断红✕、没跑过灰序号；
+  // 没在跑时，最近执行的那一步（且已完成）亮黄●表示流程走到这儿（失败那步保持红、不另亮黄）
+  const stepFlowItems = useMemo<StepFlowItem[]>(() => {
+    const latestById = new Map<string, (typeof rounds)[number]>();
+    const countById = new Map<string, number>();
+    let runningId: string | undefined;
+    let lastExecutedId: string | undefined;
+    for (const r of rounds) {
+      const sid = r.user.step?.id;
+      if (!sid) continue;
+      latestById.set(sid, r);
+      countById.set(sid, (countById.get(sid) ?? 0) + 1);
+      lastExecutedId = sid;
+      if (r.ai?.status === "running") runningId = sid;
+    }
+    // 顺序：按通用步的先后；开了「替换」的自定义顶在被替换通用步的槽位上（名字/状态都算自定义自己的），其余自定义追加在末尾
+    const ordered: Array<{ id: string; name: string }> = [];
+    const slotted = new Set<string>();
+    for (const b of builtinSteps(parseCfg(state.configText))) {
+      if (b.hidden) continue;
+      const rep = steps.custom.find(c => c.replaces === b.id && c.replacing);
+      if (rep) {
+        ordered.push({ id: rep.id, name: rep.name });
+        slotted.add(rep.id);
+      } else if (!steps.builtins.some(x => x.id === b.id)) {
+        // 被替换但替换者已隐藏之类：通用步已从可见列表去掉，这里也不占位
+        continue;
+      } else {
+        ordered.push({ id: b.id, name: b.name });
+      }
+    }
+    for (const c of steps.custom) if (!slotted.has(c.id)) ordered.push({ id: c.id, name: c.name });
+    return ordered.map(d => {
+      const latest = latestById.get(d.id);
+      const st = latest?.ai?.status;
+      const state: StepFlowItem["state"] = !latest ? "todo" : st === "running" ? "running" : st === "done" ? (runningId || d.id !== lastExecutedId ? "done" : "current") : "failed";
+      return { id: d.id, name: d.name, state, count: countById.get(d.id) ?? 0, on: activeKey === d.name, blockedReason: blocked[d.id] };
+    });
+  }, [steps, rounds, activeKey, blocked]);
   /** chatId：指定要读的群（刚关联 / 刚创建时用）；null = 用飞书项目里的默认群；不传 = 任务上记着的群，没有就用默认 */
   const loadGroup = useCallback(
     async (chatId?: string | null) => {
@@ -713,23 +755,7 @@ export function TaskPage({
     const note = branchNote(rs);
     send(note ? `${text}\n\n${note}` : text, opts);
   };
-  /** 切换运行方式：隔离工作区（自己的目录 + 任务分支）↔ 原仓共用（和 IDE 同一份，跟随当前分支） */
-  const switchMode = async () => {
-    if (running) return;
-    if (inRepo) {
-      if (!confirm("切回「隔离工作区」：会给每个关联仓库建任务自己的 worktree 和开发分支（不动原仓）。继续？")) return;
-      for (const n of task.repos) {
-        if (task.worktrees?.[n]?.path) continue;
-        const r = await api.taskWorktree(task.id, n, task.title, true, storyIdOf(task)).catch((e): WorktreeDTO => ({ name: n, ok: false, error: e instanceof Error ? e.message : String(e) }));
-        if (r.ok && r.path) tasks.setWorktree(task.id, n, { path: r.path, ...(r.branch ? { branch: r.branch } : {}) });
-      }
-      tasks.update(task.id, { workspaceMode: "isolated" });
-    } else {
-      if (!confirm("切到「原仓共用」：任务直接在你登记的仓库原目录、当前分支上工作（和 IDE 同一份）。已建的隔离工作区会保留、随时可切回。继续？")) return;
-      tasks.update(task.id, { workspaceMode: "in-repo" });
-    }
-    loadRef.current();
-  };
+  // 运行方式在任务创建时定（isolated 默认 / 设置「新任务默认使用 worktree」关了是 in-repo），任务页不再给切换按钮
   // ───── 自动推进：用户说了「做完直接提测」这类话，Agent 用 advance_next 登记，本轮正常结束后按原话核对再自动开下一步 ─────
   const advRef = useRef<AdvanceRequestDTO | null>(null);
   const turnsRef = useRef(turns);
@@ -805,6 +831,7 @@ export function TaskPage({
   const approvals = useApprovals();
   // 只有停在底部才跟着往下滚；用户往上翻历史时不再被拽回底部。切换任务 / 发新消息才强制回底部
   useStickBottom(flow, { follow: [last?.events.length, last?.status, chat.asks.length, approvals.list.length], force: `${task.id}|${turns.length}` });
+  const atBottom = useAtBottom(flow, [last?.events.length, last?.status, turns.length]);
 
   const [confirmDrop, setConfirmDrop] = useState(false);
   useEffect(() => setConfirmDrop(false), [task.id]);
@@ -938,15 +965,22 @@ export function TaskPage({
         <h1 className="task-title" data-testid="task-title" title={task.title}>
           {task.title}
         </h1>
-        <span className={`chip ${PHASE_CLASS[phase]}`} data-testid="task-phase">
-          {phase === "running" && <span className="spinner" />}
-          {PHASE_TEXT[phase]}
+        <span className={`chip ${task.suspended && !task.done ? "warn" : PHASE_CLASS[phase]}`} data-testid="task-phase">
+          {phase === "running" && !task.suspended && <span className="spinner" />}
+          {task.suspended && !task.done ? "挂起" : PHASE_TEXT[phase]}
         </span>
         <span className="chip">{SOURCE_TEXT[task.source]}</span>
         <span className="spacer" />
-        <button className="btn sm primary" data-testid="task-advance-top" title="推进任务：选下一步（业务分析 / 方案设计 / 进行开发 / 代码CR / 联调 / 提测 / 你配置的动作）" onClick={() => setAdvOpen(true)} disabled={!!info?.problem}>
-          <Icon name="spark" size={14} /> 推进
-        </button>
+        {!task.done && (
+          <button
+            className="btn sm"
+            data-testid="task-suspend"
+            title={task.suspended ? "恢复（取消挂起）" : "挂起（先放一边，以后再继续）"}
+            onClick={() => tasks.quiet(task.id, { suspended: !task.suspended })}
+          >
+            <Icon name={task.suspended ? "play" : "pause"} size={14} /> {task.suspended ? "恢复" : "挂起"}
+          </button>
+        )}
         <button className="btn sm" data-testid="task-done" onClick={() => tasks.update(task.id, { done: !task.done })}>
           <Icon name="check" size={14} /> {task.done ? "重新打开" : "完成"}
         </button>
@@ -960,6 +994,18 @@ export function TaskPage({
           </button>
         )}
       </header>
+
+      <StepFlow
+        items={stepFlowItems}
+        onPick={it => {
+          setSel(null);
+          setTabKey(it.name);
+        }}
+        onTodo={it => {
+          setAdvStepId(blocked[it.id] ? null : it.id);
+          setAdvOpen(true);
+        }}
+      />
 
       <div className="task-bar" ref={bar}>
         <div className="task-repos" data-testid="task-repos">
@@ -1090,9 +1136,6 @@ export function TaskPage({
               <span className="num">0</span>
             )}
           </span>
-          <button className={`act-chip ${inRepo ? "on" : ""}`} data-testid="task-mode" onClick={() => void switchMode()} disabled={running} title={inRepo ? "原仓共用：直接用登记的原仓目录、跟随当前分支（和 IDE 同一份）；点切回隔离工作区" : "隔离工作区：任务自己的 worktree + 开发分支，不影响原仓；点切到原仓共用（和 IDE 同一份）"}>
-            <Icon name="branch" size={13} /> {inRepo ? "原仓共用" : "隔离工作区"}
-          </button>
           <button className="act-chip" data-testid="task-folder" onClick={() => void api.taskFolder(task.id, true)}>
             <Icon name="folder" size={13} /> 任务文件夹
           </button>
@@ -1105,7 +1148,10 @@ export function TaskPage({
         </div>
       </div>
 
-      {advOpen && <AdvanceDialog builtins={steps.builtins} actions={steps.custom} blocked={blocked} hasHistory={turns.length > 0} agent={<><ProviderPicker providers={state.providers} value={provider} onChange={chat.setProvider} disabled={running} /><ModelPicker provider={provider} info={info} value={chat.model} onChange={chat.setModel} effort={chat.effort} onEffortChange={chat.setEffort} disabled={running} /></>} vars={stepVars} onClose={() => setAdvOpen(false)} onAdvance={(t, o) => { chainRef.current = 0; setAdvNote(""); void advance(t, o); }} />}
+      {advOpen && <AdvanceDialog builtins={steps.builtins} actions={steps.custom} blocked={blocked} hasHistory={turns.length > 0} initialStepId={advStepId} agent={<><ProviderPicker providers={state.providers} value={provider} onChange={chat.setProvider} disabled={running} /><ModelPicker provider={provider} info={info} value={chat.model} onChange={chat.setModel} effort={chat.effort} onEffortChange={chat.setEffort} disabled={running} /></>} vars={stepVars} onClose={() => {
+        setAdvOpen(false);
+        setAdvStepId(null);
+      }} onAdvance={(t, o) => { chainRef.current = 0; setAdvNote(""); void advance(t, o); }} />}
       {commitAsk && (
         <CommitConfirmDialog
           stepName={commitAsk.stepName}
@@ -1136,17 +1182,6 @@ export function TaskPage({
         <div className="task-main">
           {cur ? (
             <>
-              {stepTabs.length > 0 && (
-                <div className="out-tabs out-steps" data-testid="out-steps">
-                  {stepTabs.map(t => (
-                    <button key={t.key} type="button" className={`out-tab${t.key === activeKey ? " on" : ""}`} data-testid="out-step" data-step={t.round.user.step?.id ?? t.key} title={t.count > 1 ? `跑了 ${t.count} 次，这里是最新一次` : undefined} onClick={() => (setSel(null), setTabKey(t.key))}>
-                      {t.round.ai?.status === "running" ? <span className="spinner" /> : <span className={`dot ${t.round.ai?.status === "done" ? "ready" : t.round.ai?.status ? "error" : ""}`} />}
-                      {t.label}
-                      {t.count > 1 && <em>×{t.count}</em>}
-                    </button>
-                  ))}
-                </div>
-              )}
               <div className="out-tabs">
                 <span className="out-title">
                   <Icon name="file" size={13} /> 产物
@@ -1172,7 +1207,9 @@ export function TaskPage({
                 ) : cur.ai && (cur.ai.status === "error" || cur.ai.status === "aborted") ? (
                   // 失败 / 中断且没有可回退的旧产物：提示见右侧；有旧产物时上面分支已显示
                   <div className="out-empty">这一轮没有产出，详情见右侧对话</div>
-                ) : cur.ai?.status === "running" ? null : (
+                ) : cur.ai?.status === "running" ? (
+                  <div className="out-empty">这一轮正在执行，产出会实时出现在这里…</div>
+                ) : (
                   <div className="out-empty">这一轮还没有产出</div>
                 )}
               </div>
@@ -1185,7 +1222,7 @@ export function TaskPage({
               <h2>{short(task.title, 40)}</h2>
               <p className="muted">
                 {task.repos.length ? "" : "先在上方关联这个需求要改的代码仓库，"}
-                点上方「推进任务」选一步（业务分析、方案设计……），那一步的产物会放在这里；右侧只有说改/补/删产物时才会同步左侧，闲聊不影响。
+                点上方流程条里灰色的步骤（或输入框旁的推进按钮）选一步（业务分析、方案设计……），那一步的产物会放在这里；右侧只有说改/补/删产物时才会同步左侧，闲聊不影响。
               </p>
             </div>
           )}
@@ -1243,6 +1280,7 @@ export function TaskPage({
               )}
               {roundsView}
             </div>
+            <JumpToBottom scroller={flow} show={rounds.length > 0 && !atBottom} />
           </div>
 
           <div className="flow-composer">
@@ -1292,7 +1330,7 @@ export function TaskPage({
                   <ModelPicker provider={provider} info={info} value={chat.model} onChange={chat.setModel} effort={chat.effort} onEffortChange={chat.setEffort} disabled={running} />
                 </div>
                 <div className="row-actions">
-                  <button type="button" className="icon-btn" data-testid="task-advance-btn" title="推进任务：选下一步（业务分析 / 方案设计 / 进行开发 / 代码CR / 你配置的动作）" onClick={() => setAdvOpen(true)} disabled={!!info?.problem}>
+                  <button type="button" className="icon-btn" data-testid="task-advance-btn" title="推进任务：选下一步（业务分析 / 方案设计 / 进行开发 / 代码CR / 你配置的动作）" onClick={() => (setAdvStepId(null), setAdvOpen(true))} disabled={!!info?.problem}>
                     <Icon name="spark" size={20} />
                   </button>
                   <button type="button" className="icon-btn" title="添加文件（插入路径）" onClick={() => void attach("file")} disabled={running}>

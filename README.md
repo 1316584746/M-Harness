@@ -40,8 +40,8 @@ npm run desktop:dist     # 生成安装包（Windows: NSIS，macOS: dmg）
 
 | 类型 | 谁驱动循环 | 配置 `type` | 覆盖 |
 |---|---|---|---|
-| 裸模型 | harness 自己（有护栏、审批、上下文压缩、逐步 trace） | `openai-compat` / `anthropic` / `google` | OpenAI、Codex 系列模型、DeepSeek、通义、Kimi、智谱、Ollama、各类中转、Claude、Google Gemini（`@google/genai` SDK） |
-| 外部 Agent | 外部 Agent 自己（harness 只做委托、超时、中断、进度观测） | `cli` / `cursor-sdk` / `google-antigravity` | Codex CLI、Claude Code、Cursor Agent CLI、`@cursor/sdk`、Antigravity CLI（`agy`）、Google Antigravity 托管 Agent（`@google/genai` Interactions API） |
+| 裸模型 | harness 自己（有护栏、审批、上下文压缩、逐步 trace） | `openai-compat` / `anthropic` | OpenAI、Codex 系列模型、DeepSeek、通义、Kimi、智谱、Ollama、各类中转、Claude |
+| 外部 Agent | 外部 Agent 自己（harness 只做委托、超时、中断、进度观测） | `cli` / `cursor-sdk` / `google` / `google-antigravity` | Codex CLI、Claude Code、Cursor Agent CLI、`@cursor/sdk`、Google Gemini ACP（`gemini --acp`）、Google Antigravity ACP（`agy acp`，本机 CLI 登录） |
 
 > 外部 Agent 用自己的文件/终端工具，不受 harness 路径沙箱约束；harness 只能限制它的工作目录、时长和触发入口。
 

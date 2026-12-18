@@ -8,10 +8,11 @@ import { SearchSelect } from "./SearchSelect";
 /** 下拉里「不绑技能、自己写提示词」的取值 */
 const OWN = "__prompt__";
 
-/** 新建 / 编辑推进入口：挑一个技能挂到推进面板，再补产出要求和输入框提示（也可以不绑技能、直接写提示词） */
-export function ActionDialog({ item, draft, onClose, onSave }: { item?: ActionItem; /** 当新建来开，但先填好这些默认值（内置动作的「编辑」：另存为一个自定义动作） */ draft?: Partial<Omit<ActionItem, "id">>; onClose: () => void; onSave: (v: Omit<ActionItem, "id">) => void }) {
+/** 新建 / 编辑推进入口：先选对应哪一步通用（可选「其他」），再挑一个技能挂到推进面板（也可以不绑技能、直接写提示词），补产出要求和输入框提示 */
+export function ActionDialog({ item, draft, builtins = [], onClose, onSave }: { item?: ActionItem; /** 当新建来开，但先填好这些默认值（内置动作的「编辑」：另存为一个自定义动作） */ draft?: Partial<Omit<ActionItem, "id">>; /** 通用步骤清单：新增时先选对应哪一步（决定替换时顶掉哪一步） */ builtins?: Array<{ id: string; name: string }>; onClose: () => void; onSave: (v: Omit<ActionItem, "id">) => void }) {
   const src = item ?? draft;
   const [skills, setSkills] = useState<SkillDTO[]>([]);
+  const [replaces, setReplaces] = useState(src?.replaces ?? "");
   const [name, setName] = useState(src?.name ?? "");
   const [pick, setPick] = useState(src ? (src.skill ? src.skill : OWN) : "");
   const [output, setOutput] = useState(src?.output ?? "");
@@ -41,6 +42,8 @@ export function ActionDialog({ item, draft, onClose, onSave }: { item?: ActionIt
       placeholder: placeholder.trim() || undefined,
       description: src?.description,
       hidden: item?.hidden,
+      replaces: replaces || undefined,
+      replacing: src?.replacing,
     });
     onClose();
   };
@@ -56,6 +59,32 @@ export function ActionDialog({ item, draft, onClose, onSave }: { item?: ActionIt
           <button className="cx-x" onClick={onClose} aria-label="关闭">
             <Icon name="x" size={16} />
           </button>
+        </div>
+
+        <div className="if-field">
+          <label className="cx-label" htmlFor="ad-replaces">
+            对应通用步骤
+          </label>
+          <SearchSelect
+            value={replaces}
+            onChange={v => {
+              // 动作名没填、或是上一步自动带的名字时，跟着换成新选那一步的同名，省得残留错名
+              const prevName = builtins.find(b => b.id === replaces)?.name;
+              setReplaces(v);
+              if (v && (!name.trim() || name.trim() === prevName)) setName(builtins.find(b => b.id === v)?.name ?? "");
+            }}
+            options={[{ value: "", label: "其他（不对应任何通用步）" }, ...builtins.map(b => ({ value: b.id, label: b.name }))]}
+            placeholder="选对应哪一步通用（可不选）"
+            searchPlaceholder="搜索通用步骤…"
+            emptyText="没有匹配的通用步骤"
+            className="cx-input ad-select"
+            testid="action-replaces"
+          />
+          <div className="ad-hint">
+            {replaces
+              ? `保存后在列表里点这条的「替换」，通用的「${builtins.find(b => b.id === replaces)?.name}」就不再用，改用这个自定义的（位置也顶在那一步）。`
+              : "不对应任何通用步的独立动作，和通用步并列显示在推进面板里。"}
+          </div>
         </div>
 
         <div className="if-field">

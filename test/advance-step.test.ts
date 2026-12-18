@@ -27,6 +27,18 @@ describe("动作列表：内置顺序 / 显隐", () => {
     expect(v.builtins.map(b => b.id)).toEqual(["review", "plan", "analysis", "dev", "ship", "release"]);
     expect(v.custom.map(a => a.id)).toEqual(["a"]);
   });
+  it("自定义开了「替换」：对应通用步不再显示；关着或对应「其他」时通用步还在", () => {
+    const base = { actions: [{ id: "mine", name: "我的方案", prompt: "p", replaces: "plan", replacing: true }] };
+    const v = visibleSteps(base);
+    expect(v.builtins.map(b => b.id)).not.toContain("plan");
+    expect(v.custom.map(a => a.id)).toEqual(["mine"]);
+    // 替换关着：通用步照常显示，自定义并列
+    expect(visibleSteps({ actions: [{ id: "mine", name: "我的方案", prompt: "p", replaces: "plan" }] }).builtins.map(b => b.id)).toContain("plan");
+    // 对应「其他」（replaces 为空）开了替换也不影响任何通用步
+    expect(visibleSteps({ actions: [{ id: "mine", name: "我的方案", prompt: "p", replacing: true }] }).builtins).toHaveLength(7);
+    // 替换者自己被隐藏时不顶替通用步
+    expect(visibleSteps({ actions: [{ id: "mine", name: "我的方案", prompt: "p", replaces: "plan", replacing: true, hidden: true }] }).builtins.map(b => b.id)).toContain("plan");
+  });
   it("moveItem 换位，越界不动", () => {
     expect(moveItem([1, 2, 3], 0, 1)).toEqual([2, 1, 3]);
     expect(moveItem([1, 2, 3], 0, -1)).toEqual([1, 2, 3]);

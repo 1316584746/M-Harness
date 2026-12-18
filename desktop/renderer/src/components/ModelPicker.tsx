@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import type { KeyProbeDTO, ProviderInfo } from "../../../shared/api";
 import { api } from "../api";
 import { Icon } from "./Icon";
+import { PRICE_TAG_LABEL } from "../../../../src/models/model-pricing";
 
 const cache = new Map<string, { at: number; res: KeyProbeDTO }>();
 const TTL = 60_000;
@@ -79,6 +80,8 @@ export function ModelPicker({ provider, info, value, onChange, effort, onEffortC
   }, [open, provider]);
 
   const labels = res?.labels ?? {};
+  const pricing = res?.pricing ?? {};
+  const priceTag = (m: string) => (pricing[m] ? PRICE_TAG_LABEL[pricing[m]] : "");
   const models = useMemo(() => (res?.models ?? []).filter(m => !q || m.toLowerCase().includes(q.toLowerCase()) || (labels[m] ?? "").toLowerCase().includes(q.toLowerCase())), [res, q, labels]);
 
   if (!info?.model) return null; // cli 没有「模型」这个概念
@@ -92,6 +95,7 @@ export function ModelPicker({ provider, info, value, onChange, effort, onEffortC
       <button type="button" className={`chipbtn ${open ? "on" : ""}`} data-testid="model-trigger" disabled={disabled} onClick={() => setOpen(!open)} title={chipTitle}>
         <span>
           {labels[current ?? ""] ?? current}
+          {priceTag(current ?? "") ? ` · ${priceTag(current ?? "")}` : ""}
           {canThink && ef ? ` · 思考：${effortLabel(ef)}` : ""}
         </span>
         <Icon name="down" size={13} />
@@ -122,7 +126,10 @@ export function ModelPicker({ provider, info, value, onChange, effort, onEffortC
             }}
           >
             <span className="menu-main">
-              <span className="menu-name">默认 · {info.model}</span>
+              <span className="menu-row">
+                <span className="menu-name">默认 · {info.model}</span>
+                {priceTag(info.model) && <span className={`menu-tag ${pricing[info.model]}`}>{priceTag(info.model)}</span>}
+              </span>
               <span className="menu-desc">跟随设置里的全局配置</span>
             </span>
             {!value && <Icon name="check" size={15} />}
@@ -143,7 +150,10 @@ export function ModelPicker({ provider, info, value, onChange, effort, onEffortC
               }}
             >
               <span className="menu-main">
-                <span className="menu-name">{labels[m] ?? m}</span>
+                <span className="menu-row">
+                  <span className="menu-name">{labels[m] ?? m}</span>
+                  {priceTag(m) && <span className={`menu-tag ${pricing[m]}`}>{priceTag(m)}</span>}
+                </span>
                 {labels[m] && <span className="menu-desc">{m}</span>}
               </span>
               {m === (value ?? info.model) && <Icon name="check" size={15} />}

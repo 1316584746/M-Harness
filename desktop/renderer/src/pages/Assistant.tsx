@@ -11,7 +11,8 @@ import type { Connection } from "../../../shared/connections";
 import type { DbFocus, DbRunReq } from "../../../shared/db";
 import { api } from "../api";
 import { isRunning, type ChatStore } from "../lib/chatStore";
-import { useStickBottom } from "../lib/useStickBottom";
+import { useAtBottom, useStickBottom } from "../lib/useStickBottom";
+import { JumpToBottom } from "../components/TurnRail";
 import { buildDbPreamble, type DbScope } from "../lib/dbAiContext";
 import { AiContextBar } from "./db/AiContextBar";
 import { AssistantMsg, UserMsg } from "./Chat";
@@ -57,6 +58,7 @@ export function Assistant({ state, store, wide, onToggleWide, onClose, db }: { s
   // 只有停在底部才跟着往下滚；用户往上翻历史时不再被拽回底部。切换对话 / 发新消息才强制回底部
   const approvalCount = useApprovals().list.length;
   useStickBottom(thread, { follow: [last?.text, last?.events.length, ask?.id, approvalCount], force: `${active?.id}|${turns.length}` });
+  const atBottom = useAtBottom(thread, [last?.text, last?.events.length, turns.length]);
 
   useEffect(() => {
     area.current?.focus();
@@ -168,7 +170,8 @@ export function Assistant({ state, store, wide, onToggleWide, onClose, db }: { s
         </button>
       </header>
 
-      <div className="assistant-thread" ref={thread}>
+      <div className="assistant-scrollwrap">
+        <div className="assistant-thread" ref={thread}>
         {!turns.length ? (
           <div className="assistant-empty" data-testid="assistant-empty">
             <Icon name="bot" size={34} />
@@ -182,6 +185,8 @@ export function Assistant({ state, store, wide, onToggleWide, onClose, db }: { s
         )}
         {ask && <AskForm key={ask.id} req={ask} onSubmit={a => void store.answerAsk(ask.id, a)} />}
         <ApprovalInline runKey={last?.status === "running" ? last.id : undefined} />
+        </div>
+        <JumpToBottom scroller={thread} show={turns.length > 0 && !atBottom} />
       </div>
 
       <div className="assistant-composer">

@@ -38,23 +38,33 @@ const ProviderCfg = z.discriminatedUnion("type", [
   }),
   z.object({
     type: z.literal("google"),
+    /** 兼容旧配置；ACP 模式不再使用 API Key，凭据走 gemini CLI 登录 */
     apiKey: z.string().default(""),
     model: z.string(),
-    /** 可选：自定义 Gemini API 根地址（代理 / 中转），不填用官方 https://generativelanguage.googleapis.com */
+    /** 可执行文件，默认 gemini；可填绝对路径 */
+    command: z.string().optional(),
+    /** ACP 参数，默认 ["--acp"] */
+    args: z.array(z.string()).optional(),
+    /** 兼容旧字段：已忽略 */
     baseURL: z.string().optional(),
     temperature: z.number().optional(),
     maxTokens: z.number().optional(),
   }),
   z.object({
     type: z.literal("google-antigravity"),
+    /** 兼容旧配置；ACP 模式不再使用 API Key，凭据走 agy CLI 登录 */
     apiKey: z.string().default(""),
     /** 底层 Gemini 模型：不填用 gemini-4-hydrogen */
     model: z.string().default("gemini-4-hydrogen"),
-    /** 可选：自定义 Gemini API 根地址（代理 / 中转） */
+    /** 可执行文件，默认 agy；可填绝对路径 */
+    command: z.string().optional(),
+    /** ACP 参数，默认 ["acp"] */
+    args: z.array(z.string()).optional(),
+    /** 兼容旧字段：已忽略 */
     baseURL: z.string().optional(),
-    /** 可选：单次任务 token 上限（agent_config.max_total_tokens）；不填不限制 */
+    /** 兼容旧字段：云端 Interactions 预算，ACP 模式下忽略 */
     maxTotalTokens: z.number().optional(),
-    /** 可选：Antigravity agent 名；不填用 antigravity-preview-09-2026 */
+    /** 可选：传给 `agy acp --agent` */
     agent: z.string().optional(),
   }),
   z.object({
@@ -166,7 +176,7 @@ export const ConfigSchema = z.object({
     .default({ repo: "", autoCheck: true }),
   /** 动作：预设提示词模板（或绑定一个技能 + 产出要求），在对话输入框 / 推进任务里一键套用；模板里的 {{input}} 会被替换成你输入的内容 */
   actions: z
-    .array(z.object({ id: z.string(), name: z.string(), prompt: z.string().default(""), description: z.string().optional(), hidden: z.boolean().optional(), skill: z.string().optional(), output: z.string().optional(), placeholder: z.string().optional() }))
+    .array(z.object({ id: z.string(), name: z.string(), prompt: z.string().default(""), description: z.string().optional(), hidden: z.boolean().optional(), skill: z.string().optional(), output: z.string().optional(), placeholder: z.string().optional(), replaces: z.string().optional(), replacing: z.boolean().optional() }))
     .default([]),
   /** 自带的推进步骤（方案设计 / 进行开发 / 代码CR / 联调 / 提测）的顺序和隐藏 */
   actionPrefs: z
@@ -188,9 +198,15 @@ export const ConfigSchema = z.object({
       timeoutSec: z.number().default(3600),
       /** 外部 Agent（Cursor SDK 等）一次运行的上限：与模型循环对齐，默认 60 分钟 */
       agentTimeoutSec: z.number().default(3600),
+      /**
+       * 只思考、没有工具调用/正文产出的空转上限（秒）：思考流一直在吐字时普通「没输出」检测不会触发，
+       * 能一路烧到整轮超时（实测一次方案设计空转了约 1 小时）。超过就自动停下，点「继续」带进度接着做。
+       * 0 = 不启用。默认 600 秒（10 分钟）：正常模型回复给工具的思考远短于此，长命令执行中豁免。
+       */
+      stallSec: z.number().default(600),
       contextTokens: z.number().default(48000),
     })
-    .default({ maxSteps: 0, timeoutSec: 3600, agentTimeoutSec: 3600, contextTokens: 48000 }),
+    .default({ maxSteps: 0, timeoutSec: 3600, agentTimeoutSec: 3600, stallSec: 600, contextTokens: 48000 }),
   guard: z
     .object({
       allowTools: z.array(z.string()).optional(),
@@ -412,9 +428,9 @@ export class ProviderRegistry {
       case "anthropic":
         return `Anthropic · ${c.model}`;
       case "google":
-        return `Google Gemini · ${c.model}${c.baseURL ? ` @ ${c.baseURL}` : ""}`;
+        return `Google Gemini ACP · ${c.model} · ${c.command || "gemini"}`;
       case "google-antigravity":
-        return `Google Antigravity · ${c.model || "gemini-4-hydrogen"}${c.baseURL ? ` @ ${c.baseURL}` : ""}`;
+        return `Google Antigravity ACP · ${c.model || "gemini-4-hydrogen"} · ${c.command || "agy"}`;
       case "cli":
         return `CLI Agent · ${c.preset ?? c.command}`;
       case "cursor-sdk":
@@ -487,10 +503,8 @@ export function buildProvider(name: string, c: ProviderConfig): Provider {
       needKey(name, c.apiKey);
       return { kind: "model", id: name, adapter: anthropic({ id: name, ...c }) };
     case "google":
-      needKey(name, c.apiKey);
-      return { kind: "model", id: name, adapter: google({ id: name, ...c }) };
+      return { kind: "agent", id: name, backend: google({ id: name, ...c }) };
     case "google-antigravity":
-      needKey(name, c.apiKey);
       return { kind: "agent", id: name, backend: googleAntigravity({ id: name, ...c }) };
     case "cli": {
       const preset = c.preset ? CLI_PRESETS[c.preset] : undefined;

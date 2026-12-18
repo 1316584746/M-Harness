@@ -1,6 +1,6 @@
 {
   "name": "m-harness",
-  "version": "0.2.64",
+  "version": "0.2.65",
   "private": true,
   "type": "module",
   "description": "多模型、可接入办公 OA 的 Agent Harness（引擎 + CLI + 桌面端 + 飞书/钉钉通道）",
@@ -68,8 +68,7 @@
     "cross-spawn": "^7.1.2"
   },
   "optionalDependencies": {
-    "@cursor/sdk": "^1.4.0",
-    "@google/genai": "^3.11.1"
+    "@cursor/sdk": "^1.4.0"
   },
   "build": {
     "appId": "com.mharness.desktop",

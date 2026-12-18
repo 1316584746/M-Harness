@@ -24,8 +24,8 @@ import { isRunning, type ChatStore, type Turn } from "../lib/chatStore";
 import { buildRunView, fmtMs, fmtTokens } from "../lib/steps";
 import { FlowTranscript, ProcessSteps } from "../components/FlowRun";
 import { ConvoAi, ConvoUser } from "../components/Convo";
-import { useStickBottom } from "../lib/useStickBottom";
-import { TurnRail } from "../components/TurnRail";
+import { useAtBottom, useStickBottom } from "../lib/useStickBottom";
+import { JumpToBottom, TurnRail } from "../components/TurnRail";
 import { ChangesCard } from "../components/ChangesCard";
 import { SessionContextDialog } from "../components/SessionContext";
 
@@ -99,6 +99,7 @@ export function Chat({ state, store, onChanged, prefill }: { state: AppState; st
   // 只有停在底部才跟着往下滚；用户往上翻历史时不再被拽回底部。切换对话 / 发新消息才强制回底部
   const approvalCount = useApprovals().list.length;
   useStickBottom(thread, { follow: [last?.text, last?.events.length, ask?.id, approvalCount], force: `${active?.id}|${turns.length}` });
+  const atBottom = useAtBottom(thread, [last?.text, last?.events.length, turns.length]);
 
   useEffect(() => {
     const el = area.current;
@@ -266,6 +267,7 @@ export function Chat({ state, store, onChanged, prefill }: { state: AppState; st
           <div ref={bottom} />
         </div>
       </div>
+      <JumpToBottom scroller={thread} show={turns.length > 0 && !atBottom} />
       </div>
 
       {ctxOpen && <SessionContextDialog convId={active?.id ?? "chat"} turns={turns} title={active?.title || "新对话"} onClose={() => setCtxOpen(false)} />}

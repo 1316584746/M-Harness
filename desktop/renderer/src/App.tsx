@@ -41,7 +41,7 @@ const TOOLS: Array<{ id: string; label: string; icon: IconName }> = [
   { id: "replay", label: "回放", icon: "history" },
 ];
 
-/** 标题栏里「M-Harness › 页面名」的页面名（Dock 只在首页，其它页面靠它知道自己在哪） */
+/** 标题栏里 logo 旁的页面名（Dock 只在首页，其它页面靠它知道自己在哪） */
 const PAGE_NAME: Record<string, string> = { logs: "日志", chat: "对话", workbench: "工作台", task: "任务", database: "数据库", plugins: "插件中心", plugin: "插件", defects: "缺陷", automation: "自动化任务", replay: "回放", settings: "设置" };
 
 export type Theme = "light" | "dark";
@@ -446,17 +446,20 @@ function Shell({ state, refresh }: { state: AppState; refresh: () => void }) {
           >
             <Icon name="pin" size={12} />
           </button>
-          <button
-            className="session-act"
-            title={t.suspended ? "恢复（取消挂起）" : "挂起（先放一边，以后再继续）"}
-            data-testid="task-suspend"
-            onClick={e => {
-              e.stopPropagation();
-              toggleTaskSuspend(t);
-            }}
-          >
-            <Icon name={t.suspended ? "play" : "pause"} size={12} />
-          </button>
+          {/* 已完成又没挂起的（在「已完成」组里渲染的）不再给挂起按钮；已挂起的已完成任务保留「恢复」以便清掉标记 */}
+          {!(t.done && !t.suspended) && (
+            <button
+              className="session-act"
+              title={t.suspended ? "恢复（取消挂起）" : "挂起（先放一边，以后再继续）"}
+              data-testid="task-suspend"
+              onClick={e => {
+                e.stopPropagation();
+                toggleTaskSuspend(t);
+              }}
+            >
+              <Icon name={t.suspended ? "play" : "pause"} size={12} />
+            </button>
+          )}
           <button
             className="session-act danger"
             title="放弃任务"
@@ -542,7 +545,6 @@ function Shell({ state, refresh }: { state: AppState; refresh: () => void }) {
       <header className="titlebar">
         <div className="brand" data-testid="brand" title="首页" onClick={onHomeClick}>
           <Logo size={22} className="brand-logo" />
-          M-Harness
           {anyRunning && <span className="spinner" style={{ color: "var(--run)", marginLeft: 8 }} />}
         </div>
         {tab !== "home" && PAGE_NAME[tab] && (
@@ -875,7 +877,7 @@ function Shell({ state, refresh }: { state: AppState; refresh: () => void }) {
       {uiPlugins.length > 0 && <PluginRail plugins={uiPlugins} activeId={tab === "plugin" ? activePlugin : null} onOpen={openPlugin} onManage={() => setTab("plugins")} />}
       </div>
 
-      {/* Dock 只在首页出现；其它页面藏起来（点左上角 M-Harness 回首页），页面里的按钮照常能用 */}
+      {/* Dock 只在首页出现；其它页面藏起来（点左上角 logo 回首页），页面里的按钮照常能用 */}
       {tab === "home" && (
         <div className="dock-slot float">
           <Dock groups={dockGroups} />

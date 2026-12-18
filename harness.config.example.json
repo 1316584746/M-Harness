@@ -2,7 +2,7 @@
   "defaultProvider": "deepseek",
   "workspace": ".",
   "traceDir": ".traces",
-  "limits": { "maxSteps": 0, "timeoutSec": 300, "contextTokens": 48000 },
+  "limits": { "maxSteps": 0, "timeoutSec": 300, "stallSec": 600, "contextTokens": 48000 },
   "guard": {
     "policy": { "read": "allow", "write": "ask", "exec": "ask", "network": "ask" },
     "denyCommands": []
@@ -27,8 +27,8 @@
       "model": "claude-sonnet-4-5"
     },
 
-    "gemini": { "type": "google", "apiKey": "${GEMINI_API_KEY}", "model": "gemini-4-hydrogen" },
-    "antigravity": { "type": "google-antigravity", "apiKey": "${GEMINI_API_KEY}", "model": "gemini-4-hydrogen" },
+    "gemini": { "type": "google", "model": "gemini-2.5-flash" },
+    "antigravity": { "type": "google-antigravity", "model": "gemini-4-hydrogen" },
 
     "codex": { "type": "cli", "preset": "codex", "timeoutSec": 900 },
     "claude-code": { "type": "cli", "preset": "claude-code" },

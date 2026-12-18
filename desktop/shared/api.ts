@@ -39,6 +39,8 @@ export interface KeyProbeDTO {
   models?: string[];
   /** 模型 id → 展示名 */
   labels?: Record<string, string>;
+  /** 模型 id → 免费 / 收费 标记（模型列表里在名字后面挂小标签） */
+  pricing?: Record<string, "free" | "paid">;
   user?: { name?: string; email?: string; keyName?: string; createdAt?: string; note?: string };
   error?: string;
   /** 取自缓存（providerModels 才有）：true 表示这次没有联网 */
@@ -713,9 +715,9 @@ export interface HarnessApi {
   /** 从该厂商的已记列表里删掉一条 */
   forgetProviderAccount(req: { type: string; baseURL?: string; apiKey: string }): Promise<ProviderAccountDTO[]>;
   /** 用（可能尚未保存的）Key 向服务商校验、取模型列表，并尽可能取回 Key 所属账号信息 */
-  listModels(req: { type: string; baseURL?: string; apiKey?: string }): Promise<KeyProbeDTO>;
+  listModels(req: { type: string; baseURL?: string; apiKey?: string; command?: string }): Promise<KeyProbeDTO>;
   /** 真发一次很小的对话请求，验证地址 / 协议 / Key / 模型名都对得上 */
-  testModel(req: { type: string; baseURL?: string; apiKey?: string; model?: string; effort?: string }): Promise<ModelTestDTO>;
+  testModel(req: { type: string; baseURL?: string; apiKey?: string; model?: string; effort?: string; command?: string }): Promise<ModelTestDTO>;
   /** 用（可能尚未保存的）令牌向代码托管平台查询所属账号 */
   /** 当前可提供给模型的全部工具（对话框里「工具」下拉用） */
   listTools(): Promise<ToolInfo[]>;

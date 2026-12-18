@@ -12,6 +12,10 @@ export interface ActionItem {
   output?: string;
   /** 推进输入框里的提示（选填）：告诉使用者该填什么 */
   placeholder?: string;
+  /** 对应哪一步通用（内置）步骤的 id（如 plan）；不填 = 其他（独立自定义） */
+  replaces?: string;
+  /** 替换开关：true 时通用的那一步被顶掉、只用这个自定义的（位置也顶在通用步那儿） */
+  replacing?: boolean;
 }
 
 export interface BuiltinStep {
@@ -70,9 +74,11 @@ export function customActions(cfg: Cfg): ActionItem[] {
   return ((cfg?.actions ?? []) as ActionItem[]).filter(a => a && a.id && a.name);
 }
 
-/** 推进任务 / 「/」菜单里能看到的：没被隐藏的 */
+/** 推进任务 / 「/」菜单里能看到的：没被隐藏的；自定义开了「替换」时，对应的通用步被顶掉（只用自定义的那个） */
 export function visibleSteps(cfg: Cfg): { builtins: BuiltinStep[]; custom: ActionItem[] } {
-  return { builtins: builtinSteps(cfg).filter(b => !b.hidden), custom: customActions(cfg).filter(a => !a.hidden) };
+  const custom = customActions(cfg).filter(a => !a.hidden);
+  const replaced = new Set(custom.filter(a => a.replaces && a.replacing).map(a => a.replaces!));
+  return { builtins: builtinSteps(cfg).filter(b => !b.hidden && !replaced.has(b.id)), custom };
 }
 
 /** 数组里把第 i 项和相邻项换位置（越界不动） */

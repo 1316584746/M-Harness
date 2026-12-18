@@ -4,37 +4,38 @@
   --font: "Segoe UI", "Microsoft YaHei UI", "PingFang SC", system-ui, -apple-system, sans-serif;
   --mono: "Cascadia Code", "JetBrains Mono", Consolas, "SFMono-Regular", Menlo, monospace;
 
-  --bg: #f7f7f8;
-  --surface: #ffffff;
-  --surface-2: #f2f2f4;
-  --surface-3: #e9e9ed;
-  --nav: #efeff2;
-  --border: #e4e4e9;
-  --border-strong: #d2d2d9;
-  --text: #1c1c21;
-  --text-2: #5d5d68;
-  --text-3: #8c8c98;
+  /* 白昼暖色：米白底 + 暖灰边框/文字，长时间看不刺眼；主色蓝保留 */
+  --bg: #f3ecdd;
+  --surface: #fffdf8;
+  --surface-2: #f1eadd;
+  --surface-3: #e7dcc6;
+  --nav: #efe6d3;
+  --border: #e2d3b8;
+  --border-strong: #cdbb98;
+  --text: #2b2118;
+  --text-2: #6f6252;
+  --text-3: #9a8b74;
 
   --accent: #2f6fed;
   --accent-hover: #2159d0;
-  --accent-soft: #e8f0fe;
+  --accent-soft: #e9eefb;
   --accent-text: #ffffff;
 
   --ok: #1f9d55;
-  --ok-soft: #e4f5ea;
+  --ok-soft: #e8f3e1;
   --warn: #b7791f;
-  --warn-soft: #fdf3dd;
+  --warn-soft: #fbf0d4;
   --bad: #d23f4a;
-  --bad-soft: #fde9eb;
-  --run: #3b82f6;
-  --run-soft: #e6f0fe;
+  --bad-soft: #fbeae3;
+  --run: #3a6fd8;
+  --run-soft: #e9eefb;
 
   --code-bg: #14141a;
   --code-text: #e6e6ee;
 
-  --shadow-sm: 0 1px 2px rgba(20, 20, 30, 0.06);
-  --shadow: 0 4px 16px rgba(20, 20, 30, 0.08);
-  --shadow-lg: 0 18px 50px rgba(20, 20, 30, 0.22);
+  --shadow-sm: 0 1px 2px rgba(70, 52, 25, 0.07);
+  --shadow: 0 4px 16px rgba(70, 52, 25, 0.09);
+  --shadow-lg: 0 18px 50px rgba(70, 52, 25, 0.22);
   --radius: 6px;
   --radius-lg: 10px;
 }
@@ -724,23 +725,22 @@ pre.mini {
   display: flex;
   flex-direction: column;
 }
-/* 对话右侧的提问导航：每问一根短线，当前那根更长；悬停看摘要，点击跳转 */
+/* 对话右侧的提问导航（借鉴 Flowship）：每问一根短线，按轮次顺序铺满整条高度（上=最早、下=最新，位置稳定），当前那根更长；悬停看摘要，点击跳转 */
 .turn-rail {
   position: absolute;
-  right: 12px;
-  top: 50%;
-  transform: translateY(-50%);
+  right: 10px;
+  top: 6%;
+  bottom: 6%;
   z-index: 5;
   display: flex;
   flex-direction: column;
-  max-height: 60%;
 }
 .tr-tick {
   position: relative;
-  flex: 0 0 12px;
-  height: 12px;
+  flex: 1 1 0;
+  height: auto;
   min-height: 0;
-  width: 24px;
+  width: 26px;
   padding: 0;
   border: 0;
   background: transparent;
@@ -765,21 +765,29 @@ pre.mini {
   width: 20px;
   background: var(--text-2);
 }
-/* 折叠起来的更早 / 更晚提问：一个省略号按钮，点一下翻一屏 */
-.tr-fold .tr-dots {
-  width: 16px;
-  display: flex;
+/* 不在底部时浮在右下角的「最新消息」按钮 */
+.jump-bottom {
+  position: absolute;
+  right: 14px;
+  bottom: 12px;
+  z-index: 6;
+  display: inline-flex;
   align-items: center;
-  justify-content: flex-end;
+  gap: 5px;
+  height: 28px;
+  padding: 0 11px;
+  border-radius: 20px;
+  border: 1px solid var(--border-strong);
+  background: var(--surface);
+  color: var(--text-2);
+  font: inherit;
   font-size: 12px;
-  line-height: 1;
-  letter-spacing: 1px;
-  color: var(--text-3);
-  transition: color 0.12s;
+  box-shadow: var(--shadow);
+  cursor: pointer;
 }
-.tr-fold:hover .tr-dots,
-.tr-fold:focus-visible .tr-dots {
+.jump-bottom:hover {
   color: var(--text);
+  background: var(--surface-2);
 }
 .tr-card {
   position: absolute;
@@ -3264,6 +3272,7 @@ select.input.sm {
 .assistant-history {
   width: 280px;
 }
+.assistant-scrollwrap { position: relative; flex: 1; min-height: 0; display: flex; flex-direction: column; }
 .assistant-thread {
   flex: 1;
   min-height: 0;
@@ -6010,27 +6019,6 @@ span.px-pill {
   gap: 4px;
   padding: 10px 16px 6px;
 }
-.out-tab {
-  display: inline-flex;
-  align-items: center;
-  gap: 5px;
-  height: 26px;
-  padding: 0 10px;
-  border: 0;
-  border-radius: 6px;
-  background: transparent;
-  color: var(--text-2);
-  font: inherit;
-  font-size: 12.5px;
-  cursor: pointer;
-}
-.out-tab:hover {
-  background: var(--surface-3);
-}
-.out-tab.on {
-  background: var(--accent-soft);
-  color: var(--accent);
-}
 .out-body {
   flex: 1;
   min-height: 0;
@@ -8450,8 +8438,9 @@ a.cx-linkfull:hover { text-decoration: underline; }
 .act-tabs button { padding: 4px 14px; border: 0; border-radius: 6px; background: transparent; color: var(--text-2); font: inherit; font-size: 13px; cursor: pointer; }
 .act-tabs button.on { background: var(--surface); color: var(--text); font-weight: 600; box-shadow: var(--shadow-sm); }
 .act-list { display: flex; flex-direction: column; gap: 8px; }
-.act-group { display: flex; align-items: center; gap: 8px; width: 100%; padding: 8px 12px; border: 1px solid var(--border); border-radius: 10px; background: var(--surface-2); color: var(--text-2); font: inherit; font-size: 12.5px; text-align: left; cursor: pointer; }
+.act-group { display: flex; align-items: center; gap: 8px; width: 100%; padding: 8px 12px; border: 1px solid var(--border); border-radius: 10px; background: var(--surface-2); color: var(--text-2); font: inherit; font-size: 12.5px; text-align: left; }
 .act-group svg { color: var(--text-3); }
+.act-group-toggle { display: flex; align-items: center; gap: 8px; flex: 1; min-width: 0; padding: 0; border: 0; background: none; color: inherit; font: inherit; text-align: left; cursor: pointer; }
 .act-count { margin-left: auto; color: var(--text-3); font-size: 12px; }
 .act-row { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; padding: 11px 14px; border: 1px solid var(--border); border-radius: 8px; background: var(--surface); }
 .act-row.off .act-main { opacity: 0.5; }
@@ -8466,6 +8455,7 @@ a.cx-linkfull:hover { text-decoration: underline; }
 .act-link { padding: 3px 8px; border: 0; background: none; color: var(--text-2); font: inherit; font-size: 12.5px; cursor: pointer; }
 .act-link:hover { color: var(--accent); }
 .act-link.bad:hover { color: var(--bad); }
+.act-link.on { color: var(--accent); font-weight: 700; }
 .act-ctl .switch { margin-left: 6px; }
 .act-look { flex-basis: 100%; display: flex; flex-direction: column; gap: 6px; }
 .act-file { color: var(--text-3); font-size: 12px; }
@@ -8702,6 +8692,9 @@ button.ft-row:hover { background: var(--surface-2); }
 .ss-item:disabled { opacity: 0.5; cursor: default; }
 .ss-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .ss-hint { flex: none; font-family: var(--mono); font-size: 11.5px; color: var(--text-3); }
+.ss-tag, .menu-tag { flex: none; padding: 1px 6px; border-radius: 999px; font-size: 11px; line-height: 1.4; font-weight: 500; color: var(--text-3); background: var(--surface-2); border: 1px solid var(--border); }
+.ss-tag.free, .menu-tag.free { color: #15803d; background: rgba(22, 163, 74, 0.12); border-color: rgba(22, 163, 74, 0.3); }
+.menu-row { display: flex; align-items: center; gap: 6px; min-width: 0; }
 .ss-empty { padding: 10px 12px; font-size: 12.5px; color: var(--text-3); }
 /* ───── 输入框图片附件（粘贴 / 拖入）───── */
 .img-strip { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding: 8px 14px 0; }
@@ -9171,7 +9164,7 @@ button.sb-tool:hover {
 .tn-dot.update {
   background: var(--accent);
 }
-/* 标题栏：M-Harness › 当前页面名 */
+/* 标题栏：logo › 当前页面名 */
 .titlebar .crumb {
   display: inline-flex;
   align-items: center;
@@ -9240,35 +9233,131 @@ button.sb-tool:hover {
     gap: 0;
   }
 }
-/* 任务页左侧：每个步骤（业务分析 / 方案设计 / 进行开发 / 自定义动作）各一份产物，上面一排标签切换 */
-.out-steps {
-  flex-wrap: wrap;
-  padding-bottom: 2px;
+/* 任务页页眉流程条：每一步一个圆点 + 连接线。完成绿✓、当前步黄●（运行中转圈）、未开始灰序号、失败红✕；点已完成步切左侧产物，点灰步打开推进弹窗 */
+.step-flow {
+  display: flex;
+  padding: 8px 16px 6px;
+  overflow-x: auto;
 }
-.out-steps .out-tab {
-  gap: 6px;
+.sf-step {
+  flex: 1 0 88px;
+  min-width: 0;
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  padding: 2px 0 0;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  cursor: pointer;
 }
-.out-steps .out-tab em {
+.sf-step::before,
+.sf-step::after {
+  content: "";
+  position: absolute;
+  top: 15px;
+  height: 2px;
+  width: 50%;
+  background: var(--surface-3);
+}
+.sf-step::before {
+  left: 0;
+}
+.sf-step::after {
+  right: 0;
+}
+.sf-step:first-child::before,
+.sf-step:last-child::after {
+  display: none;
+}
+.sf-step.done::before,
+.sf-step.done::after,
+.sf-step.current::before,
+.sf-step.running::before,
+.sf-step.failed::before {
+  background: var(--ok);
+}
+.sf-dot {
+  position: relative;
+  z-index: 1;
+  width: 26px;
+  height: 26px;
+  border-radius: 50%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 12px;
+  font-weight: 700;
+  line-height: 1;
+  background: var(--surface-3);
+  border: 1px solid var(--border-strong);
+  color: var(--text-3);
+}
+.sf-step.done .sf-dot {
+  background: var(--ok);
+  border-color: var(--ok);
+  color: #fff;
+}
+.sf-step.current .sf-dot,
+.sf-step.running .sf-dot {
+  background: var(--warn);
+  border-color: var(--warn);
+  color: #3a2a05;
+  box-shadow: 0 0 0 4px color-mix(in srgb, var(--warn) 18%, transparent), 0 0 0 6px color-mix(in srgb, var(--warn) 32%, transparent);
+}
+.sf-step.running .sf-dot .spinner {
+  width: 13px;
+  height: 13px;
+}
+.sf-step.failed .sf-dot {
+  background: var(--bad);
+  border-color: var(--bad);
+  color: #fff;
+}
+.sf-step.on .sf-dot {
+  box-shadow: 0 0 0 2px var(--surface), 0 0 0 4px var(--border-strong);
+}
+.sf-step.current.on .sf-dot,
+.sf-step.running.on .sf-dot {
+  box-shadow: 0 0 0 4px color-mix(in srgb, var(--warn) 18%, transparent), 0 0 0 6px color-mix(in srgb, var(--warn) 32%, transparent), 0 0 0 8px var(--border-strong);
+}
+.sf-name {
+  margin-top: 6px;
+  font-size: 13px;
+  font-weight: 500;
+  color: var(--text-3);
+  white-space: nowrap;
+}
+.sf-name em {
   font-style: normal;
   font-size: 11px;
   color: var(--text-3);
+  margin-left: 3px;
 }
-.out-steps .out-tab .dot {
-  width: 6px;
-  height: 6px;
-  flex: none;
-  border-radius: 50%;
-  background: var(--border-strong);
+.sf-step.done .sf-name {
+  color: var(--text);
 }
-.out-steps .out-tab .dot.ready {
-  background: var(--ok);
+.sf-step.current .sf-name,
+.sf-step.running .sf-name {
+  color: var(--warn);
+  font-weight: 700;
 }
-.out-steps .out-tab .dot.error {
-  background: var(--bad);
+.sf-step:hover .sf-name {
+  text-decoration: underline;
 }
-.out-steps .out-tab .spinner {
-  width: 10px;
-  height: 10px;
+.sf-sub {
+  font-size: 10.5px;
+  color: var(--text-3);
+  margin-top: 1px;
+  min-height: 13px;
+  white-space: nowrap;
+}
+.sf-step.current .sf-sub,
+.sf-step.running .sf-sub {
+  color: var(--warn);
+  font-weight: 600;
 }
 .flow-step {
   display: inline-block;

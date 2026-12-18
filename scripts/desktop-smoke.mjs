@@ -354,7 +354,7 @@ try {
   ok("双击恢复默认宽度", Math.abs((await navW()) - 260) < 2 && (await ev(`localStorage.getItem('harness.nav.w')`)) === null);
   await dragNav(300);
   await sleep(450);
-  ok("首页入口是左上角的图标和名字，侧边栏里没有单独的「首页」", await ev(`!!document.querySelector('[data-testid="brand"] svg') && !document.querySelector('[data-testid="nav-home"]')`));
+  ok("首页入口是左上角的图标（不显示名称），侧边栏里没有单独的「首页」", await ev(`!!document.querySelector('[data-testid="brand"] svg') && !document.querySelector('[data-testid="brand"]').textContent.includes('M-Harness') && !document.querySelector('[data-testid="nav-home"]')`));
   const beforeW = await navW();
   await ev(click("nav-toggle"));
   await sleep(350);

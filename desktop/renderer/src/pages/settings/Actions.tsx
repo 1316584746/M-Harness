@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useState, type ReactNode } from "react";
 import type { AppState } from "../../../../shared/api";
 import { ActionDialog } from "../../components/ActionDialog";
 import { BuiltinActionDialog } from "../../components/BuiltinActionDialog";
@@ -8,14 +8,17 @@ import { builtinSteps, customActions, moveItem, type ActionItem } from "../../li
 import { useConfigEditor } from "../../lib/configEdit";
 import { Switch } from "./Projects";
 
-/** 一组的灰色标题条：名称、数量、折叠 */
-function GroupBar({ title, count, open, onToggle }: { title: string; count: number; open: boolean; onToggle: () => void }) {
+/** 一组的灰色标题条：名称、数量、折叠（右侧可挂一个动作按钮，如自定义区的「新增」） */
+function GroupBar({ title, count, open, onToggle, action }: { title: string; count: number; open: boolean; onToggle: () => void; action?: ReactNode }) {
   return (
-    <button className="act-group" onClick={onToggle} aria-expanded={open}>
-      <Icon name={open ? "down" : "right"} size={13} />
-      <span>{title}</span>
+    <div className="act-group">
+      <button className="act-group-toggle" onClick={onToggle} aria-expanded={open}>
+        <Icon name={open ? "down" : "right"} size={13} />
+        <span>{title}</span>
+      </button>
+      {action}
       <span className="act-count">{count}</span>
-    </button>
+    </div>
   );
 }
 
@@ -48,6 +51,8 @@ export function Actions({ state, onChanged }: { state: AppState; onChanged: () =
   const ed = useConfigEditor(state, onChanged);
   const builtins = builtinSteps(ed.cfg);
   const items = customActions(ed.cfg);
+  // 哪一步通用正被哪个自定义顶替（开着替换、且没被隐藏的）：通用行打标提示，免得用户对着它拨开关以为没生效
+  const replacedBy = new Map(items.filter(i => i.replaces && i.replacing && !i.hidden).map(i => [i.replaces!, i.name] as const));
   const [err, setErr] = useState("");
   const [shut, setShut] = useState<Set<string>>(new Set());
   const [look, setLook] = useState<string | null>(null);
@@ -97,7 +102,7 @@ export function Actions({ state, onChanged }: { state: AppState; onChanged: () =
                 key={b.id}
                 name={b.name}
                 desc={b.description}
-                tag={b.edited ? "内置 · 已修改" : "内置"}
+                tag={replacedBy.has(b.id) ? `已被「${replacedBy.get(b.id)}」替换` : b.edited ? "内置 · 已修改" : "内置"}
                 first={i === 0}
                 last={i === builtins.length - 1}
                 shown={!b.hidden}
@@ -114,14 +119,25 @@ export function Actions({ state, onChanged }: { state: AppState; onChanged: () =
               </Row>
             ))}
 
-          <GroupBar title="自定义" count={items.length} open={!shut.has("custom")} onToggle={() => toggleShut("custom")} />
-          {!shut.has("custom") && !items.length && <div className="act-empty">暂无自定义动作。点右上角「新增」，挑一个技能挂到推进面板。</div>}
+          <GroupBar
+            title="自定义"
+            count={items.length}
+            open={!shut.has("custom")}
+            onToggle={() => toggleShut("custom")}
+            action={
+              <button className="btn sm" data-testid="action-add-custom" onClick={() => setDlg({})}>
+                <Icon name="plus" size={13} /> 新增
+              </button>
+            }
+          />
+          {!shut.has("custom") && !items.length && <div className="act-empty">暂无自定义动作。点「自定义」旁的「新增」，先选对应哪一步通用（或「其他」），再配技能或提示词。</div>}
           {!shut.has("custom") &&
             items.map((it, i) => (
               <Row
                 key={it.id}
                 name={it.name}
                 desc={it.description || (it.skill ? `技能：${it.skill}` : it.prompt.replace(/\s+/g, " ").slice(0, 60))}
+                tag={it.replaces ? `${it.replacing ? "替换中" : "对应"}「${builtins.find(b => b.id === it.replaces)?.name ?? it.replaces}」` : undefined}
                 first={i === 0}
                 last={i === items.length - 1}
                 shown={!it.hidden}
@@ -131,6 +147,16 @@ export function Actions({ state, onChanged }: { state: AppState; onChanged: () =
                 <button className="act-link" data-testid="action-edit" onClick={() => setDlg({ item: it })}>
                   编辑
                 </button>
+                {it.replaces && (
+                  <button
+                    className={`act-link${it.replacing ? " on" : ""}`}
+                    data-testid="action-replace"
+                    title={it.replacing ? `正在顶替通用的「${builtins.find(b => b.id === it.replaces)?.name ?? it.replaces}」：通用的不再用，只用这个。点一下恢复并列显示` : `顶替通用的「${builtins.find(b => b.id === it.replaces)?.name ?? it.replaces}」：之后只用这个，通用的不再显示`}
+                    onClick={() => void runList(l => l.map(x => (x.id === it.id ? { ...x, replacing: !x.replacing } : x)))}
+                  >
+                    {it.replacing ? "替换中" : "替换"}
+                  </button>
+                )}
                 <button className="act-link bad" onClick={() => void runList(l => l.filter(x => x.id !== it.id))}>
                   删除
                 </button>
@@ -161,12 +187,12 @@ export function Actions({ state, onChanged }: { state: AppState; onChanged: () =
               }}
               onSaveAs={body => {
                 setBdlg(null);
-                setDlg({ draft: { name: `${b.name}（我的版本）`, description: b.description, prompt: `${b.prompt.slice(0, b.prompt.length - b.body.length)}${body}` } });
+                setDlg({ draft: { name: `${b.name}（我的版本）`, description: b.description, prompt: `${b.prompt.slice(0, b.prompt.length - b.body.length)}${body}`, replaces: b.id } });
               }}
             />
           );
         })()}
-      {dlg && <ActionDialog item={dlg.item} draft={dlg.draft} onClose={() => setDlg(null)} onSave={saveDialog} />}
+      {dlg && <ActionDialog item={dlg.item} draft={dlg.draft} builtins={builtins} onClose={() => setDlg(null)} onSave={saveDialog} />}
     </>
   );
 }

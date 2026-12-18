@@ -73,12 +73,16 @@ export function Skills({ state, onChanged }: { state: AppState; onChanged: () =>
   const [skills, setSkills] = useState<SkillDTO[]>([]);
   const [form, setForm] = useState<{ initial?: SkillDTO } | null>(null);
   const [err, setErr] = useState("");
+  const load = useCallback(() => void api.listSkills().then(setSkills), []);
   const tools = useResourceTools("skill", () => (load(), onChanged()));
   const dirs: string[] = ed.cfg?.skills?.dirs ?? [];
   const scanUser: boolean = ed.cfg?.skills?.scanUserDirs ?? true;
 
-  const load = useCallback(() => void api.listSkills().then(setSkills), []);
   useEffect(load, [load, state.configText, state.workspace]);
+  // 打开「同步 / 导入 / 加载」面板时，把新建 / 编辑表单收起来（两个不同时显示，免得误以为加载面板里出现了表单）
+  useEffect(() => {
+    if (tools.open) setForm(null);
+  }, [tools.open]);
 
   const run = async (fn: (s: Record<string, any>) => void) => {
     setErr("");
@@ -103,13 +107,20 @@ export function Skills({ state, onChanged }: { state: AppState; onChanged: () =>
           <h2>SKILLS</h2>
           <span className="spacer" />
           {tools.buttons}
-          <button className="btn" data-testid="skill-add" onClick={() => setForm({})}>
+          <button
+            className="btn"
+            data-testid="skill-add"
+            onClick={() => {
+              tools.close();
+              setForm({});
+            }}
+          >
             <Icon name="plus" size={14} /> 新建
           </button>
         </div>
         {tools.panel}
         {err && <div className="inline-warn">{err}</div>}
-        {form && (
+        {form && !tools.open && (
           <SkillForm
             initial={form.initial}
             onDone={() => {
@@ -133,7 +144,14 @@ export function Skills({ state, onChanged }: { state: AppState; onChanged: () =>
                 <div className="srow-ctl">
                   {s.editable && (
                     <>
-                      <button className="btn sm" data-testid="skill-edit" onClick={() => setForm({ initial: s })}>
+                      <button
+                        className="btn sm"
+                        data-testid="skill-edit"
+                        onClick={() => {
+                          tools.close();
+                          setForm({ initial: s });
+                        }}
+                      >
                         编辑
                       </button>
                       <button

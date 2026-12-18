@@ -22,7 +22,7 @@ function split(r: ResourceScan, kind: Kind): { items: ResourceItem[]; others: st
  *   加载 —— 选本机的一个文件夹，软件在里面找这一类内容
  * 三个都是「列出来，勾选，添加所选」。返回按钮和展开的面板，由页面放到合适的位置。
  */
-export function useResourceTools(kind: Kind, onAdded: () => void): { buttons: ReactNode; panel: ReactNode } {
+export function useResourceTools(kind: Kind, onAdded: () => void): { buttons: ReactNode; panel: ReactNode; open: boolean; close: () => void } {
   const [mode, setMode] = useState<Mode | null>(null);
   const btn = (m: Mode, icon: "refresh" | "link" | "folder", text: string, tip: string) => (
     <button className={`btn${mode === m ? " active" : ""}`} data-testid={`res-btn-${m}`} title={tip} aria-pressed={mode === m} onClick={() => setMode(cur => (cur === m ? null : m))}>
@@ -38,6 +38,8 @@ export function useResourceTools(kind: Kind, onAdded: () => void): { buttons: Re
       </>
     ),
     panel: mode && <ResourcePanel key={mode} kind={kind} mode={mode} onClose={() => setMode(null)} onAdded={onAdded} />,
+    open: mode !== null,
+    close: () => setMode(null),
   };
 }
 
@@ -123,6 +125,18 @@ function ResourcePanel({ kind, mode, onClose, onAdded }: { kind: Kind; mode: Mod
   const todo = (items ?? []).filter(i => !i.added);
   const toggle = (k: string) => setSel(s => (s.has(k) ? new Set([...s].filter(x => x !== k)) : new Set([...s, k])));
 
+  /** 添加成功后按当前来源重新扫一遍，列表自动刷新（新增项变成「已添加」） */
+  const refreshSource = async () => {
+    if (mode === "local" && dir) return await run(() => api.resourceScanLocal(dir));
+    if (mode === "link" && url.trim()) return await run(() => api.resourceScan(url, kind));
+    if (mode === "sync" && plat) {
+      const r = await run(() => api.resourceSyncScan(plat));
+      if (r.ok) cache.current.set(plat, r);
+      return r;
+    }
+    return undefined;
+  };
+
   const addSelected = async () => {
     const list = todo.filter(i => sel.has(i.key));
     if (!list.length) return;
@@ -147,12 +161,14 @@ function ResourcePanel({ kind, mode, onClose, onAdded }: { kind: Kind; mode: Mod
     // 平台缓存里的也要标上「已添加」
     for (const [k, v] of cache.current) cache.current.set(k, { ...v, items: mark(v.items ?? []) ?? [] });
     setSel(new Set());
-    if (ok) setMsg(`已添加 ${ok} 项${extra.length ? `。${extra.join("；")}` : ""}`);
-    if (bad.length) setErr(`有 ${bad.length} 项没添加成功：\n${bad.join("\n")}`);
     if (ok) {
       onAdded();
       window.dispatchEvent(new Event(RESOURCES_CHANGED));
+      // 自动刷新当前列表（重扫一次，已添加的项由后台标好）
+      await refreshSource();
+      setMsg(`已添加 ${ok} 项${extra.length ? `。${extra.join("；")}` : ""}`);
     }
+    if (bad.length) setErr(`有 ${bad.length} 项没添加成功：\n${bad.join("\n")}`);
   };
 
   const visiblePlats = (plats ?? []).filter(p => showAll || p.configured);

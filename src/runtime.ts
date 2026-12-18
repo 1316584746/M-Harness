@@ -353,6 +353,7 @@ export class Runtime {
       history: req.history,
       maxSteps: req.maxSteps ?? this.config.limits.maxSteps,
       timeoutMs,
+      stallMs: this.config.limits.stallSec * 1000,
       guard,
       approve,
       ask,

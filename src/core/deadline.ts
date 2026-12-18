@@ -25,6 +25,11 @@ export class PausableDeadline {
     this.start();
   }
 
+  /** 正在等操作人（提问 / 批准）吗：这段时间不算「在干活」，其它看门狗也应豁免 */
+  get paused(): boolean {
+    return this.depth > 0;
+  }
+
   private start() {
     this.startedAt = Date.now();
     this.timer = setTimeout(() => {

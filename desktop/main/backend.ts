@@ -17,6 +17,7 @@ import { loadProjectRules } from "../../src/prompt/rules";
 import { SKILL_NAME } from "../../src/prompt/skills";
 import { Runtime } from "../../src/runtime";
 import { probeKey } from "../../src/models/probe";
+import { pricingForModels } from "../../src/models/model-pricing";
 import { pingModel } from "../../src/models/ping";
 import { forgetAccount, listAccounts, rememberAccount, vendorKey } from "../../src/tools/provider-accounts";
 import { dwsCheckUpdate, dwsStatus, installCli, larkCheckUpdate, larkCreateProfile, larkProfileExists, larkStatus, loginCli, type LoginHooks } from "../../src/tools/cli-status";
@@ -320,10 +321,13 @@ export class Backend {
     }
   }
 
-  /** 启动后在后台把有 Key 的模型提供方的列表先取回来（顺带预热 @cursor/sdk），用户打开下拉时已经是现成的 */
+  /** 启动后在后台把常用提供方的模型列表先取回来（顺带预热 @cursor/sdk），用户打开下拉时已经是现成的 */
   prefetchModels(): void {
     const names = Object.entries(this.config.providers)
-      .filter(([, c]: [string, any]) => c.apiKey && ["cursor-sdk", "anthropic", "openai-compat", "google", "google-antigravity"].includes(c.type))
+      .filter(([, c]: [string, any]) => {
+        if (["google", "google-antigravity"].includes(c.type)) return true;
+        return c.apiKey && ["cursor-sdk", "anthropic", "openai-compat"].includes(c.type);
+      })
       .map(([n]) => n)
       .sort((a, b) => (a === this.config.defaultProvider ? -1 : b === this.config.defaultProvider ? 1 : 0))
       .slice(0, 4);
@@ -1578,18 +1582,30 @@ export class Backend {
   providerModels(name: string, opts: { refresh?: boolean; cacheOnly?: boolean } = {}): Promise<KeyProbeDTO> {
     const c: any = this.config.providers[name];
     if (!c) return Promise.resolve({ ok: false, error: `未知 provider：${name}` });
-    const key = [name, c.type, c.baseURL ?? "", createHash("sha1").update(String(c.apiKey ?? "")).digest("hex").slice(0, 12)].join("|");
+    // 版本段（v3）：Google 改 ACP 后列表口径变了，旧缓存自动失效
+    const key = [
+      name,
+      c.type,
+      "v3",
+      c.baseURL ?? "",
+      c.command ?? "",
+      createHash("sha1")
+        .update(String(c.apiKey ?? ""))
+        .digest("hex")
+        .slice(0, 12),
+    ].join("|");
     const cache = this.loadModelCache();
     const hit = cache[key];
-    if (opts.cacheOnly) return Promise.resolve(hit ? { ...hit.res, cached: true, at: hit.at } : { ok: false, cached: true });
-    if (hit && !opts.refresh && Date.now() - hit.at < Backend.MODEL_TTL) return Promise.resolve({ ...hit.res, cached: true, at: hit.at });
+    const withPricing = (res: KeyProbeDTO): KeyProbeDTO => (res.models?.length ? { ...res, pricing: pricingForModels(c.type, res.models) } : res);
+    if (opts.cacheOnly) return Promise.resolve(hit ? { ...withPricing(hit.res), cached: true, at: hit.at } : { ok: false, cached: true });
+    if (hit && !opts.refresh && Date.now() - hit.at < Backend.MODEL_TTL) return Promise.resolve({ ...withPricing(hit.res), cached: true, at: hit.at });
     const running = this.modelInflight.get(key);
     if (running) return running;
-    const p = probeKey({ type: c.type, baseURL: c.baseURL, apiKey: c.apiKey, skipUser: true })
+    const p = probeKey({ type: c.type, baseURL: c.baseURL, apiKey: c.apiKey, command: c.command, skipUser: true })
       .then((r): KeyProbeDTO => {
         const at = Date.now();
         if (r.ok && r.models?.length) {
-          cache[key] = { at, res: { ok: true, models: r.models, labels: r.labels } };
+          cache[key] = { at, res: { ok: true, models: r.models, labels: r.labels, ...(r.pricing ? { pricing: r.pricing } : {}) } };
           try {
             fs.writeFileSync(this.modelCacheFile(), JSON.stringify(cache), "utf8");
           } catch {
@@ -1598,7 +1614,7 @@ export class Backend {
           return { ...r, at };
         }
         // 联网失败但手上有旧列表：继续给旧的（标明是缓存），比报错有用
-        return hit ? { ...hit.res, cached: true, at: hit.at } : r;
+        return hit ? { ...withPricing(hit.res), cached: true, at: hit.at } : r;
       })
       .finally(() => this.modelInflight.delete(key));
     this.modelInflight.set(key, p);
@@ -1652,11 +1668,11 @@ export class Backend {
     return forgetAccount(this.accountsFile(), vendorKey(req.type, req.baseURL), req.apiKey);
   }
 
-  listModels(req: { type?: string; baseURL?: string; apiKey?: string }): Promise<KeyProbeDTO> {
+  listModels(req: { type?: string; baseURL?: string; apiKey?: string; command?: string }): Promise<KeyProbeDTO> {
     return probeKey(req);
   }
 
-  testModel(req: { type?: string; baseURL?: string; apiKey?: string; model?: string; effort?: string }): Promise<ModelTestDTO> {
+  testModel(req: { type?: string; baseURL?: string; apiKey?: string; model?: string; effort?: string; command?: string }): Promise<ModelTestDTO> {
     return pingModel(req);
   }
 

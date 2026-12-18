@@ -6,6 +6,10 @@ export interface SelOption {
   label: string;
   /** 跟在名字后面的小字，如模型 id；也参与筛选 */
   hint?: string;
+  /** 名字后面的小标签（如模型的「免费」「收费」） */
+  tag?: string;
+  /** 标签着色：free 绿色 / paid 灰色 */
+  tagKind?: "free" | "paid";
   /** 分组标题；同组的选项要挨在一起 */
   group?: string;
   disabled?: boolean;
@@ -63,7 +67,7 @@ export function SearchSelect({
   const list = useRef<HTMLDivElement>(null);
 
   const cur = options.find(o => o.value === value);
-  const shown = cur ? (cur.hint && cur.hint !== cur.label ? `${cur.label}（${cur.hint}）` : cur.label) : value;
+  const shown = cur ? `${cur.label}${cur.tag ? ` · ${cur.tag}` : ""}${cur.hint && cur.hint !== cur.label ? `（${cur.hint}）` : ""}` : value;
 
   const items = useMemo(() => {
     const out = options.filter(o => matchOption(o, q));
@@ -165,6 +169,7 @@ export function SearchSelect({
                   onClick={() => pick(o)}
                 >
                   <span className="ss-name">{o.label}</span>
+                  {o.tag && <span className={`ss-tag${o.tagKind ? ` ${o.tagKind}` : ""}`}>{o.tag}</span>}
                   {o.hint && o.hint !== o.label && <span className="ss-hint">{o.hint}</span>}
                   {o.value === value && <Icon name="check" size={14} />}
                 </button>

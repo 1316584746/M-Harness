@@ -31,18 +31,20 @@ interface Props {
   agent?: ReactNode;
   /** 当前对话里已经有内容（没有的话「续用」没有意义，不显示） */
   hasHistory?: boolean;
+  /** 打开时预选的步骤 id（页眉流程条点灰步进来时带上；已被禁用/不存在则不预选） */
+  initialStepId?: string | null;
   onClose: () => void;
   onAdvance: (text: string, opts: AdvanceOptions) => void;
 }
 
 /** 推进任务：选下一步（通用 / 你在设置 → ACTIONS 里配的动作），可补一句指令，然后发给 AI */
-export function AdvanceDialog({ builtins, actions, vars, blocked = {}, agent, hasHistory = false, onClose, onAdvance }: Props) {
-  const [sel, setSel] = useState<string | null>(null);
+export function AdvanceDialog({ builtins, actions, vars, blocked = {}, agent, hasHistory = false, initialStepId = null, onClose, onAdvance }: Props) {
+  const all = useMemo<Array<AdvanceAction & { file?: string }>>(() => [...builtins, ...actions], [builtins, actions]);
+  const [sel, setSel] = useState<string | null>(() => (initialStepId && all.some(a => a.id === initialStepId) && !blocked[initialStepId] ? initialStepId : null));
   const [input, setInput] = useState("");
   const [cont, setCont] = useState(true);
   const [shut, setShut] = useState<Set<string>>(new Set());
   const [moreOpen, setMoreOpen] = useState(true);
-  const all = useMemo<Array<AdvanceAction & { file?: string }>>(() => [...builtins, ...actions], [builtins, actions]);
   const picked = all.find(a => a.id === sel) ?? null;
   const text = composeStep(picked, input, vars);
 
@@ -105,7 +107,7 @@ export function AdvanceDialog({ builtins, actions, vars, blocked = {}, agent, ha
         <div className="adv-group">
           {head("custom", "spark", "自定义", actions.length)}
           {!shut.has("custom") &&
-            (actions.length ? <div className="adv-grid">{actions.map(a => card(a, a.description?.slice(0, 14) || a.skill || "动作"))}</div> : <div className="adv-empty">还没有自定义动作。到「设置 → ACTIONS」点「新增」，挑一个技能挂到推进面板。</div>)}
+            (actions.length ? <div className="adv-grid">{actions.map(a => card(a, a.description?.slice(0, 14) || a.skill || "动作"))}</div> : <div className="adv-empty">还没有自定义动作。到「设置 → ACTIONS」的「自定义」区点「新增」，先选对应哪一步通用（或「其他」），再挑技能挂到推进面板。</div>)}
         </div>
 
         <div className="adv-label">

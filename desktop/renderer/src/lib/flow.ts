@@ -365,7 +365,8 @@ export function liveStatus(events: HarnessEvent[], times: number[] | undefined, 
   }
   if (it.kind === "think") {
     const s = it.text.replace(/\s+/g, " ").trim();
-    return { text: s ? `思考：${s.length > 50 ? "…" + s.slice(-50) : s}` : "思考中…", since };
+    // since 用这段思考的起始时间（界面据此显示「思考：… · 已持续多久」）：一直吐思考字时按最后事件时间算永远是 0 秒，看不出空转
+    return { text: s ? `思考：${s.length > 50 ? "…" + s.slice(-50) : s}` : "思考中…", since: it.at || since };
   }
   if (it.kind === "error") return { text: "遇到错误…", since };
   return { text: it.text.slice(0, 60), since };

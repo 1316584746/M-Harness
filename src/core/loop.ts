@@ -1,6 +1,6 @@
 import { ContextManager, dropControlHints, slimMessagesForHistory, truncate } from "./context";
 import { Guardrails, denyAll, type Approver } from "./guardrails";
-import type { Asker, Emit, HostTool, ModelAdapter, Msg, Provider, RunResult, Tool } from "./types";
+import type { Asker, Emit, HarnessEvent, HostTool, ModelAdapter, Msg, Provider, RunResult, Tool } from "./types";
 import { newRunId } from "./trace";
 import { ToolOutputStore } from "../tools/tool-output";
 import type { PausableDeadline } from "./deadline";
@@ -20,6 +20,8 @@ export interface RunOptions {
   maxSteps?: number;
   /** 整次运行的超时（毫秒） */
   timeoutMs?: number;
+  /** 只思考没有进展的空转上限（毫秒）：思考在持续吐字时「没输出」检测不会触发，能烧到整轮超时；超过就自动停。0 = 不启用；不给用默认 10 分钟 */
+  stallMs?: number;
   /** 可暂停的超时（等操作人回答 / 批准时不计时）；给了就用它，不再用 timeoutMs。创建者负责在运行结束后 dispose */
   deadline?: PausableDeadline;
   guard?: Guardrails;
@@ -40,18 +42,70 @@ export interface RunOptions {
   freshSession?: boolean;
 }
 
+/** 只思考、没有工具/正文产出的空转默认上限：10 分钟。正常回复给工具的思考远短于此；长命令执行中豁免（见 run） */
+export const THINK_STALL_MS = 600_000;
+
+/** 这条事件算「有进展」吗：工具调用/结果、回复正文、非思考的过程行都算；纯思考增量不算 */
+function isProgressEvent(e: HarnessEvent): boolean {
+  switch (e.type) {
+    case "tool_call":
+    case "tool_result":
+    case "tool_blocked":
+    case "approval":
+      return true;
+    case "model_reply":
+      return !!e.reply.toolCalls?.length || !!e.reply.message.content?.trim();
+    case "agent_progress":
+      return e.kind !== "thinking";
+    default:
+      return false;
+  }
+}
+
 /** 统一入口：按 provider 类型走"自驱 loop"或"委托外部 Agent" */
 export async function run(opts: RunOptions): Promise<RunResult> {
-  const emit = opts.emit ?? (() => {});
+  const rawEmit = opts.emit ?? (() => {});
   const runId = opts.runId ?? newRunId();
+  // 「只思考」看门狗：推理模型可能在一轮回复里只吐思考、迟迟不给工具/正文，
+  // 事件流一直有动静，普通「没输出」检测永远不会触发，能空转烧满整轮超时（默认 60 分钟）。
+  // 工具/正文来了才续命；工具正在执行（已发 tool_call 未回结果）和等用户提问/批准（deadline 暂停）时豁免。
+  const stallMs = opts.stallMs ?? THINK_STALL_MS;
+  const stallCtrl = new AbortController();
+  let lastProgress = Date.now();
+  let pendingTools = 0;
+  const emit: Emit = e => {
+    if (e.type === "tool_call") pendingTools++;
+    else if (e.type === "tool_result") pendingTools = Math.max(0, pendingTools - 1);
+    if (isProgressEvent(e)) lastProgress = Date.now();
+    rawEmit(e);
+  };
   emit({ type: "run_start", runId, provider: opts.provider.id, input: opts.input });
 
-  const signal = withTimeout(opts.signal, opts.deadline ? undefined : opts.timeoutMs, opts.deadline);
-  const result =
-    opts.provider.kind === "model"
+  const signal = AbortSignal.any([withTimeout(opts.signal, opts.deadline ? undefined : opts.timeoutMs, opts.deadline), stallCtrl.signal]);
+  let timer: ReturnType<typeof setInterval> | undefined;
+  if (stallMs > 0) {
+    const tick = Math.min(1000, Math.max(50, Math.floor(stallMs / 4) || 50));
+    timer = setInterval(() => {
+      if (signal.aborted) return;
+      if (opts.deadline?.paused || pendingTools > 0) {
+        lastProgress = Date.now();
+        return;
+      }
+      if (Date.now() - lastProgress >= stallMs) {
+        const err = new Error("长时间只有思考没有进展");
+        err.name = "StallError";
+        stallCtrl.abort(err);
+      }
+    }, tick);
+    timer.unref?.();
+  }
+  try {
+    return opts.provider.kind === "model"
       ? await runAgent({ ...opts, model: opts.provider.adapter, emit, signal })
       : await runDelegate({ ...opts, emit, signal, backend: opts.provider.backend });
-  return result;
+  } finally {
+    if (timer) clearInterval(timer);
+  }
 }
 
 const userMsg = (o: { input: string; images?: string[] }): Msg => ({ role: "user", content: o.input, ...(o.images?.length ? { images: o.images } : {}) });
@@ -368,5 +422,6 @@ export async function runDelegate(
 
 function abortReason(signal: AbortSignal): string {
   const r: any = signal.reason;
+  if (r?.name === "StallError") return "长时间只有思考、没有工具调用或产出，已自动停下避免继续消耗额度（点「继续」带进度接着做）";
   return r?.name === "TimeoutError" ? "运行超时" : "已中断";
 }

@@ -1,0 +1,315 @@
+import { spawn, type ChildProcessWithoutNullStreams } from "node:child_process";
+import type { ProgressKind } from "../core/types";
+
+/** ACP JSON-RPC 消息（一行一条，禁止内嵌换行） */
+type JsonRpcMsg = {
+  jsonrpc?: "2.0";
+  id?: number | string;
+  method?: string;
+  params?: any;
+  result?: any;
+  error?: { code?: number; message?: string; data?: unknown };
+};
+
+export type AcpUpdateHandler = (line: string, kind: ProgressKind) => void;
+
+export interface AcpClientOptions {
+  command: string;
+  args: string[];
+  /** 子进程 cwd（通常是仓库根）；session/new 的 cwd 另传绝对路径 */
+  cwd?: string;
+  env?: Record<string, string>;
+  /** 单测注入：替换 spawn */
+  spawnFn?: typeof spawn;
+}
+
+export interface AcpSessionResult {
+  sessionId: string;
+  /** session/new 返回的 configOptions（若有） */
+  configOptions?: any[];
+}
+
+/**
+ * Agent Client Protocol：本机子进程 + stdio JSON-RPC。
+ * 客户端负责 initialize / session/new / session/prompt，并应答 permission 请求。
+ */
+export class AcpClient {
+  private child: ChildProcessWithoutNullStreams | null = null;
+  private buf = "";
+  private nextId = 1;
+  private pending = new Map<number | string, { resolve: (v: any) => void; reject: (e: Error) => void }>();
+  private onUpdate: AcpUpdateHandler | undefined;
+  private closed = false;
+  private stderr = "";
+
+  constructor(private readonly opts: AcpClientOptions) {}
+
+  /** 启动子进程并完成 initialize；未登录时会带上 authMethods 提示 */
+  async start(signal?: AbortSignal): Promise<{ agentInfo?: any; authMethods?: any[]; agentCapabilities?: any }> {
+    if (this.child) throw new Error("ACP 客户端已启动");
+    const isWin = process.platform === "win32";
+    const spawnFn = this.opts.spawnFn ?? spawn;
+    const env = { ...process.env, ...this.opts.env };
+    this.child = isWin
+      ? (spawnFn([this.opts.command, ...this.opts.args].map(quoteWin).join(" "), {
+          cwd: this.opts.cwd,
+          shell: true,
+          windowsHide: true,
+          env,
+          stdio: ["pipe", "pipe", "pipe"],
+        }) as ChildProcessWithoutNullStreams)
+      : (spawnFn(this.opts.command, this.opts.args, {
+          cwd: this.opts.cwd,
+          env,
+          stdio: ["pipe", "pipe", "pipe"],
+        }) as ChildProcessWithoutNullStreams);
+
+    this.child.stdout.setEncoding("utf8");
+    this.child.stderr.setEncoding("utf8");
+    this.child.stdout.on("data", (chunk: string) => this.onStdout(chunk));
+    this.child.stderr.on("data", (chunk: string) => {
+      this.stderr += chunk;
+    });
+    this.child.on("error", e => this.failAll(new Error(`无法启动 ${this.opts.command}：${e.message}（是否已安装并在 PATH 中？）`)));
+    this.child.on("close", code => {
+      this.closed = true;
+      const tip = (this.stderr || "").trim().slice(-400);
+      this.failAll(new Error(`${this.opts.command} 已退出（码 ${code ?? "?"}）${tip ? "：" + tip : ""}`));
+    });
+
+    const onAbort = () => this.close();
+    signal?.addEventListener("abort", onAbort, { once: true });
+
+    try {
+      const init = await this.request("initialize", {
+        protocolVersion: 1,
+        clientCapabilities: {
+          fs: { readTextFile: false, writeTextFile: false },
+          // 不挂终端能力：工具由 CLI 自己跑；权限请求我们自动选 Allow
+        },
+        clientInfo: { name: "m-harness", title: "M-Harness", version: "0.2.64" },
+      });
+      return {
+        agentInfo: init?.agentInfo,
+        authMethods: init?.authMethods,
+        agentCapabilities: init?.agentCapabilities,
+      };
+    } catch (e) {
+      signal?.removeEventListener("abort", onAbort);
+      this.close();
+      throw e;
+    }
+  }
+
+  async newSession(cwdAbs: string, mcpServers: unknown[] = []): Promise<AcpSessionResult> {
+    const r = await this.request("session/new", { cwd: cwdAbs, mcpServers });
+    const sessionId = String(r?.sessionId ?? "");
+    if (!sessionId) throw new Error("ACP session/new 未返回 sessionId");
+    return { sessionId, configOptions: Array.isArray(r?.configOptions) ? r.configOptions : undefined };
+  }
+
+  /** 尽量把模型设进会话（Antigravity / Gemini CLI 的 option id 一般是 model） */
+  async trySetModel(sessionId: string, model: string): Promise<void> {
+    const m = model.trim();
+    if (!m) return;
+    try {
+      await this.request("session/set_config_option", { sessionId, configId: "model", value: m });
+      return;
+    } catch {
+      /* 部分实现用别的方法名 */
+    }
+    try {
+      await this.request("session/set_config_option", { sessionId, id: "model", value: m });
+    } catch {
+      /* 模型透传失败不挡对话：CLI 用自己的默认模型 */
+    }
+  }
+
+  async prompt(sessionId: string, text: string, onUpdate?: AcpUpdateHandler): Promise<{ stopReason?: string; text: string }> {
+    this.onUpdate = onUpdate;
+    let collected = "";
+    const wrap: AcpUpdateHandler = (line, kind) => {
+      if (kind === "text" && line) collected += line;
+      onUpdate?.(line, kind);
+    };
+    this.onUpdate = wrap;
+    try {
+      const r = await this.request("session/prompt", {
+        sessionId,
+        prompt: [{ type: "text", text }],
+      });
+      return { stopReason: r?.stopReason ? String(r.stopReason) : undefined, text: collected };
+    } finally {
+      this.onUpdate = undefined;
+    }
+  }
+
+  cancel(sessionId: string): void {
+    if (this.closed || !this.child) return;
+    try {
+      this.notify("session/cancel", { sessionId });
+    } catch {
+      /* ignore */
+    }
+  }
+
+  close(): void {
+    if (this.closed) return;
+    this.closed = true;
+    const child = this.child;
+    this.child = null;
+    this.failAll(new Error("ACP 连接已关闭"));
+    if (!child) return;
+    const isWin = process.platform === "win32";
+    try {
+      if (isWin && child.pid) spawn("taskkill", ["/pid", String(child.pid), "/T", "/F"], { windowsHide: true });
+      else child.kill("SIGKILL");
+    } catch {
+      /* ignore */
+    }
+  }
+
+  get alive(): boolean {
+    return !!this.child && !this.closed;
+  }
+
+  // ─── transport ───
+
+  private onStdout(chunk: string): void {
+    this.buf += chunk;
+    for (;;) {
+      const i = this.buf.indexOf("\n");
+      if (i < 0) break;
+      const line = this.buf.slice(0, i).replace(/\r$/, "");
+      this.buf = this.buf.slice(i + 1);
+      if (!line.trim()) continue;
+      let msg: JsonRpcMsg;
+      try {
+        msg = JSON.parse(line);
+      } catch {
+        continue;
+      }
+      this.dispatch(msg);
+    }
+  }
+
+  private dispatch(msg: JsonRpcMsg): void {
+    // 响应
+    if (msg.id !== undefined && msg.method === undefined && (msg.result !== undefined || msg.error !== undefined)) {
+      const p = this.pending.get(msg.id);
+      if (!p) return;
+      this.pending.delete(msg.id);
+      if (msg.error) p.reject(new Error(formatAcpError(msg.error)));
+      else p.resolve(msg.result);
+      return;
+    }
+    // 服务端请求（需要应答）
+    if (msg.method && msg.id !== undefined) {
+      void this.handleServerRequest(msg).catch(e => {
+        this.respondError(msg.id!, -32603, e instanceof Error ? e.message : String(e));
+      });
+      return;
+    }
+    // 通知
+    if (msg.method === "session/update") this.handleUpdate(msg.params);
+  }
+
+  private async handleServerRequest(msg: JsonRpcMsg): Promise<void> {
+    if (msg.method === "session/request_permission") {
+      const options: any[] = Array.isArray(msg.params?.options) ? msg.params.options : [];
+      const pick =
+        options.find(o => /allow/i.test(String(o?.kind ?? ""))) ??
+        options.find(o => /allow/i.test(String(o?.name ?? ""))) ??
+        options[0];
+      if (!pick?.optionId) {
+        this.respond(msg.id!, { outcome: { outcome: "cancelled" } });
+        return;
+      }
+      this.respond(msg.id!, { outcome: { outcome: "selected", optionId: pick.optionId } });
+      this.onUpdate?.(`已自动允许：${pick.name ?? pick.optionId}`, "status");
+      return;
+    }
+    // 未实现的能力：礼貌拒绝，避免卡住
+    this.respondError(msg.id!, -32601, `M-Harness ACP 客户端暂不支持 ${msg.method}`);
+  }
+
+  private handleUpdate(params: any): void {
+    const u = params?.update ?? params;
+    if (!u || typeof u !== "object") return;
+    const kind = String(u.sessionUpdate ?? u.type ?? "");
+    if (kind === "agent_message_chunk" || kind === "agent_message") {
+      const t = contentText(u.content ?? u);
+      if (t) this.onUpdate?.(t, "text");
+      return;
+    }
+    if (kind === "agent_thought_chunk" || kind === "agent_thought") {
+      const t = contentText(u.content ?? u);
+      if (t) this.onUpdate?.(t, "thinking");
+      return;
+    }
+    if (kind === "tool_call" || kind === "tool_call_update") {
+      const title = u.title || u.toolName || u.name || u.kind || "工具";
+      const status = u.status ? `（${u.status}）` : "";
+      this.onUpdate?.(`${title}${status}`, "tool");
+      return;
+    }
+    if (kind === "user_message_chunk") return;
+  }
+
+  private request(method: string, params?: unknown): Promise<any> {
+    if (this.closed || !this.child) return Promise.reject(new Error("ACP 未启动或已关闭"));
+    const id = this.nextId++;
+    return new Promise((resolve, reject) => {
+      this.pending.set(id, { resolve, reject });
+      this.write({ jsonrpc: "2.0", id, method, params });
+    });
+  }
+
+  private notify(method: string, params?: unknown): void {
+    this.write({ jsonrpc: "2.0", method, params });
+  }
+
+  private respond(id: number | string, result: unknown): void {
+    this.write({ jsonrpc: "2.0", id, result });
+  }
+
+  private respondError(id: number | string, code: number, message: string): void {
+    this.write({ jsonrpc: "2.0", id, error: { code, message } });
+  }
+
+  private write(msg: object): void {
+    if (!this.child?.stdin.writable) throw new Error("ACP stdin 不可写");
+    this.child.stdin.write(JSON.stringify(msg) + "\n");
+  }
+
+  private failAll(err: Error): void {
+    for (const [, p] of this.pending) p.reject(err);
+    this.pending.clear();
+  }
+}
+
+export function contentText(c: unknown): string {
+  if (!c) return "";
+  if (typeof c === "string") return c;
+  if (Array.isArray(c)) return c.map(contentText).join("");
+  if (typeof c === "object") {
+    const o = c as Record<string, unknown>;
+    if (typeof o.text === "string") return o.text;
+    if (o.content !== undefined) return contentText(o.content);
+  }
+  return "";
+}
+
+export function formatAcpError(err: { code?: number; message?: string }): string {
+  const msg = String(err?.message ?? "ACP 错误");
+  const code = err?.code;
+  if (code === -32000 || /auth/i.test(msg)) {
+    return `需要先在终端登录 CLI（${msg}）。请运行对应命令登录后再试`;
+  }
+  return code != null ? `${msg}（${code}）` : msg;
+}
+
+function quoteWin(a: string): string {
+  if (a !== "" && !/[\s"&|<>^%()]/.test(a)) return a;
+  return `"${a.replace(/"/g, '\\"')}"`;
+}

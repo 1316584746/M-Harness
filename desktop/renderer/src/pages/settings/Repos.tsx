@@ -170,7 +170,7 @@ export function Repos({ state, onChanged, onUse }: { state: AppState; onChanged:
         </div>
         <div className="field">
           <div className="field-hint">
-            worktree = 隔离工作区、任务改动不影响原仓库（任务自己的目录 + 开发分支，默认开）；关掉后新任务默认直接在原仓库当前分支运行（和 IDE 打开的是同一份）。已有的任务不受影响，可在任务页「隔离工作区 / 原仓共用」按钮单独切。
+            worktree = 隔离工作区、任务改动不影响原仓库（任务自己的目录 + 开发分支，默认开）；关掉后新任务默认直接在原仓库当前分支运行（和 IDE 打开的是同一份）。已有的任务不受影响，保持它创建时的运行方式。
           </div>
         </div>
       </div>

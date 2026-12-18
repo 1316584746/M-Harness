@@ -5,7 +5,7 @@ import { describe, expect, it } from "vitest";
 import { Guardrails, approveAll } from "../src/core/guardrails";
 import { ContextManager } from "../src/core/context";
 import { run } from "../src/core/loop";
-import type { HarnessEvent, ModelReply, Tool } from "../src/core/types";
+import type { HarnessEvent, ModelAdapter, ModelReply, Tool } from "../src/core/types";
 import { scriptedModel } from "./helpers/echo-llm";
 import { builtinTools } from "../src/tools/builtin";
 
@@ -192,5 +192,35 @@ describe("agent loop", () => {
     expect(result.reason).toBe("final");
     expect(result.messages.filter(m => m.role === "tool").map(m => m.content)).toEqual(["slow_a ok", "slow_b ok"]);
     expect(ms).toBeLessThan(270); // 串行会 ≥ 300ms
+  });
+
+  it("只吐思考、迟迟不给工具/正文：看门狗自动停下，不空转烧满整轮超时", async () => {
+    const adapter: ModelAdapter = {
+      id: "thinker",
+      async chat(_messages, _tools, signal, onProgress) {
+        onProgress?.("Now what to change this round? 之前对齐 v3.1 了吗…", "thinking");
+        await new Promise((_, reject) => signal.addEventListener("abort", () => reject(new Error("aborted")), { once: true }));
+        throw new Error("不该走到这里");
+      },
+    };
+    const result = await run({ provider: { kind: "model", id: "t", adapter }, tools: builtinTools, system: "test", input: "go", root: tmp(), stallMs: 600 });
+    expect(result.reason).toBe("aborted");
+    expect(result.error).toContain("只有思考");
+  });
+
+  it("思考期间持续有正文/工具进展：看门狗不误停", async () => {
+    const adapter: ModelAdapter = {
+      id: "worker",
+      async chat(_messages, _tools, signal, onProgress) {
+        for (let i = 0; i < 8; i++) {
+          if (signal.aborted) throw new Error("aborted");
+          onProgress?.(`正在写第 ${i} 段`, "text");
+          await new Promise(r => setTimeout(r, 250));
+        }
+        return say("做完了");
+      },
+    };
+    const result = await run({ provider: { kind: "model", id: "t", adapter }, tools: builtinTools, system: "test", input: "go", root: tmp(), stallMs: 900 });
+    expect(result).toMatchObject({ reason: "final", text: "做完了" });
   });
 });
