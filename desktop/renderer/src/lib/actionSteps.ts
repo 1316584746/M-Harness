@@ -81,6 +81,50 @@ export function visibleSteps(cfg: Cfg): { builtins: BuiltinStep[]; custom: Actio
   return { builtins: builtinSteps(cfg).filter(b => !b.hidden && !replaced.has(b.id)), custom };
 }
 
+/** 这个自定义对应流程里的哪一步通用 Action：写了 replaces 用写的；老配置没写该字段时按名字与通用步同名认（和产物按名字合并、流程条合槽同一口径） */
+export function correspondingStepId(a: { name: string; replaces?: string }): string | undefined {
+  return a.replaces ?? BUILTIN_STEPS.find(b => b.name === a.name)?.id;
+}
+
+export interface FlowSlot {
+  /** 槽位主 id：点未开始的槽打开推进弹窗时预选它（替换者顶位时是自定义的，否则是通用步的） */
+  id: string;
+  name: string;
+  /** 归到这一步的全部动作 id（通用步 + 对应它的自定义），流程条状态/次数按它们合算 */
+  ids: string[];
+  /** 归到这一步的全部名字（去重）：产物按步骤名分，同名或同一对应步的不同跑法都算这一步 */
+  names: string[];
+}
+
+/**
+ * 任务页流程条的槽位（一步一槽）：按通用步先后排。
+ * - 开了「替换」的自定义顶在被替换通用步的槽位上，只算自己的状态（通用步已从推进入口去掉）；
+ * - 没开替换但对应同一步的自定义（replaces 指向它，或老配置里没写 replaces、但名字和通用步同名）
+ *   合进那一步的槽位，不在末尾另起一个同名步骤——和产物按名字合并是同一套口径；
+ * - 真独立的自定义（对应「其他」、且名字不与任何通用步重名）追加在末尾。
+ */
+export function flowSteps(cfg: Cfg): FlowSlot[] {
+  const { builtins: visibleBuiltins, custom } = visibleSteps(cfg);
+  const out: FlowSlot[] = [];
+  const slotted = new Set<string>();
+  for (const b of builtinSteps(cfg)) {
+    if (b.hidden) continue;
+    const rep = custom.find(c => c.replaces === b.id && c.replacing);
+    if (rep) {
+      out.push({ id: rep.id, name: rep.name, ids: [rep.id], names: [rep.name] });
+      slotted.add(rep.id);
+      continue;
+    }
+    if (!visibleBuiltins.some(x => x.id === b.id)) continue; // 被替换但替换者已隐藏之类：通用步已去掉，这里也不占位
+    const related = custom.filter(c => correspondingStepId(c) === b.id);
+    const ids = [b.id, ...related.map(c => c.id)];
+    ids.forEach(id => slotted.add(id));
+    out.push({ id: b.id, name: b.name, ids, names: [...new Set([b.name, ...related.map(c => c.name)])] });
+  }
+  for (const c of custom) if (!slotted.has(c.id)) out.push({ id: c.id, name: c.name, ids: [c.id], names: [c.name] });
+  return out;
+}
+
 /** 数组里把第 i 项和相邻项换位置（越界不动） */
 export function moveItem<T>(list: T[], i: number, dir: -1 | 1): T[] {
   const j = i + dir;

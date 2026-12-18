@@ -31,7 +31,7 @@ import { usePasteText } from "../lib/pasteText";
 import { useAtBottom, useStickBottom } from "../lib/useStickBottom";
 import { parseGroupTag } from "../../../../src/channels/group-task";
 import { isRunning, type ChatStore, type StepRef, type Turn } from "../lib/chatStore";
-import { blockedSteps, branchNote, builtinSteps, composeStep, visibleSteps } from "../lib/actionSteps";
+import { blockedSteps, branchNote, composeStep, flowSteps, visibleSteps } from "../lib/actionSteps";
 import { isProductRevision, latestProductsFromTurns, productDisplayRound, productRevisionExtra, resolveProductRevision } from "../lib/taskArtifacts";
 import { parseContinue } from "../../../../src/prompt/continue";
 import { verifyAdvance } from "../lib/advance";
@@ -353,40 +353,38 @@ export function TaskPage({
   const stepFlowItems = useMemo<StepFlowItem[]>(() => {
     const latestById = new Map<string, (typeof rounds)[number]>();
     const countById = new Map<string, number>();
+    const lastIdxById = new Map<string, number>();
     let runningId: string | undefined;
     let lastExecutedId: string | undefined;
-    for (const r of rounds) {
+    for (let i = 0; i < rounds.length; i++) {
+      const r = rounds[i];
       const sid = r.user.step?.id;
       if (!sid) continue;
       latestById.set(sid, r);
       countById.set(sid, (countById.get(sid) ?? 0) + 1);
+      lastIdxById.set(sid, i);
       lastExecutedId = sid;
       if (r.ai?.status === "running") runningId = sid;
     }
-    // 顺序：按通用步的先后；开了「替换」的自定义顶在被替换通用步的槽位上（名字/状态都算自定义自己的），其余自定义追加在末尾
-    const ordered: Array<{ id: string; name: string }> = [];
-    const slotted = new Set<string>();
-    for (const b of builtinSteps(parseCfg(state.configText))) {
-      if (b.hidden) continue;
-      const rep = steps.custom.find(c => c.replaces === b.id && c.replacing);
-      if (rep) {
-        ordered.push({ id: rep.id, name: rep.name });
-        slotted.add(rep.id);
-      } else if (!steps.builtins.some(x => x.id === b.id)) {
-        // 被替换但替换者已隐藏之类：通用步已从可见列表去掉，这里也不占位
-        continue;
-      } else {
-        ordered.push({ id: b.id, name: b.name });
+    // 一步一槽（flowSteps）：开了替换的自定义顶位只算自己的；对应同一步的其它跑法（含老配置同名自定义）
+    // 合进那一步槽位，状态/次数按槽里最后一轮合算，不在末尾另起同名步骤
+    return flowSteps(parseCfg(state.configText)).map(d => {
+      let latest: (typeof rounds)[number] | undefined;
+      let latestIdx = -1;
+      let count = 0;
+      for (const id of d.ids) {
+        count += countById.get(id) ?? 0;
+        const idx = lastIdxById.get(id);
+        if (idx !== undefined && idx > latestIdx) {
+          latestIdx = idx;
+          latest = latestById.get(id);
+        }
       }
-    }
-    for (const c of steps.custom) if (!slotted.has(c.id)) ordered.push({ id: c.id, name: c.name });
-    return ordered.map(d => {
-      const latest = latestById.get(d.id);
       const st = latest?.ai?.status;
-      const state: StepFlowItem["state"] = !latest ? "todo" : st === "running" ? "running" : st === "done" ? (runningId || d.id !== lastExecutedId ? "done" : "current") : "failed";
-      return { id: d.id, name: d.name, state, count: countById.get(d.id) ?? 0, on: activeKey === d.name, blockedReason: blocked[d.id] };
+      const state: StepFlowItem["state"] = !latest ? "todo" : st === "running" ? "running" : st === "done" ? (runningId || !d.ids.includes(lastExecutedId ?? "") ? "done" : "current") : "failed";
+      return { id: d.id, name: d.name, state, count, on: d.names.includes(activeKey), blockedReason: blocked[d.id], pickName: latest?.user.step?.name ?? d.name };
     });
-  }, [steps, rounds, activeKey, blocked]);
+  }, [state.configText, rounds, activeKey, blocked]);
   /** chatId：指定要读的群（刚关联 / 刚创建时用）；null = 用飞书项目里的默认群；不传 = 任务上记着的群，没有就用默认 */
   const loadGroup = useCallback(
     async (chatId?: string | null) => {
@@ -999,7 +997,7 @@ export function TaskPage({
         items={stepFlowItems}
         onPick={it => {
           setSel(null);
-          setTabKey(it.name);
+          setTabKey(it.pickName ?? it.name);
         }}
         onTodo={it => {
           setAdvStepId(blocked[it.id] ? null : it.id);

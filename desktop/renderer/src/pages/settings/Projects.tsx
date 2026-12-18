@@ -7,9 +7,9 @@ import type { IntegrationStatusDTO } from "../../../../shared/api";
 
 type Status = Awaited<ReturnType<typeof api.feishuProjectStatus>>;
 
-export function Switch({ on, onChange, testid }: { on: boolean; onChange: (v: boolean) => void; testid?: string }) {
+export function Switch({ on, onChange, testid, title }: { on: boolean; onChange: (v: boolean) => void; testid?: string; title?: string }) {
   return (
-    <button type="button" role="switch" aria-checked={on} data-testid={testid} className={`switch ${on ? "on" : ""}`} onClick={() => onChange(!on)}>
+    <button type="button" role="switch" aria-checked={on} aria-label={title} title={title} data-testid={testid} className={`switch ${on ? "on" : ""}`} onClick={() => onChange(!on)}>
       <i />
     </button>
   );

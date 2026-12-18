@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import type { SkillDTO } from "../../../shared/api";
 import { api } from "../api";
-import type { ActionItem } from "../lib/actionSteps";
+import { correspondingStepId, type ActionItem } from "../lib/actionSteps";
 import { Icon } from "./Icon";
 import { SearchSelect } from "./SearchSelect";
 
@@ -12,7 +12,8 @@ const OWN = "__prompt__";
 export function ActionDialog({ item, draft, builtins = [], onClose, onSave }: { item?: ActionItem; /** 当新建来开，但先填好这些默认值（内置动作的「编辑」：另存为一个自定义动作） */ draft?: Partial<Omit<ActionItem, "id">>; /** 通用步骤清单：新增时先选对应哪一步（决定替换时顶掉哪一步） */ builtins?: Array<{ id: string; name: string }>; onClose: () => void; onSave: (v: Omit<ActionItem, "id">) => void }) {
   const src = item ?? draft;
   const [skills, setSkills] = useState<SkillDTO[]>([]);
-  const [replaces, setReplaces] = useState(src?.replaces ?? "");
+  // 老配置没写对应关系、但名字与某一步通用同名的，按同名预选那一步（与设置页「替换」按钮、流程条合槽同一口径），免得一保存就丢对应
+  const [replaces, setReplaces] = useState(src?.replaces ?? (src?.name ? correspondingStepId({ name: src.name }) ?? "" : ""));
   const [name, setName] = useState(src?.name ?? "");
   const [pick, setPick] = useState(src ? (src.skill ? src.skill : OWN) : "");
   const [output, setOutput] = useState(src?.output ?? "");

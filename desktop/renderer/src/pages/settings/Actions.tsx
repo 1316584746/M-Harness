@@ -4,7 +4,7 @@ import { ActionDialog } from "../../components/ActionDialog";
 import { BuiltinActionDialog } from "../../components/BuiltinActionDialog";
 import { Icon } from "../../components/Icon";
 import { useResourceTools } from "../../components/ResourceTools";
-import { builtinSteps, customActions, moveItem, type ActionItem } from "../../lib/actionSteps";
+import { builtinSteps, correspondingStepId, customActions, moveItem, type ActionItem } from "../../lib/actionSteps";
 import { useConfigEditor } from "../../lib/configEdit";
 import { Switch } from "./Projects";
 
@@ -22,7 +22,7 @@ function GroupBar({ title, count, open, onToggle, action }: { title: string; cou
   );
 }
 
-function Row({ name, desc, tag, first, last, shown, onMove, onShow, children, extra }: { name: string; desc?: string; tag?: string; first: boolean; last: boolean; shown: boolean; onMove: (d: -1 | 1) => void; onShow: (v: boolean) => void; children?: React.ReactNode; extra?: React.ReactNode }) {
+function Row({ name, desc, tag, first, last, shown, onMove, onShow, children, extra, switchTitle }: { name: string; desc?: string; tag?: string; first: boolean; last: boolean; shown: boolean; onMove: (d: -1 | 1) => void; onShow: (v: boolean) => void; children?: React.ReactNode; extra?: React.ReactNode; switchTitle?: string }) {
   return (
     <div className={`act-row${shown ? "" : " off"}`} data-testid="action-row">
       <div className="act-main">
@@ -40,7 +40,7 @@ function Row({ name, desc, tag, first, last, shown, onMove, onShow, children, ex
           <Icon name="down" size={13} />
         </button>
         {children}
-        <Switch on={shown} onChange={onShow} testid="action-switch" />
+        <Switch on={shown} onChange={onShow} testid="action-switch" title={switchTitle} />
       </div>
       {extra}
     </div>
@@ -52,7 +52,10 @@ export function Actions({ state, onChanged }: { state: AppState; onChanged: () =
   const builtins = builtinSteps(ed.cfg);
   const items = customActions(ed.cfg);
   // 哪一步通用正被哪个自定义顶替（开着替换、且没被隐藏的）：通用行打标提示，免得用户对着它拨开关以为没生效
-  const replacedBy = new Map(items.filter(i => i.replaces && i.replacing && !i.hidden).map(i => [i.replaces!, i.name] as const));
+  const replacedBy = new Map(items.filter(i => i.replacing && !i.hidden).flatMap(i => {
+    const id = correspondingStepId(i);
+    return id ? [[id, i.name] as const] : [];
+  }));
   const [err, setErr] = useState("");
   const [shut, setShut] = useState<Set<string>>(new Set());
   const [look, setLook] = useState<string | null>(null);
@@ -107,6 +110,7 @@ export function Actions({ state, onChanged }: { state: AppState; onChanged: () =
                 last={i === builtins.length - 1}
                 shown={!b.hidden}
                 onMove={d => void run(c => (prefs(c).order = moveItem(builtins.map(x => x.id), i, d)))}
+                switchTitle={b.hidden ? "已隐藏（不在推进任务里出现），点一下显示" : "显示在推进任务里，点一下隐藏（开关只管显隐，不管替换）"}
                 onShow={v => void run(c => (prefs(c).hidden = v ? (prefs(c).hidden ?? []).filter((x: string) => x !== b.id) : [...new Set([...(prefs(c).hidden ?? []), b.id])]))}
                 extra={look === b.id && <div className="act-look" data-testid="action-look"><div className="act-file">提示词文件：prompts/_shared.md（共享规范）+ prompts/{b.file}。{b.edited ? "已按你的修改生效" : "软件自带"}，点「编辑」可以直接改这一条；{"{{taskTitle}} {{taskId}} {{repoPath}} {{input}}"} 会在发送时替换。</div><pre className="act-pre">{b.prompt}</pre></div>}
               >
@@ -132,36 +136,42 @@ export function Actions({ state, onChanged }: { state: AppState; onChanged: () =
           />
           {!shut.has("custom") && !items.length && <div className="act-empty">暂无自定义动作。点「自定义」旁的「新增」，先选对应哪一步通用（或「其他」），再配技能或提示词。</div>}
           {!shut.has("custom") &&
-            items.map((it, i) => (
-              <Row
-                key={it.id}
-                name={it.name}
-                desc={it.description || (it.skill ? `技能：${it.skill}` : it.prompt.replace(/\s+/g, " ").slice(0, 60))}
-                tag={it.replaces ? `${it.replacing ? "替换中" : "对应"}「${builtins.find(b => b.id === it.replaces)?.name ?? it.replaces}」` : undefined}
-                first={i === 0}
-                last={i === items.length - 1}
-                shown={!it.hidden}
-                onMove={d => void runList(l => moveItem(l, i, d))}
-                onShow={v => void runList(l => l.map(x => (x.id === it.id ? { ...x, hidden: v ? undefined : true } : x)))}
-              >
-                <button className="act-link" data-testid="action-edit" onClick={() => setDlg({ item: it })}>
-                  编辑
-                </button>
-                {it.replaces && (
-                  <button
-                    className={`act-link${it.replacing ? " on" : ""}`}
-                    data-testid="action-replace"
-                    title={it.replacing ? `正在顶替通用的「${builtins.find(b => b.id === it.replaces)?.name ?? it.replaces}」：通用的不再用，只用这个。点一下恢复并列显示` : `顶替通用的「${builtins.find(b => b.id === it.replaces)?.name ?? it.replaces}」：之后只用这个，通用的不再显示`}
-                    onClick={() => void runList(l => l.map(x => (x.id === it.id ? { ...x, replacing: !x.replacing } : x)))}
-                  >
-                    {it.replacing ? "替换中" : "替换"}
+            items.map((it, i) => {
+              // 对应流程里通用 Action 的才有「替换」文字按钮（设过对应关系，或老配置与通用步同名）；替换是文字按钮不是开关，右侧开关只管显隐
+              const flowId = correspondingStepId(it);
+              const flowName = flowId ? builtins.find(b => b.id === flowId)?.name ?? flowId : undefined;
+              return (
+                <Row
+                  key={it.id}
+                  name={it.name}
+                  desc={it.description || (it.skill ? `技能：${it.skill}` : it.prompt.replace(/\s+/g, " ").slice(0, 60))}
+                  tag={flowId ? `${it.replacing ? "替换中" : "对应"}「${flowName}」` : undefined}
+                  first={i === 0}
+                  last={i === items.length - 1}
+                  shown={!it.hidden}
+                  switchTitle={it.hidden ? "已隐藏（不在推进任务 / 输入框「/」菜单里出现），点一下显示" : "显示在推进任务 / 输入框「/」菜单里，点一下隐藏（开关只管显隐，不管替换）"}
+                  onMove={d => void runList(l => moveItem(l, i, d))}
+                  onShow={v => void runList(l => l.map(x => (x.id === it.id ? { ...x, hidden: v ? undefined : true } : x)))}
+                >
+                  <button className="act-link" data-testid="action-edit" onClick={() => setDlg({ item: it })}>
+                    编辑
                   </button>
-                )}
-                <button className="act-link bad" onClick={() => void runList(l => l.filter(x => x.id !== it.id))}>
-                  删除
-                </button>
-              </Row>
-            ))}
+                  {flowId && (
+                    <button
+                      className={`act-link${it.replacing ? " on" : ""}`}
+                      data-testid="action-replace"
+                      title={it.replacing ? `正在替换流程里的「${flowName}」：通用的不再用，只用这个。点一下恢复并列显示` : `替换流程里的「${flowName}」：之后只用这个，通用的不再显示`}
+                      onClick={() => void runList(l => l.map(x => (x.id === it.id ? { ...x, replaces: flowId, replacing: !x.replacing } : x)))}
+                    >
+                      {it.replacing ? "替换中" : "替换"}
+                    </button>
+                  )}
+                  <button className="act-link bad" onClick={() => void runList(l => l.filter(x => x.id !== it.id))}>
+                    删除
+                  </button>
+                </Row>
+              );
+            })}
         </div>
       </div>
       {bdlg &&

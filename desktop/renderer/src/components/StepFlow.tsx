@@ -11,6 +11,8 @@ export interface StepFlowItem {
   on: boolean;
   /** 还做不了的原因（如未关联仓库时联调） */
   blockedReason?: string;
+  /** 点开时左侧产物定位到的步骤名：这一步最近一次跑法（通用/自定义）的名字，没跑过则用 name */
+  pickName?: string;
 }
 
 const SUB: Record<StepFlowState, string> = {

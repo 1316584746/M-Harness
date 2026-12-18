@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { blockedSteps, builtinSteps, composeStep, moveItem, skillTemplate, templateOf, visibleSteps } from "../desktop/renderer/src/lib/actionSteps";
+import { blockedSteps, builtinSteps, composeStep, correspondingStepId, flowSteps, moveItem, skillTemplate, templateOf, visibleSteps } from "../desktop/renderer/src/lib/actionSteps";
 
 describe("推进任务：合成要发出去的话", () => {
   it("模板里有 {{input}}：替换成指令", () => {
@@ -38,6 +38,49 @@ describe("动作列表：内置顺序 / 显隐", () => {
     expect(visibleSteps({ actions: [{ id: "mine", name: "我的方案", prompt: "p", replacing: true }] }).builtins).toHaveLength(7);
     // 替换者自己被隐藏时不顶替通用步
     expect(visibleSteps({ actions: [{ id: "mine", name: "我的方案", prompt: "p", replaces: "plan", replacing: true, hidden: true }] }).builtins.map(b => b.id)).toContain("plan");
+  });
+  it("流程条槽位：老配置里同名的自定义（没写对应关系）合进通用步那一槽，不在末尾另起同名步骤", () => {
+    const slots = flowSteps({ actions: [{ id: "mine", name: "方案设计", prompt: "p" }] });
+    expect(slots).toHaveLength(7);
+    const plan = slots.find(s => s.id === "plan")!;
+    expect(plan.ids).toEqual(["plan", "mine"]);
+    expect(plan.names).toEqual(["方案设计"]);
+    expect(slots.map(s => s.id)).not.toContain("mine");
+  });
+  it("流程条槽位：对应同一步但没开替换（名字也不同）同样合进那一槽", () => {
+    const slots = flowSteps({ actions: [{ id: "mine", name: "我的方案", prompt: "p", replaces: "plan" }] });
+    expect(slots).toHaveLength(7);
+    const plan = slots.find(s => s.id === "plan")!;
+    expect(plan.ids).toEqual(["plan", "mine"]);
+    expect(plan.names).toEqual(["方案设计", "我的方案"]);
+  });
+  it("流程条槽位：开了替换的自定义顶在通用步位置，只算自己的 id", () => {
+    const slots = flowSteps({ actions: [{ id: "mine", name: "我的方案", prompt: "p", replaces: "plan", replacing: true }] });
+    expect(slots).toHaveLength(7);
+    expect(slots[1]).toMatchObject({ id: "mine", name: "我的方案", ids: ["mine"] });
+    expect(slots.flatMap(s => s.ids)).not.toContain("plan");
+  });
+  it("流程条槽位：独立自定义（对应其他、名字不重名）追加到末尾；隐藏的替换者不顶替", () => {
+    const slots = flowSteps({ actions: [{ id: "mine", name: "周报生成", prompt: "p" }] });
+    expect(slots).toHaveLength(8);
+    expect(slots[7]).toMatchObject({ id: "mine", ids: ["mine"] });
+    const hiddenRep = flowSteps({ actions: [{ id: "mine", name: "我的方案", prompt: "p", replaces: "plan", replacing: true, hidden: true }] });
+    expect(hiddenRep.find(s => s.id === "plan")!.ids).toEqual(["plan"]);
+    expect(hiddenRep.map(s => s.id)).not.toContain("mine");
+  });
+  it("流程条槽位：通用步被隐藏时，它对应的自定义成独立槽追加在末尾", () => {
+    const slots = flowSteps({ actionPrefs: { hidden: ["plan"] }, actions: [{ id: "mine", name: "我的方案", prompt: "p", replaces: "plan" }] });
+    expect(slots.map(s => s.id)).not.toContain("plan");
+    expect(slots[slots.length - 1]).toMatchObject({ id: "mine", ids: ["mine"] });
+  });
+  it("对应关系：写了 replaces 用写的（哪怕名字和另一步同名）；没写的按同名认；都不沾返回 undefined", () => {
+    expect(correspondingStepId({ name: "方案设计", replaces: "build" })).toBe("build");
+    expect(correspondingStepId({ name: "方案设计" })).toBe("plan");
+    expect(correspondingStepId({ name: "周报生成" })).toBeUndefined();
+    // 写了对应到别步的同名自定义合进对应那一槽，不合进同名那一槽
+    const slots = flowSteps({ actions: [{ id: "mine", name: "方案设计", prompt: "p", replaces: "build" }] });
+    expect(slots.find(s => s.id === "plan")!.ids).toEqual(["plan"]);
+    expect(slots.find(s => s.id === "build")!.ids).toEqual(["build", "mine"]);
   });
   it("moveItem 换位，越界不动", () => {
     expect(moveItem([1, 2, 3], 0, 1)).toEqual([2, 1, 3]);
