@@ -10,9 +10,21 @@ export interface CommitDraft {
   message: string;
 }
 
+/** 疑似密钥 / 本地配置 / IDE 目录：弹框里默认不勾选（项目提示词情况 B 的同一口径），确认无误用户再手动勾上 */
+function looksSuspicious(p: string): boolean {
+  const s = p.replace(/\\/g, "/");
+  return (
+    /(^|\/)\.env(\.|$)/.test(s) ||
+    /(-local|_local|\.local)(\.|$)/.test(s) ||
+    /(^|\/)\.idea\//.test(s) ||
+    /(^|[\/_-])(password|passwd|secret|token|credential)/i.test(s)
+  );
+}
+
 /**
  * 联调 / 提测开始前的「先提交」确认框：工作区还有没提交的改动时，先把要提交的文件和提交说明给用户看一遍，
  * 点确认后由应用直接 commit（不靠 AI 弹卡片），再启动这一步（推分支 / 合流 / 建 MR）。
+ * 文件可逐个取消勾选（疑似密钥/本地配置默认不勾）；整仓都不勾则该仓跳过、不提交。
  */
 export function CommitConfirmDialog({
   stepName,
@@ -30,14 +42,26 @@ export function CommitConfirmDialog({
   onConfirm: (items: Array<{ dir: string; message: string; files: string[] }>) => void;
 }) {
   const [msgs, setMsgs] = useState<Record<string, string>>(() => Object.fromEntries(repos.map(r => [r.dir, r.message])));
+  const [picked, setPicked] = useState<Record<string, ReadonlySet<string>>>(() =>
+    Object.fromEntries(repos.map(r => [r.dir, new Set(r.files.filter(f => !looksSuspicious(f.path)).map(f => f.path))])),
+  );
+  const toggleFile = (dir: string, path: string, on: boolean) =>
+    setPicked(p => {
+      const next = new Set(p[dir] ?? []);
+      if (on) next.add(path);
+      else next.delete(path);
+      return { ...p, [dir]: next };
+    });
   useEffect(() => {
     const esc = (e: KeyboardEvent) => e.key === "Escape" && !busy && onCancel();
     document.addEventListener("keydown", esc);
     return () => document.removeEventListener("keydown", esc);
   }, [onCancel, busy]);
 
-  const ready = repos.every(r => (msgs[r.dir] ?? "").trim().length > 0);
+  const chosen = repos.filter(r => (picked[r.dir]?.size ?? 0) > 0);
+  const ready = chosen.length > 0 && chosen.every(r => (msgs[r.dir] ?? "").trim().length > 0);
   const total = repos.reduce((n, r) => n + r.files.length, 0);
+  const totalPicked = repos.reduce((n, r) => n + (picked[r.dir]?.size ?? 0), 0);
 
   return (
     <div className="modal-mask" data-testid="commit-confirm-dialog" onMouseDown={e => e.target === e.currentTarget && !busy && onCancel()}>
@@ -46,7 +70,7 @@ export function CommitConfirmDialog({
           <div>
             <h3>先提交这些改动，再{stepName}</h3>
             <div className="cx-sub">
-              工作区还有 {total} 个文件没提交。确认后应用会先按下面的说明直接提交（只提交列出的文件），然后才开始「{stepName}」；点取消则什么都不做。
+              工作区还有 {total} 个文件没提交，默认勾选 {totalPicked} 个（疑似密钥 / 本地配置默认不勾）。确认后应用会先按下面的说明提交勾选的文件，然后才开始「{stepName}」；点取消则什么都不做。
             </div>
           </div>
           <button className="cx-x" onClick={onCancel} disabled={busy} aria-label="关闭">
@@ -60,12 +84,21 @@ export function CommitConfirmDialog({
               {r.name} <span className="adv-opt">（{r.branch || "未知分支"} · {r.files.length} 个文件）</span>
             </label>
             <ul className="cc-files" data-testid="commit-files">
-              {r.files.slice(0, 20).map(f => (
+              {r.files.map(f => (
                 <li key={f.path}>
-                  <code className="cc-status">{f.status}</code> {f.path}
+                  <label className="cc-file">
+                    <input
+                      type="checkbox"
+                      checked={picked[r.dir]?.has(f.path) ?? false}
+                      disabled={busy}
+                      onChange={e => toggleFile(r.dir, f.path, e.target.checked)}
+                    />
+                    <code className="cc-status">{f.status}</code>
+                    <span className="cc-path">{f.path}</span>
+                    {looksSuspicious(f.path) && <span className="cc-susp">疑似密钥/本地配置</span>}
+                  </label>
                 </li>
               ))}
-              {r.files.length > 20 && <li className="adv-opt">… 还有 {r.files.length - 20} 个</li>}
             </ul>
             <textarea
               className="cx-input ad-area"
@@ -89,7 +122,7 @@ export function CommitConfirmDialog({
             className="if-btn primary"
             disabled={busy || !ready}
             data-testid="commit-go"
-            onClick={() => onConfirm(repos.map(r => ({ dir: r.dir, message: (msgs[r.dir] ?? "").trim(), files: r.files.map(f => f.path) })))}
+            onClick={() => onConfirm(chosen.map(r => ({ dir: r.dir, message: (msgs[r.dir] ?? "").trim(), files: [...(picked[r.dir] ?? [])] })))}
           >
             {busy ? "正在提交…" : "提交并继续 →"}
           </button>

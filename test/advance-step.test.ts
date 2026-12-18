@@ -199,16 +199,14 @@ describe("自定义动作：绑定技能 + 产出要求", () => {
   });
 });
 
-describe("推进任务：联调要有关联仓库才能选（联调分支默认 master）", () => {
+describe("推进任务：联调 / 提测要有关联仓库才能选（联调分支默认 master、提测分支回退 test）", () => {
   const cfg = { repos: { web: { branches: { integration: "develop" } }, api: { branches: { test: "test" } } } };
-  it("关联了仓库就放行，没配联调分支也行（默认 master）", () => {
+  it("关联了仓库就放行，没配联调 / 提测分支也行（回退默认值）", () => {
     expect(blockedSteps(cfg, ["api", "web"])).toEqual({});
     expect(blockedSteps(cfg, ["api"])).toEqual({});
   });
-  it("没关联仓库：联调置灰并说明原因", () => {
+  it("没关联仓库：联调和提测都置灰并说明原因", () => {
     expect(blockedSteps(cfg, []).dev).toContain("关联");
-  });
-  it("提测不拦（没配测试分支会回退到 test）", () => {
-    expect(blockedSteps(cfg, ["api"]).ship).toBeUndefined();
+    expect(blockedSteps(cfg, []).ship).toContain("关联");
   });
 });

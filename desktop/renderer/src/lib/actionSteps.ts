@@ -173,8 +173,12 @@ export function branchNote(rs: Array<{ name: string; ok: boolean; branch?: strin
   return `## 开发分支（软件已处理好，不用再新建、不用再问用户）\n\n${lines.join("\n")}\n\n在这个分支上开发，不要切回基线分支改代码。`;
 }
 
-/** 现在做不了的自带步骤：id → 原因。联调要把开发分支合进仓库的 master（或配置的联调分支），没关联仓库就没法做 */
+/** 现在做不了的自带步骤：id → 原因。联调要把开发分支合进仓库的 master（或配置的联调分支）、提测要推送并建 MR，没关联仓库都没法做 */
 export function blockedSteps(_cfg: Cfg, repoNames: string[]): Record<string, string> {
-  if (!repoNames.length) return { dev: "还没有关联代码仓库，联调不知道往哪个仓库送" };
+  if (!repoNames.length)
+    return {
+      dev: "还没有关联代码仓库，联调不知道往哪个仓库送",
+      ship: "还没有关联代码仓库，提测不知道往哪个仓库送",
+    };
   return {};
 }

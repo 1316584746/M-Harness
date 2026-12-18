@@ -184,7 +184,7 @@ export function fmtDate(iso?: string): string {
 }
 
 /** Key 下方的账号信息框：姓名 / 邮箱 / 密钥名 / 创建日期，或校验状态 */
-function KeyInfo({ probe }: { probe: ReturnType<typeof useKeyProbe> }) {
+function KeyInfo({ probe, acp }: { probe: ReturnType<typeof useKeyProbe>; acp?: boolean }) {
   if (probe.status === "idle") return null;
   if (probe.status === "loading" && !probe.res?.ok)
     return (
@@ -219,7 +219,7 @@ function KeyInfo({ probe }: { probe: ReturnType<typeof useKeyProbe> }) {
           </div>
         )}
         {u.note && <div className="ki-sub">{u.note}</div>}
-        <div className="ki-sub">已加载 {probe.models.length} 个可用模型</div>
+        {acp ? <div className="ki-sub">固定目录 {probe.models.length} 个模型（能不能用以 CLI 登录的账号为准）</div> : <div className="ki-sub">已加载 {probe.models.length} 个可用模型</div>}
       </div>
     </div>
   );
@@ -358,7 +358,7 @@ export function ProviderCard({
         : { baseURL: d.baseURL, apiKey: d.apiKey, model: d.model, ...(type === "openai-compat" && d.effort ? { effort: d.effort } : {}) }),
     });
     setTesting(false);
-    setMsg(r.ok ? { ok: true, text: `测试成功（${r.ms} ms）${r.notes?.length ? "；" + r.notes.join("；") : ""}` } : { ok: false, text: `测试没通过：${r.error}` });
+    setMsg(r.ok ? { ok: true, text: `${isGoogle ? `CLI 可启动（${r.ms} ms）` : `测试成功（${r.ms} ms）`}${r.notes?.length ? "；" + r.notes.join("；") : ""}` } : { ok: false, text: `测试没通过：${r.error}` });
   };
   const save = async () => {
     const miss = req.check([
@@ -435,7 +435,22 @@ export function ProviderCard({
       <div className="pcard-head">
         <div className="pcard-name">{name}</div>
         <span className="tag">{TYPE_LABEL[real.type] ?? TYPE_LABEL[type] ?? type}</span>
-        {info?.problem ? <span className="chip bad">{info.problem}</span> : <span className="chip ok">可用</span>}
+        {info?.problem ? (
+          <span className="chip bad">{info.problem}</span>
+        ) : isGoogle ? (
+          <span
+            className="chip warn"
+            title={
+              type === "google-antigravity"
+                ? "只确认本机 agy 可启动，未验证登录状态；未登录时对话会失败。登录：在终端运行 agy login，用 Google 账号在浏览器授权一次（agy login --status 查状态）"
+                : "只确认本机 gemini 可启动，未验证登录状态；未登录时对话会失败。登录：在终端运行 gemini，选 Login with Google 在浏览器登录一次"
+            }
+          >
+            未验登录
+          </span>
+        ) : (
+          <span className="chip ok">可用</span>
+        )}
         {isDefault && <span className="chip run">全局使用中</span>}
         <span className="spacer" />
         {!BUILTIN.has(name) && (
@@ -446,7 +461,7 @@ export function ProviderCard({
       </div>
 
       {HAS_KEY.has(type) && (
-        <Field label="API Key" hint={<>保存在 <code>.env</code>（{envVar}）。登录校验成功后按厂商自动记住，可下拉切换账号</>}>
+        <Field label="API Key" hint={<>保存在 <code>.env</code>（{envVar}），下拉可切换已记住的账号</>}>
           <KeyAccounts type={type} baseURL={d.baseURL} apiKey={d.apiKey} probe={probe} onPick={v => set("apiKey", v)} />
           <KeyInput value={d.apiKey} onChange={v => set("apiKey", v)} />
           <KeyInfo probe={probe} />
@@ -458,8 +473,8 @@ export function ProviderCard({
           label="CLI 命令"
           hint={
             type === "google-antigravity"
-              ? "默认 agy。本机需已安装 Antigravity CLI，并在终端运行过一次 agy 登录。走 ACP（agy acp），能读写本机工作区"
-              : "默认 gemini。本机需已安装 Gemini CLI，并在终端登录过。走 ACP（gemini --acp），能读写本机工作区"
+              ? "默认 agy（ACP 读本机工作区）。需登录：终端运行 agy login，浏览器里用 Google 账号授权一次"
+              : "默认 gemini（ACP 读本机工作区）。需登录：终端运行 gemini，选 Login with Google 登录一次"
           }
         >
           <input
@@ -469,7 +484,7 @@ export function ProviderCard({
             placeholder={type === "google-antigravity" ? "agy" : "gemini"}
             onChange={e => set("command", e.target.value)}
           />
-          <KeyInfo probe={probe} />
+          <KeyInfo probe={probe} acp />
         </Field>
       )}
 
@@ -480,7 +495,7 @@ export function ProviderCard({
           hint={
             type === "anthropic"
               ? "留空使用官方地址"
-              : "OpenCode：按量计费用 Zen（https://opencode.ai/zen/v1）；订了 Go 用 Go 地址（https://opencode.ai/zen/go/v1，粘贴官方的 …/inference/go/openai/v1 会自动规整）。两者不能混，混了会 402 余额不足 / 429 套餐额度"
+              : "OpenCode 按量用 Zen、Go 套餐用 Go 地址，两者不能混用（混了会 402/429）；官方推理地址会自动规整"
           }
         >
           <input
@@ -494,17 +509,7 @@ export function ProviderCard({
       )}
 
       {type !== "cli" && (
-        <Field
-          label="默认模型"
-          required={modelRequired}
-          hint={
-            type === "google-antigravity"
-              ? "Antigravity 底层模型：gemini-4-hydrogen（默认，免费）/ gemini-4-carbon（收费）/ gemini-4-neon（收费）/ gemini-3.8-flash（免费）等"
-              : type === "google"
-                ? "经 ACP 透传给 Gemini CLI；实际可用集以本机登录账号为准"
-                : undefined
-          }
-        >
+        <Field label="默认模型" required={modelRequired}>
           <ModelPicker
             value={d.model}
             onChange={v => set("model", v)}
@@ -518,7 +523,7 @@ export function ProviderCard({
       )}
 
       {type === "openai-compat" && (
-        <Field label="Thinking（思考强度）" hint="模型思考多久再回答：不填 = 模型默认；按 OpenAI 兼容的 reasoning_effort 发送（OpenCode Zen 等支持的模型才有区别），级别越高想得越久、越慢。">
+        <Field label="Thinking（思考强度）" hint="不填 = 模型默认；级别越高想得越久、越慢（仅支持的模型有效）">
           <select className="input" data-testid={`oai-effort-${name}`} value={d.effort} onChange={e => set("effort", e.target.value)}>
             <option value="">默认（模型自己定）</option>
             <option value="low">low（想得最少、最快）</option>
@@ -531,7 +536,7 @@ export function ProviderCard({
 
       {type === "cursor-sdk" && (
         <>
-          <Field label="思考强度" hint="越低想得越少、回得越快。对话觉得慢就选「低」或「中」；做复杂改动、排查难题再用「高」。只对支持该参数的模型生效。">
+          <Field label="思考强度" hint="越低越快、越高越慢（仅支持的模型有效）">
             <select className="input" data-testid={`cursor-effort-${name}`} value={d.effort} onChange={e => set("effort", e.target.value)}>
               <option value="">模型默认（Grok 4.7 是「高」）</option>
               <option value="low">低（最快）</option>
@@ -540,7 +545,7 @@ export function ProviderCard({
               <option value="xhigh">超高（最慢）</option>
             </select>
           </Field>
-          <Field label="快速模式" hint="同样的模型出字更快，用量也更高。只对支持该参数的模型生效。">
+          <Field label="快速模式" hint="出字更快、用量更高（仅支持的模型有效）">
             <select className="input" data-testid={`cursor-fast-${name}`} value={d.fast} onChange={e => set("fast", e.target.value)}>
               <option value="">模型默认</option>
               <option value="1">开</option>
@@ -556,7 +561,7 @@ export function ProviderCard({
             label="预设"
             hint={
               d.preset === "antigravity"
-                ? "Google Antigravity CLI：先装好 agy（Windows：irm https://antigravity.google/cli/install.ps1 | iex）并在终端运行一次 `agy` 登录；无头模式 `agy -p` 用本机工作区和文件"
+                ? "先装 agy 并在终端 agy login 登录一次（浏览器授权）；无头模式：agy -p"
                 : undefined
             }
           >
@@ -737,8 +742,8 @@ export function AddProvider({
           required={type === "openai-compat"}
           hint={
             type === "anthropic"
-              ? "留空使用官方地址；填 …/anthropic 结尾的兼容地址也行"
-              : "OpenCode：按量计费用 Zen（https://opencode.ai/zen/v1）；订了 Go 用 Go 地址（https://opencode.ai/zen/go/v1，粘贴官方的 …/inference/go/openai/v1 会自动规整）"
+              ? "留空使用官方地址"
+              : "OpenCode 按量用 Zen、Go 套餐用 Go 地址，两者不能混用"
           }
         >
           <input
@@ -754,7 +759,11 @@ export function AddProvider({
       {isGoogle && (
         <Field
           label="CLI 命令"
-          hint={type === "google-antigravity" ? "默认 agy；需本机安装并登录 Antigravity CLI" : "默认 gemini；需本机安装并登录 Gemini CLI"}
+          hint={
+            type === "google-antigravity"
+              ? "默认 agy，需先登录：终端运行 agy login，浏览器里用 Google 账号授权一次"
+              : "默认 gemini，需先登录：终端运行 gemini，选 Login with Google 登录一次"
+          }
         >
           <input
             className="input mono"
@@ -762,7 +771,7 @@ export function AddProvider({
             placeholder={type === "google-antigravity" ? "agy" : "gemini"}
             onChange={e => setCommand(e.target.value)}
           />
-          <KeyInfo probe={probe} />
+          <KeyInfo probe={probe} acp />
         </Field>
       )}
       {type !== "cli" && !isGoogle && (
@@ -772,11 +781,7 @@ export function AddProvider({
         </Field>
       )}
       {type !== "cli" && (
-        <Field
-          label="默认模型"
-          required
-          hint={type === "google-antigravity" ? "gemini-4-hydrogen（默认）/ gemini-4-carbon / gemini-4-neon / gemini-3.8-flash 等" : undefined}
-        >
+        <Field label="默认模型" required>
           <ModelPicker value={model} onChange={v => (setModel(v), req.clear("model"), setErr(""))} probe={probe} listId="add" reqKey="model" invalid={req.bad.includes("model")} />
         </Field>
       )}

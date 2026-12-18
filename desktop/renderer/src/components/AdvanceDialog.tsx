@@ -31,7 +31,8 @@ interface Props {
   agent?: ReactNode;
   /** 当前对话里已经有内容（没有的话「续用」没有意义，不显示） */
   hasHistory?: boolean;
-  /** 打开时预选的步骤 id（页眉流程条点灰步进来时带上；已被禁用/不存在则不预选） */
+  /** 打开时定死的步骤 id（页眉流程条点灰步进来时带上；已被禁用/不存在则不预选）：带了这一步进来，
+   *  标题就是这一步的名字、不再列「下一步」供重选，只展示指令/高级；从推进按钮进来（不带）仍是完整选步弹框 */
   initialStepId?: string | null;
   onClose: () => void;
   onAdvance: (text: string, opts: AdvanceOptions) => void;
@@ -46,6 +47,8 @@ export function AdvanceDialog({ builtins, actions, vars, blocked = {}, agent, ha
   const [shut, setShut] = useState<Set<string>>(new Set());
   const [moreOpen, setMoreOpen] = useState(true);
   const picked = all.find(a => a.id === sel) ?? null;
+  /** 从流程条某一步进来时定死的那一步（预选生效才算）：标题用它的名、且不再展示步选择区 */
+  const fixed = initialStepId && all.some(a => a.id === initialStepId) && !blocked[initialStepId] ? all.find(a => a.id === initialStepId) ?? null : null;
   const text = composeStep(picked, input, vars);
 
   useEffect(() => {
@@ -89,26 +92,30 @@ export function AdvanceDialog({ builtins, actions, vars, blocked = {}, agent, ha
 
   return (
     <div className="modal-mask" data-testid="advance-dialog" onMouseDown={e => e.target === e.currentTarget && onClose()}>
-      <div className="modal cx-modal" role="dialog" aria-label="推进任务">
+      <div className="modal cx-modal" role="dialog" aria-label={fixed ? fixed.name : "推进任务"}>
         <div className="cx-head">
-          <h3>推进任务</h3>
+          <h3>{fixed ? fixed.name : "推进任务"}</h3>
           <button className="cx-x" onClick={onClose} aria-label="关闭">
             <Icon name="x" size={16} />
           </button>
         </div>
 
-        <div className="adv-label">下一步</div>
+        {!fixed && (
+          <>
+            <div className="adv-label">下一步</div>
 
-        <div className="adv-group">
-          {head("builtin", "bolt", "通用", builtins.length)}
-          {!shut.has("builtin") && (builtins.length ? <div className="adv-grid">{builtins.map(a => card(a, a.slug))}</div> : <div className="adv-empty">通用步骤都被隐藏了，可以在「设置 → ACTIONS」里打开。</div>)}
-        </div>
+            <div className="adv-group">
+              {head("builtin", "bolt", "通用", builtins.length)}
+              {!shut.has("builtin") && (builtins.length ? <div className="adv-grid">{builtins.map(a => card(a, a.slug))}</div> : <div className="adv-empty">通用步骤都被隐藏了，可以在「设置 → ACTIONS」里打开。</div>)}
+            </div>
 
-        <div className="adv-group">
-          {head("custom", "spark", "自定义", actions.length)}
-          {!shut.has("custom") &&
-            (actions.length ? <div className="adv-grid">{actions.map(a => card(a, a.description?.slice(0, 14) || a.skill || "动作"))}</div> : <div className="adv-empty">还没有自定义动作。到「设置 → ACTIONS」的「自定义」区点「新增」，先选对应哪一步通用（或「其他」），再挑技能挂到推进面板。</div>)}
-        </div>
+            <div className="adv-group">
+              {head("custom", "spark", "自定义", actions.length)}
+              {!shut.has("custom") &&
+                (actions.length ? <div className="adv-grid">{actions.map(a => card(a, a.description?.slice(0, 14) || a.skill || "动作"))}</div> : <div className="adv-empty">还没有自定义动作。到「设置 → ACTIONS」的「自定义」区点「新增」，先选对应哪一步通用（或「其他」），再挑技能挂到推进面板。</div>)}
+            </div>
+          </>
+        )}
 
         <div className="adv-label">
           指令 <span className="adv-opt">{picked ? "（选填）" : "（没选下一步时必填）"}</span>

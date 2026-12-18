@@ -131,6 +131,15 @@ const rules: Array<{ test: RegExp; make: (raw: string) => Omit<RunErrorInfo, "ra
 /** raw：运行失败时的文字（chatStore 里就是 turn.text）；aborted：这一轮是被中断的 */
 export function explainRunError(text: string, aborted = false): RunErrorInfo {
   const raw = text.replace(PREFIX, "").trim();
+  // 只思考空转看门狗自动停下的不是用户点停止（loop 的 StallError 文案），单独说清，别归到「你点了停止」
+  if (/长时间只有思考/.test(raw)) {
+    return {
+      title: "长时间只有思考，已自动停下",
+      detail: "这一轮只在出思考内容、没有调用工具也没有产出，继续跑只会消耗额度，所以自动停了；前面已完成的部分不会丢。",
+      hints: ["点「继续」带进度接着做", "反复出现的话：把任务拆小一点，或换一个模型再试", "这个上限在数据目录 harness.config.json 的 limits.stallSec（秒，默认 600，0 = 不启用）"],
+      raw,
+    };
+  }
   if (aborted || /^已中断/.test(raw)) {
     if (/超时/.test(raw)) {
       return {

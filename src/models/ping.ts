@@ -1,5 +1,5 @@
 import { anthropic } from "./anthropic";
-import { checkCliCommand } from "./cli-check";
+import { checkAgyLogin, checkCliCommand } from "./cli-check";
 import { normalizeEndpoint } from "./endpoint";
 import { DEFAULT_GEMINI_ACP_COMMAND } from "./google";
 import { DEFAULT_ANTIGRAVITY_ACP_COMMAND } from "./google-antigravity";
@@ -41,13 +41,18 @@ export async function pingModel(req: PingRequest, timeoutMs = 25_000): Promise<P
     const t0 = Date.now();
     const r = await checkCliCommand(command, Math.min(timeoutMs, 12_000));
     if (!r.ok) return { ok: false, error: r.error ?? `找不到 ${command}`, type: req.type };
-    const loginHint = req.type === "google-antigravity" ? "agy" : "gemini";
+    const loginNote =
+      req.type === "google-antigravity"
+        ? (await checkAgyLogin(command))
+          ? "已登录（agy login --status 确认）；未实际跑 ACP 会话"
+          : "未实际跑 ACP 会话、未验证登录状态；未登录时实际对话会失败，请先在终端运行 agy login 用 Google 账号登录一次"
+        : "未实际跑 ACP 会话、未验证登录状态；未登录时实际对话会失败，请先在终端运行 gemini 并选 Login with Google 登录一次";
     return {
       ok: true,
       type: req.type,
       notes: [
         `已检测到 ${command}${r.detail ? `（${r.detail}）` : ""}`,
-        `未实际跑 ACP 会话；请确认已在终端登录过 ${loginHint}`,
+        loginNote,
       ],
       ms: Date.now() - t0,
     };

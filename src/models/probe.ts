@@ -1,4 +1,4 @@
-import { checkCliCommand } from "./cli-check";
+import { checkAgyLogin, checkCliCommand } from "./cli-check";
 import { isOpenCodeGo, normalizeEndpoint } from "./endpoint";
 import { DEFAULT_GEMINI_ACP_COMMAND, GEMINI_ACP_MODELS } from "./google";
 import { ANTIGRAVITY_MODELS, DEFAULT_ANTIGRAVITY_ACP_COMMAND } from "./google-antigravity";
@@ -62,11 +62,15 @@ async function probeAntigravity(raw: ProbeRequest): Promise<ProbeResult> {
   const cli = await checkCliCommand(command);
   if (!cli.ok) return { ok: false, error: cli.error ?? `找不到 ${command}` };
   const models = [...ANTIGRAVITY_MODELS];
+  const loggedIn = await checkAgyLogin(command);
+  const loginNote = loggedIn
+    ? "已登录（agy login --status 确认）"
+    : "登录状态未验证——请在终端运行 agy login，用 Google 账号在浏览器授权一次（agy login --status 可查是否已登录），未登录时实际对话会失败";
   return {
     ok: true,
     models,
     pricing: pricingForModels("google-antigravity", models),
-    user: raw.skipUser ? undefined : { note: `已找到 ${command}${cli.detail ? `（${cli.detail}）` : ""}。模型列表为 Antigravity 固定目录；请确认已在终端登录过 agy` },
+    user: raw.skipUser ? undefined : { note: `已找到 ${command}${cli.detail ? `（${cli.detail}）` : ""}。模型列表为 Antigravity 固定目录；${loginNote}` },
   };
 }
 
@@ -83,7 +87,7 @@ async function probeGoogle(raw: ProbeRequest): Promise<ProbeResult> {
     ok: true,
     models,
     pricing: pricingForModels("google", models),
-    user: raw.skipUser ? undefined : { note: `已找到 ${command}${cli.detail ? `（${cli.detail}）` : ""}。请确认已在终端登录过 gemini；实际可用模型以账号为准` },
+    user: raw.skipUser ? undefined : { note: `已找到 ${command}${cli.detail ? `（${cli.detail}）` : ""}。登录状态未验证；请先在终端运行 gemini 并选 Login with Google 登录一次（未登录时实际对话会失败）；实际可用模型以账号为准` },
   };
 }
 

@@ -33,9 +33,10 @@ export function ModelsSection({ state, onChanged }: { state: AppState; onChanged
 
   if (!ed.cfg) return <div className="inline-warn">配置文件不是有效的 JSON，请先到「配置文件」里修复。</div>;
 
+  // 下拉行里只放名字（+未配置标记）：多个提供方同为一种类型时（如三个都是 OpenAI 兼容）逐行重复类型没意义，类型看选中卡片标题旁的标签
   const label = (n: string) => {
     const info = state.providers.find(p => p.name === n);
-    return `${n} · ${TYPE_LABEL[providers[n]?.type] ?? providers[n]?.type}${info?.problem ? "（未配置）" : ""}`;
+    return `${n}${info?.problem ? "（未配置）" : ""}`;
   };
 
   return (
@@ -55,7 +56,7 @@ export function ModelsSection({ state, onChanged }: { state: AppState; onChanged
             testid="model-select"
             value={selected}
             onChange={setSelected}
-            searchPlaceholder="搜索提供方名称或类型"
+            searchPlaceholder="搜索提供方名称"
             options={[
               ...builtin.map(n => ({ value: n, label: label(n), hint: n === current ? "✓ 全局使用中" : undefined, group: "内置" })),
               ...custom.map(n => ({ value: n, label: label(n), hint: n === current ? "✓ 全局使用中" : undefined, group: "自定义" })),

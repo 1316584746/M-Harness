@@ -56,7 +56,7 @@ export function StepFlow({ items, onPick, onTodo }: { items: StepFlowItem[]; onP
               {it.name}
               {it.count > 1 && <em>×{it.count}</em>}
             </span>
-            <span className="sf-sub">{SUB[it.state]}</span>
+            {/* 状态只用圆点颜色/符号表达（完成绿✓、当前黄●、未开始灰序号、失败红✕），不再单列一行「已完成/未开始」小字——省高度，信息不丢（aria-label 里仍有） */}
           </button>
         );
       })}

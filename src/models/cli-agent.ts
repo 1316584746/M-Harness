@@ -23,7 +23,7 @@ export const CLI_PRESETS: Record<string, Omit<CliAgentOptions, "id">> = {
   "cursor-cli": { command: "cursor-agent", args: ["-p", "{prompt}"], promptVia: "arg" },
   // Claude Code：`claude -p` 非交互，提示词走 stdin
   "claude-code": { command: "claude", args: ["-p"], promptVia: "stdin" },
-  // Google Antigravity CLI：`agy -p "<prompt>"` 无头模式（需本机装好 agy 并 `agy` 登录过一次）
+  // Google Antigravity CLI：`agy -p "<prompt>"` 无头模式（需本机装好 agy 并在终端 `agy login` 用 Google 账号登录过一次）
   antigravity: { command: "agy", args: ["-p", "{prompt}"], promptVia: "arg" },
 };
 

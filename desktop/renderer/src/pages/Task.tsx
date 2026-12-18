@@ -681,14 +681,18 @@ export function TaskPage({
       return;
     }
     loadRef.current();
-    const note = [
-      `【应用内已提交】${cur.stepName}开始前，应用已把工作区里未提交的改动提交掉（文件清单和提交说明已让用户确认过）：`,
-      ...rs.map((r, i) => `- ${nameOf(r.dir)}：${r.hash ?? "(无 hash)"}，${items[i]?.files.length ?? 0} 个文件`),
-      "这一步不用再问提交、不要再 commit，直接从推分支 / 建 MR / 合流开始。",
-    ].join("\n");
+    // 用户在弹框里一仓都没勾（全是想排除的文件）时应用什么都没提交：不贴「已提交」标记，
+    // 让这一步自己的提示词按情况 B/F 处理剩下工作区改动；勾了的仓才贴标记、让它别再问一次提交
+    const note = rs.length
+      ? [
+          `【应用内已提交】${cur.stepName}开始前，应用已把工作区里未提交的改动提交掉（文件清单和提交说明已让用户确认过）：`,
+          ...rs.map((r, i) => `- ${nameOf(r.dir)}：${r.hash ?? "(无 hash)"}，${items[i]?.files.length ?? 0} 个文件`),
+          "这一步不用再问提交、不要再 commit，直接从推分支 / 建 MR / 合流开始。",
+        ].join("\n")
+      : "";
     const next = cur;
     setCommitAsk(null);
-    send(`${next.text}\n\n${note}`, next.opts);
+    send(note ? `${next.text}\n\n${note}` : next.text, next.opts);
   };
   /** 推进到下一步。「进行开发」先基于基线分支把开发分支（feature-需求名称-日期）建好、切过去，再让 AI 开工 */
   const advance = async (text: string, o: AdvanceOptions) => {
