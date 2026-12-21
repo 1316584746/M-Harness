@@ -27,7 +27,7 @@
       "model": "claude-sonnet-4-5"
     },
 
-    "gemini": { "type": "google", "model": "gemini-2.5-flash" },
+    "gemini": { "type": "google", "model": "gemini-3.5-flash-lite" },
     "antigravity": { "type": "google-antigravity", "model": "gemini-4-hydrogen" },
 
     "codex": { "type": "cli", "preset": "codex", "timeoutSec": 900 },

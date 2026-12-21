@@ -12,7 +12,7 @@ interface RowDef {
   install?: string;
 }
 
-const PACKAGES: Record<IntegrationKind, string> = { lark: "@larksuite/cli", meegle: "@lark-project/meegle", dws: "dingtalk-workspace-cli", agy: "agy" };
+const PACKAGES: Record<IntegrationKind, string> = { lark: "@larksuite/cli", meegle: "@lark-project/meegle", dws: "dingtalk-workspace-cli", agy: "agy", gemini: "@google/gemini-cli" };
 
 function useIntegrations(kinds: IntegrationKind[]) {
   const [status, setStatus] = useState<Partial<Record<IntegrationKind, IntegrationStatusDTO>>>({});

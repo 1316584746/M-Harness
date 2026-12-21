@@ -159,7 +159,7 @@ function useKeyProbe(type: string, baseURL: string, apiKey: string, command = ""
     delay.current = 600;
     const t = setTimeout(async () => {
       const r = await api.listModels(
-        readyAcp ? { type, ...(cmd ? { command: cmd } : {}) } : { type, baseURL: url, apiKey: key },
+        readyAcp ? { type, ...(cmd ? { command: cmd } : {}), ...(type === "google" && key ? { apiKey: key } : {}) } : { type, baseURL: url, apiKey: key },
       );
       if (my === seq.current) setSt({ status: r.ok ? "ok" : "bad", res: r });
     }, wait);
@@ -287,6 +287,8 @@ export function ProviderCard({
 }) {
   const type: string = conf.type;
   const envVar = envVarFor(name, conf.apiKey);
+  // Google Gemini 的可选 API Key 不走 apiKey 字段、走 env 透传给 gemini 子进程；变量名优先认配置里已写的那一个
+  const googleKeyVar = (/\$\{([A-Za-z_][A-Za-z0-9_]*)\}/.exec(typeof conf.env?.GEMINI_API_KEY === "string" ? conf.env.GEMINI_API_KEY : "")?.[1]) || envVar;
   const initial: Draft = {
     apiKey: "",
     baseURL: conf.baseURL ?? "",
@@ -304,17 +306,17 @@ export function ProviderCard({
   const [msg, setMsg] = useState<{ ok: boolean; text: string } | null>(null);
   const [busy, setBusy] = useState(false);
 
-  // 读出已保存的 Key（来自 .env）
+  // 读出已保存的 Key（来自 .env）；Google Gemini 的可选 API Key 同样读，只是变量名走 env 透传的那个
   useEffect(() => {
-    if (!HAS_KEY.has(type)) return;
+    if (!HAS_KEY.has(type) && type !== "google") return;
     const literal = typeof conf.apiKey === "string" && conf.apiKey && !/^\$\{/.test(conf.apiKey) ? conf.apiKey : null;
-    if (literal !== null) {
+    if (literal !== null && HAS_KEY.has(type)) {
       // 配置里直接写了明文 Key：原样显示；改动并保存后会迁移到 .env
       setOrig(o => ({ ...o, apiKey: literal }));
       setD(x => ({ ...x, apiKey: literal }));
       return;
     }
-    void api.getSecret(envVar).then(v => {
+    void api.getSecret(type === "google" ? googleKeyVar : envVar).then(v => {
       setOrig(o => ({ ...o, apiKey: v }));
       setD(x => ({ ...x, apiKey: v }));
     });
@@ -349,6 +351,9 @@ export function ProviderCard({
   const modelRequired = type === "openai-compat" || type === "anthropic" || type === "google" || type === "google-antigravity";
   // 类型和地址对不上（选了 OpenAI 兼容却填了 …/anthropic）：运行时按地址判断协议，这里显示真实协议，保存时一并纠正
   const real = type === "openai-compat" || type === "anthropic" ? normalizeEndpoint(type, d.baseURL) : { type, baseURL: d.baseURL, notes: [] as string[] };
+  // 徽章要反映真实可用性：Gemini 配了 Key 就走 Key 登录（不再是「未验登录」），Antigravity 探到已登录就亮「已登录」
+  const googleKeyReady = type === "google" && d.apiKey.trim().length > 0;
+  const agyLoggedIn = type === "google-antigravity" && (probe.res?.user?.note ?? "").startsWith("已登录");
   const [testing, setTesting] = useState(false);
   const [agyBusy, setAgyBusy] = useState(false);
   /** 一键登录 agy：浏览器授权期间按钮转等待态；成功后自动跑一次检测刷新登录状态，失败把原因原样显示 */
@@ -365,13 +370,27 @@ export function ProviderCard({
       setAgyBusy(false);
     }
   };
+  const [geminiBusy, setGeminiBusy] = useState(false);
+  /** 登录 gemini：它没法脚本化抓授权链接，只能拉起真实终端让用户在界面里选 Login with Google；打开后不自动复检（人还没登完），回卡片点「检测 CLI」刷新 */
+  const doGeminiLogin = async () => {
+    setGeminiBusy(true);
+    setMsg({ ok: true, text: "正在打开终端，请在终端里的 gemini 界面选择 Login with Google，用浏览器完成登录…" });
+    try {
+      const r = await api.integrationLogin("gemini");
+      setMsg(r.ok ? { ok: true, text: r.message || "已打开终端，请在里面完成 Login with Google" } : { ok: false, text: r.message || "打开终端失败" });
+    } catch (e: any) {
+      setMsg({ ok: false, text: `登录失败：${e?.message ?? e}` });
+    } finally {
+      setGeminiBusy(false);
+    }
+  };
   const test = async () => {
     setTesting(true);
     setMsg(null);
     const r = await api.testModel({
       type,
       ...(isGoogle
-        ? { model: d.model, ...(d.command.trim() ? { command: d.command.trim() } : {}) }
+        ? { model: d.model, ...(d.command.trim() ? { command: d.command.trim() } : {}), ...(type === "google" && d.apiKey.trim() ? { apiKey: d.apiKey } : {}) }
         : { baseURL: d.baseURL, apiKey: d.apiKey, model: d.model, ...(type === "openai-compat" && d.effort ? { effort: d.effort } : {}) }),
     });
     setTesting(false);
@@ -386,8 +405,9 @@ export function ProviderCard({
     if (miss) return setMsg({ ok: false, text: miss });
     setBusy(true);
     const keyChanged = HAS_KEY.has(type) && d.apiKey !== orig.apiKey;
-    if (keyChanged) {
-      const s = await api.setSecret(envVar, d.apiKey);
+    const googleKeyChanged = type === "google" && d.apiKey !== orig.apiKey;
+    if (keyChanged || googleKeyChanged) {
+      const s = await api.setSecret(type === "google" ? googleKeyVar : envVar, d.apiKey);
       if (!s.ok) {
         setBusy(false);
         return setMsg({ ok: false, text: s.error ?? "保存 Key 失败" });
@@ -409,6 +429,14 @@ export function ProviderCard({
         delete p.maxTotalTokens;
         if (d.command.trim()) p.command = d.command.trim();
         else delete p.command;
+        if (type === "google") {
+          // API Key 走 env 透传给 gemini 子进程（免终端登录）；清空则摘掉这个 env，其余 env 原样保留
+          if (d.apiKey.trim()) p.env = { ...(p.env ?? {}), GEMINI_API_KEY: "${" + googleKeyVar + "}" };
+          else if (p.env) {
+            delete p.env.GEMINI_API_KEY;
+            if (!Object.keys(p.env).length) delete p.env;
+          }
+        }
       }
       if (type !== "cli") {
         if (d.model) p.model = d.model;
@@ -454,13 +482,17 @@ export function ProviderCard({
         <span className="tag">{TYPE_LABEL[real.type] ?? TYPE_LABEL[type] ?? type}</span>
         {info?.problem ? (
           <span className="chip bad">{info.problem}</span>
+        ) : isGoogle && (googleKeyReady || agyLoggedIn) ? (
+          <span className="chip ok" title={googleKeyReady ? "已配置 API Key，走 Key 登录（免终端登录）；仍需本机安装 gemini CLI" : "已登录（agy login --status 确认）"}>
+            {googleKeyReady ? "API Key已配置" : "已登录"}
+          </span>
         ) : isGoogle ? (
           <span
             className="chip warn"
             title={
               type === "google-antigravity"
                 ? "只确认本机 agy 可启动，未验证登录状态；未登录时对话会失败。登录：在终端运行 agy login，用 Google 账号在浏览器授权一次（agy login --status 查状态）"
-                : "只确认本机 gemini 可启动，未验证登录状态；未登录时对话会失败。登录：在终端运行 gemini，选 Login with Google 在浏览器登录一次"
+                : "只确认本机 gemini 可启动，未验证登录状态；未登录时对话会失败。登录：点下方「登录 gemini」在终端里选 Login with Google，或填 API Key 走 Key 登录（免终端登录）"
             }
           >
             未验登录
@@ -485,13 +517,22 @@ export function ProviderCard({
         </Field>
       )}
 
+      {type === "google" && (
+        <Field
+          label="API Key（可选）"
+          hint={<>填了就走 Key 登录，不用在终端里登录 Gemini；保存在 <code>.env</code>（{googleKeyVar}），在 Google AI Studio 创建的 Key。不填则用下方「登录 gemini」走账号登录，二选一</>}
+        >
+          <KeyInput value={d.apiKey} onChange={v => set("apiKey", v)} />
+        </Field>
+      )}
+
       {isGoogle && (
         <Field
           label="CLI 命令"
           hint={
             type === "google-antigravity"
               ? "留空默认 agy（ACP 读本机工作区），常见安装位置会自动查找（不用改 PATH），找不到时才填绝对路径。登录：终端运行 agy login，浏览器里用 Google 账号授权一次"
-              : "留空默认 gemini（ACP 读本机工作区），常见安装位置会自动查找（不用改 PATH），找不到时才填绝对路径。登录：终端运行 gemini，选 Login with Google 登录一次"
+              : "留空默认 gemini（ACP 读本机工作区），常见安装位置会自动查找（不用改 PATH），找不到时才填绝对路径。登录：点下方「登录 gemini」在终端里选 Login with Google，或填上方 API Key 走 Key 登录"
           }
         >
           <input
@@ -626,6 +667,17 @@ export function ProviderCard({
             {agyBusy ? "等待浏览器授权…" : "登录 agy"}
           </button>
         )}
+        {type === "google" && (
+          <button
+            className="btn sm"
+            data-testid={`provider-gemini-login-${name}`}
+            disabled={geminiBusy || busy}
+            onClick={doGeminiLogin}
+            title="打开终端运行 gemini，在界面里选 Login with Google 完成一次登录；或直接在上方填 API Key 保存，免终端登录"
+          >
+            {geminiBusy ? "已打开终端…" : "登录 gemini"}
+          </button>
+        )}
         <button className="btn primary sm" data-testid={`provider-save-${name}`} disabled={(!dirty && isDefault) || busy} onClick={save}>
           {isDefault ? "保存" : "保存并设为全局使用"}
         </button>
@@ -701,7 +753,7 @@ export function AddProvider({
       setErr("");
       const t = await api.testModel(
         isGoogle
-          ? { type: realType, model, ...(command.trim() ? { command: command.trim() } : {}) }
+          ? { type: realType, model, ...(command.trim() ? { command: command.trim() } : {}), ...(type === "google" && key.trim() ? { apiKey: key.trim() } : {}) }
           : { type: realType, baseURL: realBase, apiKey: key.trim(), model },
       );
       setTesting(false);
@@ -711,7 +763,7 @@ export function AddProvider({
       }
     }
     const envVar = envVarFor(name, "");
-    if (HAS_KEY.has(type) && key) {
+    if ((HAS_KEY.has(type) || type === "google") && key) {
       const s = await api.setSecret(envVar, key);
       if (!s.ok) return setErr(s.error ?? "保存 Key 失败");
     }
@@ -723,6 +775,7 @@ export function AddProvider({
           type: realType,
           model,
           ...(command.trim() ? { command: command.trim() } : {}),
+          ...(type === "google" && key.trim() ? { env: { GEMINI_API_KEY: "${" + envVar + "}" } } : {}),
         };
       } else if (realType === "anthropic") c.providers[name] = { type: "anthropic", apiKey: "${" + envVar + "}", model, ...(realBase ? { baseURL: realBase } : {}) };
       else {
@@ -757,7 +810,7 @@ export function AddProvider({
               setNote("");
               setForce(false);
               if (t === "google-antigravity" && !model) setModel("gemini-4-hydrogen");
-              if (t === "google" && !model) setModel("gemini-2.5-flash");
+              if (t === "google" && !model) setModel("gemini-3.5-flash-lite");
             }}
           >
             <option value="openai-compat">OpenAI 兼容（DeepSeek、Qwen、Kimi、vLLM 等）</option>
@@ -794,7 +847,7 @@ export function AddProvider({
           hint={
             type === "google-antigravity"
               ? "留空默认 agy，常见安装位置会自动查找（不用改 PATH），找不到时才填绝对路径。登录：终端运行 agy login 浏览器授权一次"
-              : "留空默认 gemini，常见安装位置会自动查找（不用改 PATH），找不到时才填绝对路径。登录：运行 gemini 选 Login with Google 一次"
+              : "留空默认 gemini，常见安装位置会自动查找（不用改 PATH），找不到时才填绝对路径。登录：添加后在卡片上点「登录 gemini」，或填上方 API Key 走 Key 登录"
           }
         >
           <input
@@ -810,6 +863,14 @@ export function AddProvider({
         <Field label="API Key">
           <KeyInput value={key} onChange={setKey} />
           <KeyInfo probe={probe} />
+        </Field>
+      )}
+      {type === "google" && (
+        <Field
+          label="API Key（可选）"
+          hint="填了就走 Key 登录，不用在终端里登录 Gemini（需本机装 gemini CLI）；不填则添加后在卡片上点「登录 gemini」走账号登录"
+        >
+          <KeyInput value={key} onChange={setKey} />
         </Field>
       )}
       {type !== "cli" && (

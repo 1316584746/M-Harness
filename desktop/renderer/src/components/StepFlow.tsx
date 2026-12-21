@@ -1,11 +1,11 @@
-/** 任务页页眉的流程条：每一步一个圆点，状态四色——完成绿✓、当前步黄●（正在跑转圈）、未开始灰序号、失败红✕（点开重新推进这一步） */
+/** 任务页页眉的流程条：每一步一个圆点，状态四色——完成绿✓、当前步黄●（正在跑转圈）、未开始灰序号、失败红✕（点开重新推进这一步）。已完成/当前步单击只看产物，圆点旁的 ↻ 小标才是重新推进这一步的入口（防误点覆盖已完成产物） */
 export type StepFlowState = "done" | "current" | "running" | "todo" | "failed";
 
 export interface StepFlowItem {
   id: string;
   name: string;
   state: StepFlowState;
-  /** 这一步跑过几次（同一步重跑只留最新一次，角标 ×N） */
+  /** 这一步跑过几次（界面上不展示次数，只留最新一次的状态）；同一步重跑只留最新一次 */
   count: number;
   /** 左侧产物当前正在看这一步 */
   on: boolean;
@@ -39,10 +39,10 @@ export function StepFlow({ items, onPick, onTodo, onFinish }: { items: StepFlowI
             : it.state === "running"
               ? "正在执行这一步"
               : it.state === "failed"
-                ? `这一步最新一次失败${it.count > 1 ? `（共跑了 ${it.count} 次）` : ""}，点开重新推进`
-                : it.count > 1
-                  ? `跑了 ${it.count} 次，这里是最新一次`
-                  : undefined;
+                ? "这一步最新一次失败，点开重新推进"
+                : it.state === "done"
+                  ? "已完成，点开看这一步产物，点圆点旁的 ↻ 重新推进这一步"
+                  : "当前步，点开看产物，点圆点旁的 ↻ 重新推进这一步";
         const aria = it.terminal ? (it.state === "done" ? `${it.name}，已完成，点这里重新打开` : `${it.name}，还没完成，点这里标记完成`) : `${it.name}，${SUB[it.state]}`;
         return (
           <button
@@ -61,10 +61,29 @@ export function StepFlow({ items, onPick, onTodo, onFinish }: { items: StepFlowI
             <span className="sf-dot">
               {it.terminal ? "✓" : it.state === "done" ? "✓" : it.state === "running" ? <span className="spinner" /> : it.state === "failed" ? "✕" : it.state === "current" ? "●" : i + 1}
             </span>
-            <span className="sf-name">
-              {it.name}
-              {it.count > 1 && <em>×{it.count}</em>}
-            </span>
+            <span className="sf-name">{it.name}</span>
+            {!it.terminal && (it.state === "done" || it.state === "current") && (
+              <span
+                className="sf-rerun"
+                role="button"
+                tabIndex={0}
+                title={`重新推进「${it.name}」`}
+                aria-label={`重新推进${it.name}`}
+                onClick={e => {
+                  e.stopPropagation();
+                  onTodo(it);
+                }}
+                onKeyDown={e => {
+                  if (e.key === "Enter" || e.key === " ") {
+                    e.preventDefault();
+                    e.stopPropagation();
+                    onTodo(it);
+                  }
+                }}
+              >
+                ↻
+              </span>
+            )}
             {/* 状态只用圆点颜色/符号表达（完成绿✓、当前黄●、未开始灰序号、失败红✕），不再单列一行「已完成/未开始」小字——省高度，信息不丢（aria-label 里仍有） */}
           </button>
         );

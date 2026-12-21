@@ -76,7 +76,7 @@ async function probeAntigravity(raw: ProbeRequest): Promise<ProbeResult> {
 
 /**
  * Google Gemini（ACP）：检查本机 `gemini` 是否可启动，模型列表用内置兜底目录。
- * 不需要 API Key；凭据来自 Gemini CLI 登录态。
+ * 凭据二选一：填了 API Key 走 Key 登录（免终端登录，经 env 传给 gemini 子进程）；没填则用 Gemini CLI 自己的登录态。
  */
 async function probeGoogle(raw: ProbeRequest): Promise<ProbeResult> {
   const command = (raw.command ?? "").trim() || DEFAULT_GEMINI_ACP_COMMAND;
@@ -87,7 +87,7 @@ async function probeGoogle(raw: ProbeRequest): Promise<ProbeResult> {
     ok: true,
     models,
     pricing: pricingForModels("google", models),
-    user: raw.skipUser ? undefined : { note: `已找到 ${command}${cli.detail ? `（${cli.detail}）` : ""}。登录状态未验证；请先在终端运行 gemini 并选 Login with Google 登录一次（未登录时实际对话会失败）；实际可用模型以账号为准` },
+    user: raw.skipUser ? undefined : { note: `已找到 ${command}${cli.detail ? `（${cli.detail}）` : ""}。${(raw.apiKey ?? "").trim() ? "已配置 API Key（走 Key 登录，免终端登录）" : "登录状态未验证；请先在终端运行 gemini 并选 Login with Google 登录一次（未登录时实际对话会失败），或填 API Key 走 Key 登录"}；实际可用模型以账号为准` },
   };
 }
 

@@ -46,7 +46,9 @@ export async function pingModel(req: PingRequest, timeoutMs = 25_000): Promise<P
         ? (await checkAgyLogin(command))
           ? "已登录（agy login --status 确认）；未实际跑 ACP 会话"
           : "未实际跑 ACP 会话、未验证登录状态；未登录时实际对话会失败，请先在终端运行 agy login 用 Google 账号登录一次"
-        : "未实际跑 ACP 会话、未验证登录状态；未登录时实际对话会失败，请先在终端运行 gemini 并选 Login with Google 登录一次";
+        : (req.apiKey ?? "").trim()
+          ? "已配置 API Key（走 Key 登录，免终端登录）；未实际跑 ACP 会话"
+          : "未实际跑 ACP 会话、未验证登录状态；未登录时实际对话会失败，请先在终端运行 gemini 并选 Login with Google 登录一次，或在设置里填 API Key 走 Key 登录";
     return {
       ok: true,
       type: req.type,

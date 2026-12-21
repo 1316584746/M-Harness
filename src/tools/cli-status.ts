@@ -309,6 +309,8 @@ export function loginCli(kind: string, spec: CliSpec, hooks: LoginHooks, opts?: 
   if (kind === "meegle") return meegleLogin(spec, hooks, opts?.meegleHost);
   if (kind === "dws") return dwsLogin(spec, hooks);
   if (kind === "agy") return agyLogin(spec, hooks);
+  // gemini 没有可脚本化的登录命令（首次运行进交互界面选 Login with Google），只能在真实终端里点；桌面端走单独的拉终端逻辑
+  if (kind === "gemini") return Promise.resolve({ ok: false, message: "gemini 登录需要在真实终端里交互完成：运行 gemini 并选 Login with Google（或在设置里填 API Key 走 Key 登录，免终端登录）" });
   return Promise.resolve({ ok: false, message: `未知集成：${kind}` });
 }
 

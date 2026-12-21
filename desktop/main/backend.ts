@@ -1,3 +1,4 @@
+import { spawn } from "node:child_process";
 import { createHash } from "node:crypto";
 import fs from "node:fs";
 import { writeFileAtomic } from "./atomic";
@@ -18,7 +19,7 @@ import { SKILL_NAME } from "../../src/prompt/skills";
 import { Runtime } from "../../src/runtime";
 import { probeKey } from "../../src/models/probe";
 import { CLI_PRESETS } from "../../src/models/cli-agent";
-import { checkAgyLogin, commandExists } from "../../src/models/cli-check";
+import { checkAgyLogin, commandExists, resolveCommand } from "../../src/models/cli-check";
 import { formatAcpError } from "../../src/models/acp-client";
 import { DEFAULT_GEMINI_ACP_COMMAND } from "../../src/models/google";
 import { DEFAULT_ANTIGRAVITY_ACP_COMMAND } from "../../src/models/google-antigravity";
@@ -679,6 +680,10 @@ export class Backend {
       const hit = Object.values(this.config.providers).find(c => c.type === "google-antigravity");
       return { bin: (hit?.command ?? "").trim() || "agy" };
     }
+    if (kind === "gemini") {
+      const hit = Object.values(this.config.providers).find(c => c.type === "google");
+      return { bin: ((hit as { command?: string } | undefined)?.command ?? "").trim() || "gemini" };
+    }
     const c = this.config.integrations.feishuProject;
     return { bin: c?.bin ?? "meegle", binArgs: c?.binArgs };
   }
@@ -703,9 +708,33 @@ export class Backend {
 
   /** 一键登录：走官方设备授权 / OAuth，链接由 hooks 交给界面打开；同一个 CLI 同时只允许一个登录流程 */
   private loggingIn = new Set<string>();
+  /** gemini 登录：它没有能脚本化抓链接的登录命令（首次运行进交互界面选 Login with Google），只能拉起真实终端窗口让用户在里面点完 */
+  private openGeminiLoginTerminal(hooks: LoginHooks) {
+    const bin = resolveCommand(this.cliSpec("gemini").bin);
+    try {
+      if (process.platform === "win32") {
+        const child = spawn("powershell.exe", ["-NoExit", "-Command", `& "${bin.replace(/"/g, "")}"`], { detached: true, stdio: "ignore", windowsHide: false });
+        child.on("error", () => {});
+        child.unref();
+      } else if (process.platform === "darwin") {
+        const script = `tell application "Terminal" to do script ${JSON.stringify(bin)}`;
+        const child = spawn("osascript", ["-e", script], { detached: true, stdio: "ignore" });
+        child.on("error", () => {});
+        child.unref();
+      } else {
+        return { ok: false, message: `请在终端运行 ${bin}，在界面里选择 Login with Google 完成登录（或在设置里填 API Key 走 Key 登录，免终端登录）` };
+      }
+    } catch (e: any) {
+      return { ok: false, message: `打开终端失败：${e?.message ?? e}。请手动在终端运行 gemini 登录，或在设置里填 API Key 走 Key 登录` };
+    }
+    hooks.onStep?.("已打开终端窗口，请在终端里的 gemini 界面选择 Login with Google，用浏览器完成登录…");
+    return { ok: true, message: "已打开终端窗口：请在终端里的 gemini 界面选择 Login with Google 完成登录，完成后回到这里点「检测 CLI」刷新状态（不想折腾终端也可以直接填 API Key 保存，免登录）" };
+  }
+
   async integrationLogin(kind: string, hooks: LoginHooks) {
     // 飞书：登录 = 创建（或连接）M-Harness 专属机器人 + 授权 + 启动通道，和 Flowship 一样并在同一个「登录」里
     if (kind === "lark") return this.feishuSetup(hooks);
+    if (kind === "gemini") return this.openGeminiLoginTerminal(hooks);
     if (this.loggingIn.has(kind)) return { ok: false, message: "已经有一个登录流程在进行" };
     this.loggingIn.add(kind);
     try {

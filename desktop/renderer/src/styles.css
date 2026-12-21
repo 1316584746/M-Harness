@@ -9349,12 +9349,6 @@ button.sb-tool:hover {
   color: var(--text-3);
   white-space: nowrap;
 }
-.sf-name em {
-  font-style: normal;
-  font-size: 10px;
-  color: var(--text-3);
-  margin-left: 3px;
-}
 .sf-step.done .sf-name {
   color: var(--text);
 }
@@ -9365,6 +9359,33 @@ button.sb-tool:hover {
 }
 .sf-step:hover .sf-name {
   text-decoration: underline;
+}
+/* 已完成/当前步的重新推进小标：单击节点只看产物，点 ↻ 才打开推进框重跑这一步（停冒泡，不误触覆盖） */
+.sf-rerun {
+  position: absolute;
+  top: 0;
+  right: 8px;
+  z-index: 2;
+  width: 18px;
+  height: 18px;
+  border-radius: 50%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 12px;
+  line-height: 1;
+  color: var(--text-3);
+  background: var(--surface-2);
+  border: 1px solid var(--border-strong);
+  opacity: 0.55;
+  cursor: pointer;
+}
+.sf-step:hover .sf-rerun,
+.sf-rerun:hover,
+.sf-rerun:focus-visible {
+  opacity: 1;
+  color: var(--warn);
+  border-color: var(--warn);
 }
 .flow-step {
   display: inline-block;

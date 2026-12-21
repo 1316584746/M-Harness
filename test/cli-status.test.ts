@@ -184,6 +184,11 @@ describe("一键登录", () => {
     const none = await loginCli("lark", { bin: "definitely-not-a-real-cli-xyz" }, collect().hooks);
     expect(none.ok).toBe(false);
     expect((await loginCli("nope", spec(), collect().hooks)).message).toContain("未知");
+    // gemini 没有可脚本化的登录命令：直调 loginCli 只给人话指引（桌面端走拉终端按钮），不能误报未知集成
+    const gem = await loginCli("gemini", spec(), collect().hooks);
+    expect(gem.ok).toBe(false);
+    expect(gem.message).toContain("Login with Google");
+    expect(gem.message).toContain("API Key");
   });
 });
 

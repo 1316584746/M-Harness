@@ -54,5 +54,19 @@ describe("Google Gemini（ACP / gemini --acp）", () => {
     expect(t.ok).toBe(true);
     expect(t.type).toBe("google");
     expect(t.notes?.join("")).toMatch(/已检测/);
+    // 没填 Key 时文案要同时给出终端登录和填 Key 两条路，不能只剩「去终端登录」
+    expect(t.notes?.join("")).toMatch(/Login with Google/);
+    expect(t.notes?.join("")).toMatch(/API Key/);
+  });
+
+  it("配了 API Key 时检测文案报「走 Key 登录」，不再报未验登录", async () => {
+    vi.spyOn(cliCheck, "checkCliCommand").mockResolvedValue({ ok: true, detail: "gemini 1.0" });
+    const p = await probeKey({ type: "google", apiKey: "sk-test" });
+    expect(p.ok).toBe(true);
+    expect(p.user?.note).toMatch(/已配置 API Key/);
+    expect(p.user?.note).not.toMatch(/登录状态未验证/);
+    const t = await pingModel({ type: "google", apiKey: "sk-test", model: "gemini-3.5-flash-lite" });
+    expect(t.notes?.join("")).toMatch(/已配置 API Key/);
+    expect(t.notes?.join("")).not.toMatch(/登录状态未验证/);
   });
 });
