@@ -31,7 +31,23 @@ const rules: Array<{ test: RegExp; make: (raw: string) => Omit<RunErrorInfo, "ra
     }),
   },
   {
-    test: /\b401\b|\b403\b|unauthori[sz]ed|forbidden|invalid[ _-]?(api[ _-]?)?key|api[ _-]?key|apikey|authentication|not logged in|未登录|缺少.*Key|缺 Key|没有设置.*Key|CURSOR_API_KEY/i,
+    // 未登录单独一类，别跟 API Key 混：Antigravity 这类连接方式根本没有 Key 输入框，
+    // 归错类会指引用户去填一个界面上不存在的东西
+    test: /需要先在终端登录|终端登录 CLI|authentication required|auth required|not signed in|signed in|not logged in|未登录|请先登录|需要登录|login required|please sign in|sign ?in required/i,
+    make: raw => {
+      const loginCmd = raw.match(/run ['"]?([\w.-]+ login)['"]?/i)?.[1];
+      return {
+        title: "这个命令行工具还没登录",
+        detail: loginCmd ? `先运行 ${loginCmd} 完成浏览器授权` : undefined,
+        hints: [
+          "在终端运行该工具的登录命令完成一次浏览器授权：Antigravity 是 `agy login`，Gemini 用 `gemini`，Codex 用 `codex login`",
+          "登录完成后再点「继续」重试——这种连接方式不用填 API Key",
+        ],
+      };
+    },
+  },
+  {
+    test: /\b401\b|\b403\b|unauthori[sz]ed|forbidden|invalid[ _-]?(api[ _-]?)?key|api[ _-]?key|apikey|authentication|缺少.*Key|缺 Key|没有设置.*Key|CURSOR_API_KEY/i,
     make: () => ({
       title: "API Key 无效、过期或没有设置",
       hints: ["到「设置 → 模型」检查这个 Agent 的 Key，点「刷新」验证一次", "Key 是新生成的话，确认复制完整、没有多余空格"],

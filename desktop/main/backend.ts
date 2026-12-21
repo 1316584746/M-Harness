@@ -18,7 +18,8 @@ import { SKILL_NAME } from "../../src/prompt/skills";
 import { Runtime } from "../../src/runtime";
 import { probeKey } from "../../src/models/probe";
 import { CLI_PRESETS } from "../../src/models/cli-agent";
-import { commandExists } from "../../src/models/cli-check";
+import { checkAgyLogin, commandExists } from "../../src/models/cli-check";
+import { formatAcpError } from "../../src/models/acp-client";
 import { DEFAULT_GEMINI_ACP_COMMAND } from "../../src/models/google";
 import { DEFAULT_ANTIGRAVITY_ACP_COMMAND } from "../../src/models/google-antigravity";
 import { pricingForModels } from "../../src/models/model-pricing";
@@ -191,6 +192,8 @@ export class Backend {
   private approvalSeq = 0;
   private lark?: LarkCliChannel;
   private channelLogs: string[] = [];
+  /** Antigravity 登录态缓存（提供方名 → 当时查的命令与是否已登录）：getState 同步读、refreshAgyLogin 异步刷 */
+  private agyLogin = new Map<string, { cmd: string; ok: boolean }>();
 
   constructor(readonly home: string, private host: Host) {
     this.configFile = path.join(home, "harness.config.json");
@@ -325,8 +328,43 @@ export class Backend {
     }
   }
 
+  /**
+   * 后台查一次 Antigravity 登录态存进缓存：未登录的 agy 在选择器里标 problem，
+   * 别一路绿灯让用户选了发消息才失败（每次配置刷新 / 启动预取时顺带刷）
+   */
+  private refreshAgyLogin(): void {
+    for (const [name, pc] of Object.entries(this.config.providers)) {
+      if (pc.type !== "google-antigravity") continue;
+      const cmd = (pc.command ?? "").trim() || DEFAULT_ANTIGRAVITY_ACP_COMMAND;
+      if (!commandExists(cmd, this.home)) continue;
+      void checkAgyLogin(cmd)
+        .then(ok => this.agyLogin.set(name, { cmd, ok }))
+        .catch(() => {});
+    }
+  }
+
+  /**
+   * 发起运行前先查 Antigravity 登录态：未登录别真去 spawn ACP 吃 -32000，
+   * 直接以与 ACP 失败一致的文案报错（界面会归到「还没登录」并指去 agy login）
+   */
+  private async antigravityLoginError(providerName: string): Promise<string | null> {
+    const pc = this.config.providers[providerName];
+    if (pc?.type !== "google-antigravity") return null;
+    const cmd = (pc.command ?? "").trim() || DEFAULT_ANTIGRAVITY_ACP_COMMAND;
+    if (!commandExists(cmd, this.home)) return null;
+    let lg = this.agyLogin.get(providerName);
+    if (!lg || lg.cmd !== cmd) {
+      // 查失败（spawn 异常）不拦：走正常流程，让 ACP 的真实错误说话
+      const ok = await checkAgyLogin(cmd).catch(() => true);
+      this.agyLogin.set(providerName, { cmd, ok });
+      lg = { cmd, ok };
+    }
+    return lg.ok ? null : formatAcpError({ code: -32000, message: "Authentication required" });
+  }
+
   /** 启动后在后台把常用提供方的模型列表先取回来（顺带预热 @cursor/sdk），用户打开下拉时已经是现成的 */
   prefetchModels(): void {
+    void this.refreshAgyLogin();
     const names = Object.entries(this.config.providers)
       .filter(([, c]: [string, any]) => {
         if (["google", "google-antigravity"].includes(c.type)) return true;
@@ -378,6 +416,12 @@ export class Backend {
         } else if (pc?.type === "google" || pc?.type === "google-antigravity") {
           const cmd = (pc.command ?? "").trim() || (pc.type === "google" ? DEFAULT_GEMINI_ACP_COMMAND : DEFAULT_ANTIGRAVITY_ACP_COMMAND);
           if (!commandExists(cmd, this.home)) problem = `找不到命令 ${cmd}（请先安装 CLI，或填绝对路径）`;
+          else if (pc.type === "google-antigravity") {
+            // 登录态缓存没查到（还没刷完）先不标问题；查到未登录就标出来，免得发消息才失败。
+            // 这类连接方式没有 API Key，别提示去填 Key
+            const lg = this.agyLogin.get(name);
+            if (lg && lg.cmd === cmd && !lg.ok) problem = "未登录：请在终端运行 agy login，在浏览器完成 Google 账号授权";
+          }
         }
       }
       return { name, desc: this.rt.registry.describe(name), kind, ...(this.config.providers[name] ? { type: this.config.providers[name]!.type } : {}), model: this.rt.registry.modelOf(name), problem };
@@ -419,6 +463,7 @@ export class Backend {
     const wasRunning = !!this.lark;
     this.channelStop();
     this.reload();
+    void this.refreshAgyLogin();
     // 通道默认开启：按新配置重新拉起（改了允许名单、bin 之类都要重启才生效），用户不用再手动启动
     if (!process.env.HARNESS_NO_SETUP) {
       if (autoStartDecision(this.config.channels.larkCli).start) this.channelStart();
@@ -1750,6 +1795,8 @@ export class Backend {
     const changeRoot = req.workspace ? path.resolve(req.workspace) : this.rt.workspace;
     const beforeP = Promise.race([snapshotWorkTree(changeRoot).catch(() => undefined), new Promise<undefined>(res => setTimeout(() => res(undefined), 8000))]);
     try {
+      const loginErr = await this.antigravityLoginError(req.provider);
+      if (loginErr) throw new Error(loginErr);
       const r = await this.rt.runTask({
         input: req.input,
         images: Array.isArray(req.images) ? req.images.filter(p => typeof p === "string").slice(0, MAX_IMAGES) : undefined,
@@ -1915,6 +1962,8 @@ export class Backend {
     try {
       await this.rt.prepare().catch(() => {});
       const off = a.access === "ask" ? undefined : this.rt.tools.filter(t => t.risk === "write" || t.risk === "exec").map(t => t.name);
+      const loginErr = await this.antigravityLoginError(a.provider || this.config.defaultProvider);
+      if (loginErr) throw new Error(loginErr);
       const r = await this.rt.runTask({
         input: a.prompt,
         provider: a.provider || this.config.defaultProvider,

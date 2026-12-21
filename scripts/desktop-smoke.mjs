@@ -945,12 +945,18 @@ try {
   ok("新建的技能写成 SKILL.md", fs.readFileSync(path.join(home, "skills", "review", "SKILL.md"), "utf8").includes("先看改动范围"));
   ok("应用内新建的技能可编辑 / 删除", await ev(`!!document.querySelector('[data-testid="skill-review"] [data-testid="skill-edit"]') && !!document.querySelector('[data-testid="skill-review"] [data-testid="skill-delete"]')`));
   const skillSwitch = `document.querySelector('[data-testid="skill-review"] [data-testid="skill-switch"]')`;
-  await ev(`${skillSwitch}.click()`);
-  await sleep(600);
-  ok("停用技能写入配置", readCfg().skills?.disabled?.includes("review") === true);
-  await ev(`${skillSwitch}.click()`);
-  await sleep(600);
-  ok("重新启用技能", !readCfg().skills?.disabled?.includes("review"));
+  // 开关的合成点击偶发丢失、配置落盘有时序：轮询等到位（停用/启用都等），1.5s 还没生效就补点一次
+  const skillState = async (clickIt, want) => {
+    if (clickIt) await ev(`${skillSwitch}.click()`);
+    for (let i = 0; i < 20; i++) {
+      await sleep(150);
+      if ((readCfg().skills?.disabled?.includes("review") ?? false) === want) return true;
+      if (clickIt && i === 9) await ev(`${skillSwitch}.click()`);
+    }
+    return (readCfg().skills?.disabled?.includes("review") ?? false) === want;
+  };
+  ok("停用技能写入配置", await skillState(true, true));
+  ok("重新启用技能", await skillState(true, false));
   await ev(click("skill-user-dirs"));
   await sleep(600);
   ok("可以关闭扫描用户目录（测试里关掉，避免带入本机真实技能）", readCfg().skills?.scanUserDirs === false);

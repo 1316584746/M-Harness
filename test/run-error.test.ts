@@ -43,3 +43,24 @@ describe("运行失败文案：命令不存在", () => {
     expect(e.title).toContain("找不到命令行 Agent");
   });
 });
+
+describe("运行失败文案：CLI 未登录（别跟 API Key 混）", () => {
+  it("agy 未登录原文（not signed in）→ 说清是没登录、指去 agy login，别提示填 API Key", () => {
+    const e = explainRunError("Error: not signed in; run 'agy.exe login' to sign in");
+    expect(e.title).toContain("还没登录");
+    expect(e.title).not.toContain("API Key");
+    expect(e.hints.join("\n")).toContain("agy login");
+    expect(e.hints.join("\n")).toContain("不用填 API Key");
+  });
+
+  it("真实链路原文（ACP -32000 经 formatAcpError 包装）→ 归未登录类，不被 Authentication 带偏到 API Key", () => {
+    const e = explainRunError("需要先在终端登录 CLI（Authentication required）。请运行对应命令登录后再试");
+    expect(e.title).toContain("还没登录");
+    expect(e.title).not.toContain("API Key");
+  });
+
+  it("401 Invalid API Key → 仍归 API Key 类", () => {
+    const e = explainRunError("Error: 401 Invalid API Key provided");
+    expect(e.title).toContain("API Key 无效");
+  });
+});
