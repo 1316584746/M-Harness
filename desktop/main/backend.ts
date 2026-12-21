@@ -674,6 +674,11 @@ export class Backend {
       return { bin: c?.bin ?? "lark-cli", binArgs: isBound(c) ? c?.binArgs : ["--profile", MH_PROFILE] };
     }
     if (kind === "dws") return { bin: this.config.integrations.dingtalk?.bin ?? "dws" };
+    if (kind === "agy") {
+      // 登录态跟 agy 命令二进制走（与哪条提供方条目无关）：用第一条 Antigravity 配的命令（没配就默认 agy，常见安装位置自动定位）
+      const hit = Object.values(this.config.providers).find(c => c.type === "google-antigravity");
+      return { bin: (hit?.command ?? "").trim() || "agy" };
+    }
     const c = this.config.integrations.feishuProject;
     return { bin: c?.bin ?? "meegle", binArgs: c?.binArgs };
   }
@@ -707,6 +712,7 @@ export class Backend {
       return await loginCli(kind, this.cliSpec(kind), hooks);
     } finally {
       this.loggingIn.delete(kind);
+      if (kind === "agy") void this.refreshAgyLogin();
     }
   }
 

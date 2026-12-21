@@ -124,7 +124,7 @@ export interface UpdateStateDTO {
   canAutoInstall: boolean;
 }
 
-export type IntegrationKind = "lark" | "meegle" | "dws";
+export type IntegrationKind = "lark" | "meegle" | "dws" | "agy";
 
 export interface IntegrationStatusDTO {
   installed: boolean;

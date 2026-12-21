@@ -29,6 +29,13 @@ else if (mode === "lark" && a === "auth login --device-code dc123") { if (proces
 else if (mode === "meegle" && a === "auth login --device-code --phase init --host https://project.feishu.cn") console.log(JSON.stringify({ client_id: "cid", device_code: "dcm", user_code: "ERB-9", verification_uri_complete: "https://project.feishu.cn/b/auth/mcp?u=1" }));
 else if (mode === "meegle" && a === "auth login --device-code --phase poll --client-id cid --device-code-value dcm --host https://project.feishu.cn") console.log(JSON.stringify({ status: "ok" }));
 else if (mode === "dws" && a === "auth login --no-browser") console.log("请手动访问:\\n  https://login.dingtalk.com/oauth2/auth?client_id=x&redirect_uri=http%3A%2F%2F127.0.0.1%3A1%2Fcb\\n等待授权");
+else if (mode === "agy" && a === "login") {
+  console.log("Opening your browser to sign in with Google...\\n  https://accounts.google.com/o/oauth2/auth?client_id=x&redirect_uri=http%3A%2F%2F127.0.0.1%3A1%2Fcb\\nWaiting for sign-in to complete...");
+  if (process.env.FAKE_AGY_IN) console.log("Sign-in complete");
+  else if (process.env.FAKE_AGY_LIE) console.log("done"); // 假成功：退出码 0 但 --status 仍未登录
+  else { console.error("Your current account is not eligible for Antigravity, because it is not currently available in your location."); process.exit(1); }
+}
+else if (mode === "agy" && a === "login --status") { if (process.env.FAKE_AGY_IN) console.log("signed in"); else { console.error("Error: not signed in; run 'agy.exe login' to sign in"); process.exit(1); } }
 else if (mode === "fail" && a.startsWith("auth login")) { console.error("denied"); process.exit(1); }
 else { console.error("unknown " + a); process.exit(2); }
 `,
@@ -129,6 +136,44 @@ describe("一键登录", () => {
     expect((await loginCli("dws", spec(), hooks)).ok).toBe(true);
     expect(urls).toHaveLength(1);
     expect(urls[0]).toContain("login.dingtalk.com");
+  });
+
+  it("agy：从 login 输出抓 Google 授权链接，登录后 --status 判定成功", async () => {
+    process.env.FAKE_MODE = "agy";
+    process.env.FAKE_AGY_IN = "1";
+    try {
+      const urls: string[] = [];
+      let step = "";
+      const r = await loginCli("agy", spec(), { onUrl: u => void urls.push(u), onStep: t => { step = t; } });
+      expect(r.ok).toBe(true);
+      expect(urls).toHaveLength(1);
+      expect(urls[0]).toContain("accounts.google.com");
+      expect(step).toContain("浏览器");
+    } finally {
+      delete process.env.FAKE_AGY_IN;
+    }
+  });
+
+  it("agy：退出码 0 但 --status 仍未登录（假成功）→ 不误报成功", async () => {
+    process.env.FAKE_MODE = "agy";
+    delete process.env.FAKE_AGY_IN;
+    process.env.FAKE_AGY_LIE = "1";
+    try {
+      const r = await loginCli("agy", spec(), collect().hooks);
+      expect(r.ok).toBe(false);
+    } finally {
+      delete process.env.FAKE_AGY_LIE;
+    }
+  });
+
+  it("agy：授权被拒（地区资格）→ 先抓到链接，结论带上原文原因", async () => {
+    process.env.FAKE_MODE = "agy";
+    delete process.env.FAKE_AGY_IN;
+    const { urls, hooks } = collect();
+    const r = await loginCli("agy", spec(), hooks);
+    expect(r.ok).toBe(false);
+    expect(urls[0]).toContain("accounts.google.com");
+    expect(r.message).toContain("not eligible");
   });
 
   it("授权失败 / 没装 CLI / 未知类型：给出原因而不是抛错", async () => {

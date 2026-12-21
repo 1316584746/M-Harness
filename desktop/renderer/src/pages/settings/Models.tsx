@@ -350,6 +350,21 @@ export function ProviderCard({
   // 类型和地址对不上（选了 OpenAI 兼容却填了 …/anthropic）：运行时按地址判断协议，这里显示真实协议，保存时一并纠正
   const real = type === "openai-compat" || type === "anthropic" ? normalizeEndpoint(type, d.baseURL) : { type, baseURL: d.baseURL, notes: [] as string[] };
   const [testing, setTesting] = useState(false);
+  const [agyBusy, setAgyBusy] = useState(false);
+  /** 一键登录 agy：浏览器授权期间按钮转等待态；成功后自动跑一次检测刷新登录状态，失败把原因原样显示 */
+  const doAgyLogin = async () => {
+    setAgyBusy(true);
+    setMsg({ ok: true, text: "正在打开浏览器，请在浏览器里用 Google 账号完成 agy 授权…" });
+    try {
+      const r = await api.integrationLogin("agy");
+      if (!r.ok) setMsg({ ok: false, text: r.message || "登录未完成（已取消或被拒绝）" });
+      else await test();
+    } catch (e: any) {
+      setMsg({ ok: false, text: `登录失败：${e?.message ?? e}` });
+    } finally {
+      setAgyBusy(false);
+    }
+  };
   const test = async () => {
     setTesting(true);
     setMsg(null);
@@ -600,6 +615,17 @@ export function ProviderCard({
             {testing ? "测试中…" : isGoogle ? "检测 CLI" : "测试调用"}
           </button>
         ) : null}
+        {type === "google-antigravity" && (
+          <button
+            className="btn sm"
+            data-testid={`provider-agy-login-${name}`}
+            disabled={agyBusy || busy}
+            onClick={doAgyLogin}
+            title="在浏览器里用 Google 账号完成一次 agy 登录授权，完成后自动刷新登录状态"
+          >
+            {agyBusy ? "等待浏览器授权…" : "登录 agy"}
+          </button>
+        )}
         <button className="btn primary sm" data-testid={`provider-save-${name}`} disabled={(!dirty && isDefault) || busy} onClick={save}>
           {isDefault ? "保存" : "保存并设为全局使用"}
         </button>

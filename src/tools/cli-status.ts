@@ -180,6 +180,11 @@ async function loggedIn(kind: string, spec: CliSpec): Promise<boolean> {
   try {
     if (kind === "lark") return (await larkStatus(spec)).authenticated;
     if (kind === "dws") return (await dwsStatus(spec)).authenticated;
+    // agy：`agy login --status` 退出码 0 = 已登录（和 cli-check 的 checkAgyLogin 同一判定）
+    if (kind === "agy") {
+      const r = await runCli(spec, ["login", "--status"], 15_000);
+      return !r.spawnError && r.code === 0;
+    }
     const a = await runCli(spec, ["auth", "status"], 15_000);
     return !!(json(a.out) ?? json(a.err))?.authenticated;
   } catch {
@@ -274,11 +279,36 @@ async function dwsLogin(spec: CliSpec, hooks: LoginHooks): Promise<LoginResult> 
   return finishLogin("dws", spec, p);
 }
 
+/** agy 登录：`agy login` 自己开浏览器并在 stdout 打印授权链接、阻塞等回调；这里流式抓链接交给界面（主进程再用系统浏览器打开一次也无妨），结束以 login --status 判定 */
+async function agyLogin(spec: CliSpec, hooks: LoginHooks): Promise<LoginResult> {
+  let opened = false;
+  const p = await streamCli(
+    spec,
+    ["login"],
+    t => {
+      if (!opened) {
+        const u = urlsIn(t).find(x => /accounts\.google\.com/.test(x));
+        if (u) {
+          opened = true;
+          hooks.onUrl(u);
+          hooks.onStep?.("请在浏览器里用 Google 账号完成授权…");
+        }
+      }
+    },
+    LOGIN_TIMEOUT,
+  );
+  if (p.spawnError) return { ok: false, message: `无法运行 ${spec.bin}（${p.spawnError}）` };
+  // 判定以 login --status 为准，不单看退出码：真实 agy 万一以 0 退出却没登录成，也不会误报成功
+  if (await loggedIn("agy", spec)) return { ok: true, message: "登录成功" };
+  return { ok: false, message: `登录未完成：${explainFailure(p.out) || "已取消或超时"}` };
+}
+
 /** 一键登录：发起官方设备授权 / OAuth 流程，拿到链接交给调用方打开，等用户授权完成。阻塞时间取决于用户（最长 10 分钟） */
 export function loginCli(kind: string, spec: CliSpec, hooks: LoginHooks, opts?: { meegleHost?: string }): Promise<LoginResult> {
   if (kind === "lark") return larkLogin(spec, hooks);
   if (kind === "meegle") return meegleLogin(spec, hooks, opts?.meegleHost);
   if (kind === "dws") return dwsLogin(spec, hooks);
+  if (kind === "agy") return agyLogin(spec, hooks);
   return Promise.resolve({ ok: false, message: `未知集成：${kind}` });
 }
 
