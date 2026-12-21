@@ -1,5 +1,6 @@
 // 从 build/icon.svg 渲出 build/icon.png（512）与 build/icon-256.png，再打 Windows ico。
-// 用法：npm i sharp --no-save && node scripts/render-icon.mjs
+// 用法：npm i sharp --no-save --include=dev && node scripts/render-icon.mjs
+// 注意：本机 shell 若带 NODE_ENV=production，npm 会省略 devDependencies 并把整棵开发依赖树裁掉，必须带 --include=dev。
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -15,7 +16,7 @@ let sharp;
 try {
   sharp = (await import("sharp")).default;
 } catch {
-  console.error("需要 sharp：先执行 npm i sharp --no-save");
+  console.error("需要 sharp：先执行 npm i sharp --no-save --include=dev");
   process.exit(1);
 }
 

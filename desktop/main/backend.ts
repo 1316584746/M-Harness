@@ -377,7 +377,7 @@ export class Backend {
           if (cmd && !commandExists(cmd, this.home)) problem = `找不到命令 ${cmd}（请先安装，或在设置里填绝对路径）`;
         } else if (pc?.type === "google" || pc?.type === "google-antigravity") {
           const cmd = (pc.command ?? "").trim() || (pc.type === "google" ? DEFAULT_GEMINI_ACP_COMMAND : DEFAULT_ANTIGRAVITY_ACP_COMMAND);
-          if (!commandExists(cmd, this.home)) problem = `找不到命令 ${cmd}（请先安装 CLI 并保证在 PATH 中，或填绝对路径）`;
+          if (!commandExists(cmd, this.home)) problem = `找不到命令 ${cmd}（请先安装 CLI，或填绝对路径）`;
         }
       }
       return { name, desc: this.rt.registry.describe(name), kind, ...(this.config.providers[name] ? { type: this.config.providers[name]!.type } : {}), model: this.rt.registry.modelOf(name), problem };

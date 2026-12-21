@@ -61,6 +61,17 @@ export class DefectWatcher {
     return (this.inflight ??= this.doRefresh().finally(() => (this.inflight = undefined)));
   }
 
+  /**
+   * 强制重取：已有一轮在飞时等它结束，再按当前配置重新取。
+   * 定时拉取维持 refresh() 的合并去重即可；但用户手动刷新（或刚改完项目管理集成）时若在飞的是切换前的配置，
+   * 直接返回那轮结果会让入口长时间停在旧来源（下一次定时拉取前都不更新）——2026-12-18 烟测实测撞上。
+   */
+  forceRefresh(): Promise<DefectsResult> {
+    if (!this.inflight) return this.refresh();
+    const run = () => this.forceRefresh();
+    return this.inflight.then(run, run);
+  }
+
   private async doRefresh(): Promise<DefectsResult> {
     let r: DefectsResult;
     try {

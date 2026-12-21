@@ -296,6 +296,26 @@ describe("缺陷：监视器", () => {
     await Promise.all([w.refresh(), w.refresh(), w.refresh()]);
     expect(n).toBe(1);
   });
+  it("强制刷新：在飞时等完按新配置重取，不拿旧来源的结果顶数", async () => {
+    let source: DefectsResult["source"] = "feishu";
+    let release!: () => void;
+    const gate = new Promise<void>(r => (release = r));
+    let calls = 0;
+    const w = new DefectWatcher(file(), async () => {
+      calls++;
+      const s = source; // 取数开始时读配置（真实 fetcher 也是开头读 defectSource）
+      if (calls === 1) await gate;
+      return { ...res([]), source: s };
+    });
+    const first = w.refresh();
+    source = "dingtalk"; // 在飞途中配置已切换来源（如刚关掉飞书项目集成）
+    const forced = w.forceRefresh();
+    release();
+    const [r1, r2] = await Promise.all([first, forced]);
+    expect(r1.source).toBe("feishu");
+    expect(r2.source).toBe("dingtalk");
+    expect(calls).toBe(2);
+  });
   it("按 key 找缺陷", async () => {
     const w = new DefectWatcher(file(), async () => res([mk("5")]));
     await w.refresh();

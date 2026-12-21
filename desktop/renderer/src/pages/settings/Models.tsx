@@ -475,8 +475,8 @@ export function ProviderCard({
           label="CLI 命令"
           hint={
             type === "google-antigravity"
-              ? "留空默认 agy（ACP 读本机工作区），不在 PATH 时才填绝对路径。登录：终端运行 agy login，浏览器里用 Google 账号授权一次"
-              : "留空默认 gemini（ACP 读本机工作区），不在 PATH 时才填绝对路径。登录：终端运行 gemini，选 Login with Google 登录一次"
+              ? "留空默认 agy（ACP 读本机工作区），常见安装位置会自动查找（不用改 PATH），找不到时才填绝对路径。登录：终端运行 agy login，浏览器里用 Google 账号授权一次"
+              : "留空默认 gemini（ACP 读本机工作区），常见安装位置会自动查找（不用改 PATH），找不到时才填绝对路径。登录：终端运行 gemini，选 Login with Google 登录一次"
           }
         >
           <input
@@ -579,7 +579,7 @@ export function ProviderCard({
           <Field
             label="命令"
             required={!d.preset}
-            hint={d.preset ? `留空使用预设命令 ${PRESET_COMMAND[d.preset] ?? d.preset}；填了则覆盖（不在 PATH 时填绝对路径）` : "没选预设时必填：可执行文件名或绝对路径"}
+            hint={d.preset ? `留空使用预设命令 ${PRESET_COMMAND[d.preset] ?? d.preset}；填了则覆盖（找不到时才填绝对路径（常见安装位置会自动查找））` : "没选预设时必填：可执行文件名或绝对路径"}
           >
             <input className={req.cls("command", "input mono")} data-req="command" value={d.command} placeholder={d.preset ? PRESET_COMMAND[d.preset] ?? d.preset : "如 codex"} onChange={e => set("command", e.target.value)} />
           </Field>
@@ -767,8 +767,8 @@ export function AddProvider({
           label="CLI 命令"
           hint={
             type === "google-antigravity"
-              ? "留空默认 agy，不在 PATH 时才填绝对路径。登录：终端运行 agy login 浏览器授权一次"
-              : "留空默认 gemini，不在 PATH 时才填绝对路径。登录：运行 gemini 选 Login with Google 一次"
+              ? "留空默认 agy，常见安装位置会自动查找（不用改 PATH），找不到时才填绝对路径。登录：终端运行 agy login 浏览器授权一次"
+              : "留空默认 gemini，常见安装位置会自动查找（不用改 PATH），找不到时才填绝对路径。登录：运行 gemini 选 Login with Google 一次"
           }
         >
           <input

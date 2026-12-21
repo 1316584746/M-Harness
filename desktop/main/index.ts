@@ -243,7 +243,7 @@ function registerIpc() {
   ipcMain.handle("automation:run", (_e, id: string) => backend.automation.runNow(String(id)));
   ipcMain.handle("automation:abort", (_e, id: string) => backend.automation.abort(String(id)));
   ipcMain.handle("defects:get", () => backend.defectsGet());
-  ipcMain.handle("defects:refresh", () => backend.defects.refresh());
+  ipcMain.handle("defects:refresh", () => backend.defects.forceRefresh());
   ipcMain.handle("defects:seen", () => void backend.defects.markSeen());
   ipcMain.handle("defects:transitions", (_e, key: string) => backend.defectTransitions(String(key)));
   ipcMain.handle("defects:transition", (_e, key: string, tid: string) => backend.defectTransition(String(key), String(tid)));

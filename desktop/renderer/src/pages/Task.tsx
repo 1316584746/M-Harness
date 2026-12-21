@@ -151,7 +151,6 @@ export function TaskPage({
   tasks,
   onBack,
   onChanged,
-  onRemove,
 }: {
   state: AppState;
   task: Task;
@@ -160,7 +159,6 @@ export function TaskPage({
   tasks: TaskStore;
   onBack: () => void;
   onChanged: () => void;
-  onRemove: (id: string) => void;
 }) {
   const session = chat.sessions.find(s => s.id === task.sessionId) ?? null;
   const turns = session?.turns ?? [];
@@ -845,9 +843,6 @@ export function TaskPage({
   useStickBottom(flow, { follow: [last?.events.length, last?.status, chat.asks.length, approvals.list.length], force: `${task.id}|${turns.length}` });
   const atBottom = useAtBottom(flow, [last?.events.length, last?.status, turns.length]);
 
-  const [confirmDrop, setConfirmDrop] = useState(false);
-  useEffect(() => setConfirmDrop(false), [task.id]);
-
   const view = useMemo(() => (cur?.ai ? buildRunView(cur.ai.events, cur.ai.times?.length === cur.ai.events.length ? cur.ai.times : undefined) : null), [cur?.ai?.events, cur?.ai?.times]);
   // 追问 / 重跑还在跑或失败时，左边继续显示上一次成功的产物，避免整栏空白
   const shown = useMemo(() => productDisplayRound(cur, rounds), [cur, rounds]);
@@ -989,17 +984,7 @@ export function TaskPage({
         </span>
         <span className="chip">{SOURCE_TEXT[task.source]}</span>
         <span className="spacer" />
-        {/* 页眉只留「放弃」：挂起/恢复在侧边栏任务条目上也有；完成/重新打开已做成流程条末尾的终点节点（点「任务完成」）。
-            放弃留在这里是因为它有两步确认（放弃→确认放弃），侧边栏那个 × 是点一下直接删、没有确认。 */}
-        {confirmDrop ? (
-          <button className="btn sm danger" data-testid="task-drop-confirm" onClick={() => onRemove(task.id)} onBlur={() => setConfirmDrop(false)} autoFocus>
-            确认放弃
-          </button>
-        ) : (
-          <button className="btn sm" data-testid="task-drop" onClick={() => setConfirmDrop(true)}>
-            <Icon name="trash" size={14} /> 放弃
-          </button>
-        )}
+        {/* 页眉不再放动作按钮：挂起/恢复在侧边栏任务条目上，完成/重新打开是流程条末尾的「任务完成」终点节点，删除任务用侧边栏条目上的删除按钮 */}
       </header>
 
       <StepFlow

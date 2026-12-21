@@ -1,6 +1,6 @@
 import { spawn, type ChildProcessWithoutNullStreams } from "node:child_process";
 import type { ProgressKind } from "../core/types";
-import { CLI_NOT_FOUND_RE, decodeCliText } from "./cli-check";
+import { CLI_NOT_FOUND_RE, decodeCliText, resolveCommand } from "./cli-check";
 
 /** ACP JSON-RPC 消息（一行一条，禁止内嵌换行） */
 type JsonRpcMsg = {
@@ -52,15 +52,17 @@ export class AcpClient {
     const isWin = process.platform === "win32";
     const spawnFn = this.opts.spawnFn ?? spawn;
     const env = { ...process.env, ...this.opts.env };
+    // 不在 PATH 但装在常见目录（如 agy 官方安装位置）时自动定位，用户不用改 PATH 或填绝对路径
+    const command = resolveCommand(this.opts.command);
     this.child = isWin
-      ? (spawnFn([this.opts.command, ...this.opts.args].map(quoteWin).join(" "), {
+      ? (spawnFn([command, ...this.opts.args].map(quoteWin).join(" "), {
           cwd: this.opts.cwd,
           shell: true,
           windowsHide: true,
           env,
           stdio: ["pipe", "pipe", "pipe"],
         }) as ChildProcessWithoutNullStreams)
-      : (spawnFn(this.opts.command, this.opts.args, {
+      : (spawnFn(command, this.opts.args, {
           cwd: this.opts.cwd,
           env,
           stdio: ["pipe", "pipe", "pipe"],
@@ -76,12 +78,12 @@ export class AcpClient {
       this.stderrBytes += b.length;
       while (this.stderrBytes > 65_536 && this.stderrChunks.length > 1) this.stderrBytes -= this.stderrChunks.shift()!.length;
     });
-    this.child.on("error", e => this.failAll(new Error(`无法启动 ${this.opts.command}：${e.message}（是否已安装并在 PATH 中？）`)));
+    this.child.on("error", e => this.failAll(new Error(`无法启动 ${this.opts.command}：${e.message}（请先安装该命令，或在设置里填绝对路径）`)));
     this.child.on("close", code => {
       this.closed = true;
       const tip = decodeCliText(Buffer.concat(this.stderrChunks)).trim().slice(-400);
       if (CLI_NOT_FOUND_RE.test(tip)) {
-        this.failAll(new Error(`找不到命令 ${this.opts.command}（请先安装并保证在 PATH 中，或在设置里填绝对路径）`));
+        this.failAll(new Error(`找不到命令 ${this.opts.command}（请先安装该命令，或在设置里填绝对路径）`));
         return;
       }
       this.failAll(new Error(`${this.opts.command} 已退出（码 ${code ?? "?"}）${tip ? "：" + tip : ""}`));

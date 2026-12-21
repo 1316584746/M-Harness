@@ -319,6 +319,9 @@ try {
   const cell = d => `document.querySelector('.cal-cell[data-date="2026-10-${d}"]')`;
   const hover = (d, on = true) => ev(`${cell(d)}.dispatchEvent(new MouseEvent('${on ? "mouseover" : "mouseout"}', { bubbles: true, relatedTarget: null }))`);
   ok("节日显示在日历格子里，放假标「休」、补班标「班」", await ev(`${cell("01")}.querySelector('.cal-lunar').innerText === '国庆节' && ${cell("01")}.querySelector('.cal-badge.off')?.innerText === '休' && ${cell("10")}.querySelector('.cal-badge.work')?.innerText === '班' && !${cell("20")}.querySelector('.cal-badge')`));
+  // 前面的合成鼠标事件可能把虚拟光标留在了日历格子上（卡片会因此先出现）：先移开并等消失再断言
+  await cdp("Input.dispatchMouseEvent", { type: "mouseMoved", x: 5, y: 5 });
+  await until(`!document.querySelector('[data-testid="day-card"]')`, 5000).catch(() => {});
   ok("没停留时没有黄历卡片", await ev(`!document.querySelector('[data-testid="day-card"]')`));
   await hover("01");
   await until(`document.querySelector('[data-testid="day-card"]')`);
@@ -360,18 +363,19 @@ try {
     await cdp("Input.dispatchMouseEvent", { type: "mouseReleased", x: toX, y: r.y, button: "left", clickCount: 1 });
   };
   ok("侧边栏默认 260 宽", Math.abs((await navW()) - 260) < 2);
-  await dragNav(340);
-  await sleep(800);
+  // 拖动事件偶发丢失（机器忙时合成鼠标事件可能被吞）：没到期望宽度就重新拖，最多 3 次
+  const dragTo = async (x, expectW, tol = 3) => {
+    for (let i = 0; i < 3; i++) {
+      await dragNav(x);
+      await sleep(800);
+      if (Math.abs((await navW()) - expectW) < tol) return;
+    }
+  };
+  await dragTo(340, 340);
   ok("拖动后侧边栏变宽并记住", Math.abs((await navW()) - 340) < 3 && (await ev(`localStorage.getItem('harness.nav.w')`)) === "340");
-  await dragNav(20);
-  await sleep(800);
+  await dragTo(20, 180, 2);
   ok("宽度有下限", Math.abs((await navW()) - 180) < 2);
-  await dragNav(900);
-  await sleep(800);
-  if (Math.abs((await navW()) - 480) >= 2) {
-    await dragNav(900);
-    await sleep(800);
-  }
+  await dragTo(900, 480, 2);
   ok("宽度有上限（拖到900实际 " + Math.round(await navW()) + "）", Math.abs((await navW()) - 480) < 2);
   await ev(`document.querySelector('[data-testid="nav-resizer"]').dispatchEvent(new MouseEvent('dblclick', { bubbles: true }))`);
   await sleep(900);
@@ -1291,8 +1295,8 @@ else { console.error("unknown"); process.exit(2); }`,
   await ev(`document.querySelector('[data-testid="task-item"]').click()`);
   await until(`document.querySelector('[data-testid="task-page"]') && !document.querySelector('[data-testid="task-page"]').closest('[hidden]')`);
   ok("点任务进入任务详情：标题是需求名、状态待确认", await ev(`document.querySelector('[data-testid="task-title"]').innerText === '飞书排期A' && document.querySelector('[data-testid="task-phase"]').innerText.includes('待确认') && document.querySelector('[data-testid="task-item"]').classList.contains('active')`));
-  ok("详情有 基本信息 / 上下文看板 / MCP / 改动 / 任务文件夹 / 关联仓库 / 事件流 / 输入框", await ev(`['task-info-btn','task-ctx-board-btn','task-mcp-btn','task-diff','task-folder','task-repo-add','task-flow','task-composer','task-back','task-drop'].every(i => !!document.querySelector('[data-testid="' + i + '"]'))`));
-  ok("页眉没有挂起/完成按钮了，完成是流程条末尾的终点节点且排在最后一步之后", await ev(`(() => { const steps = document.querySelectorAll('[data-testid="sf-step"]'); const last = steps[steps.length - 1]; return !!last && last.hasAttribute('data-terminal') && last.innerText.includes('任务完成') && !document.querySelector('[data-testid="task-done"]') && steps.length > 1; })()`));
+  ok("详情有 基本信息 / 上下文看板 / MCP / 改动 / 任务文件夹 / 关联仓库 / 事件流 / 输入框", await ev(`['task-info-btn','task-ctx-board-btn','task-mcp-btn','task-diff','task-folder','task-repo-add','task-flow','task-composer','task-back'].every(i => !!document.querySelector('[data-testid="' + i + '"]'))`));
+  ok("页眉没有挂起/完成/放弃按钮了，完成是流程条末尾的终点节点且排在最后一步之后", await ev(`(() => { const steps = document.querySelectorAll('[data-testid="sf-step"]'); const last = steps[steps.length - 1]; return !!last && last.hasAttribute('data-terminal') && last.innerText.includes('任务完成') && !document.querySelector('[data-testid="task-done"]') && !document.querySelector('[data-testid="task-drop"]') && steps.length > 1; })()`));
   ok("输入框里预填了让 AI 读取这个需求的提示词", await ev(`(() => { const v = document.querySelector('[data-testid="task-input"]').value; return v.includes('飞书排期A') && v.includes('feishu_project_read'); })()`));
   // 右侧事件流栏：宽度可拖动；输入框里的模型选择 / 文件 / 发送按钮无论栏多窄都完整显示
   const flowInfo = `(() => { const a = document.querySelector('.task-flow').getBoundingClientRect(); const s = document.querySelector('[data-testid="task-send"]').getBoundingClientRect(); const f = document.querySelector('[data-testid="task-composer"] .icon-btn').getBoundingClientRect(); return { w: Math.round(a.width), ok: s.width > 0 && s.left >= a.left && s.right <= a.right + 0.5 && f.left >= a.left }; })()`;
@@ -1500,10 +1504,10 @@ else { console.error("unknown"); process.exit(2); }`,
   await ev(`document.querySelector('[data-testid="sf-step"][data-terminal]').click()`);
   await until(`document.querySelectorAll('[data-testid="task-item"]').length === 1`);
   ok("可以重新打开任务", true);
-  await ev(click("task-drop"));
-  await ev(click("task-drop-confirm"));
+  // 页眉已无「放弃」按钮（2026-12-18 删）：删任务走侧边栏条目上的删除按钮，点一下直接删
+  await ev(`document.querySelector('[data-testid="task-item"] .session-act.danger').click()`);
   await until(`document.querySelectorAll('[data-testid="task-item"]').length === 0 && !document.querySelector('[data-testid="task-done-head"]')`);
-  ok("放弃任务后侧边栏里没有了，回到工作台", await ev(`!document.querySelector('[data-testid="workbench"]').closest('[hidden]')`));
+  ok("侧边栏删除任务后侧边栏里没有了，回到工作台", await ev(`!document.querySelector('[data-testid="workbench"]').closest('[hidden]')`));
   spawnSync("git", ["checkout", "--", "README.md"], { cwd: demoRepo });
   await shot("0f-workbench-schedule");
   const range0 = await ev(`document.querySelector('[data-testid="wb-range"]').innerText`);

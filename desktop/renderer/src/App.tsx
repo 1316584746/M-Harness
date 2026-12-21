@@ -851,7 +851,7 @@ function Shell({ state, refresh }: { state: AppState; refresh: () => void }) {
           {tab === "plugins" && <Plugins state={state} onChanged={refresh} onOpenSettings={() => (setSettingsSec("skills"), setTab("settings"))} />}
           {curTask && (
             <div className="page-host" hidden={tab !== "task"}>
-              <TaskPage key={curTask.id} state={state} task={curTask} chat={taskChat} tasks={tasks} onChanged={refresh} onBack={() => setTab("workbench")} onRemove={removeTask} />
+              <TaskPage key={curTask.id} state={state} task={curTask} chat={taskChat} tasks={tasks} onChanged={refresh} onBack={() => setTab("workbench")} />
             </div>
           )}
           <div className="page-host" hidden={tab !== "chat"}>

@@ -1,6 +1,8 @@
+import fs from "node:fs";
+import os from "node:os";
 import path from "node:path";
 import { describe, expect, it } from "vitest";
-import { checkCliCommand, commandExists, decodeCliOutput, decodeCliText } from "../src/models/cli-check";
+import { checkCliCommand, commandExists, decodeCliOutput, decodeCliText, resolveCommand } from "../src/models/cli-check";
 
 describe("decodeCliOutput：CLI 检测输出解码", () => {
   it("UTF-8 输出原样取第一行", () => {
@@ -49,5 +51,43 @@ describe("decodeCliOutput：CLI 检测输出解码", () => {
     expect(commandExists("mh-definitely-not-a-real-command-xyz")).toBe(false);
     expect(commandExists("")).toBe(false);
     expect(commandExists("  ")).toBe(false);
+  });
+});
+
+describe("resolveCommand：装好不在 PATH 也能找到（官方安装脚本不改 PATH 的兜底）", () => {
+  it("PATH 里没有、但在常见安装目录（agy 官方目录 / ~/.local/bin）的命令算存在并解析为绝对路径", () => {
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), "mh-knownbin-"));
+    const isWin = process.platform === "win32";
+    const exeName = isWin ? "agy.exe" : "agy";
+    const agyFile = path.join(root, "agy", "bin", exeName);
+    const localFile = path.join(root, ".local", "bin", exeName);
+    fs.mkdirSync(path.dirname(agyFile), { recursive: true });
+    fs.mkdirSync(path.dirname(localFile), { recursive: true });
+    fs.writeFileSync(agyFile, "");
+    fs.writeFileSync(localFile, "");
+    const saved: Record<string, string | undefined> = {
+      PATH: process.env.PATH,
+      LOCALAPPDATA: process.env.LOCALAPPDATA,
+      APPDATA: process.env.APPDATA,
+      HOME: process.env.HOME,
+      USERPROFILE: process.env.USERPROFILE,
+    };
+    process.env.PATH = "";
+    process.env.LOCALAPPDATA = root;
+    process.env.APPDATA = path.join(root, "appdata");
+    process.env.HOME = root;
+    process.env.USERPROFILE = root;
+    try {
+      expect(commandExists("agy")).toBe(true);
+      expect(resolveCommand("agy")).toBe(isWin ? agyFile : localFile);
+      expect(resolveCommand("mh-definitely-not-a-real-command-xyz")).toBe("mh-definitely-not-a-real-command-xyz");
+      expect(resolveCommand(agyFile)).toBe(agyFile);
+    } finally {
+      for (const [k, v] of Object.entries(saved)) {
+        if (v === undefined) delete process.env[k];
+        else process.env[k] = v;
+      }
+      fs.rmSync(root, { recursive: true, force: true });
+    }
   });
 });

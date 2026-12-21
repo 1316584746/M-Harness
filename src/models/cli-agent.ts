@@ -2,7 +2,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { spawn } from "node:child_process";
 import type { AgentBackend } from "../core/types";
-import { CLI_NOT_FOUND_RE, decodeCliText } from "./cli-check";
+import { CLI_NOT_FOUND_RE, decodeCliText, resolveCommand } from "./cli-check";
 
 export interface CliAgentOptions {
   id: string;
@@ -50,9 +50,11 @@ export function cliAgent(o: CliAgentOptions): AgentBackend {
       }
 
       return new Promise((resolve, reject) => {
+        // 不在 PATH 但装在常见安装目录（如 agy）时自动定位；错误文案仍用原命令名
+        const command = resolveCommand(o.command);
         const child = isWin
-          ? spawn([o.command, ...args].map(quoteWin).join(" "), { cwd, shell: true, windowsHide: true, env: { ...process.env, ...o.env } })
-          : spawn(o.command, args, { cwd, env: { ...process.env, ...o.env } });
+          ? spawn([command, ...args].map(quoteWin).join(" "), { cwd, shell: true, windowsHide: true, env: { ...process.env, ...o.env } })
+          : spawn(command, args, { cwd, env: { ...process.env, ...o.env } });
 
         let out = "";
         const errChunks: Buffer[] = [];
@@ -94,7 +96,7 @@ export function cliAgent(o: CliAgentOptions): AgentBackend {
 
         child.on("error", e => {
           clearTimeout(timer);
-          reject(new Error(`无法启动 ${o.command}：${e.message}（是否已安装并在 PATH 中？）`));
+          reject(new Error(`无法启动 ${o.command}：${e.message}（请先安装该命令，或在设置里填绝对路径）`));
         });
         child.on("close", code => {
           clearTimeout(timer);
@@ -111,7 +113,7 @@ export function cliAgent(o: CliAgentOptions): AgentBackend {
           if (signal.aborted) return reject(new Error("已中断"));
           if (code !== 0) {
             const detail = decodeCliText(Buffer.concat(errChunks)).trim() || out.trim();
-            if (CLI_NOT_FOUND_RE.test(detail)) return reject(new Error(`找不到命令 ${o.command}（请先安装并保证在 PATH 中，或填绝对路径）`));
+            if (CLI_NOT_FOUND_RE.test(detail)) return reject(new Error(`找不到命令 ${o.command}（请先安装该命令，或填绝对路径）`));
             return reject(new Error(`${o.command} 退出码 ${code}：${detail.slice(-500)}`));
           }
           resolve({ text: out.trim() });

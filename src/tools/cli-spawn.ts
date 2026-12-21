@@ -2,7 +2,7 @@ import { spawn, type ChildProcessWithoutNullStreams, type SpawnOptions } from "n
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { decodeCliText } from "../models/cli-check";
+import { decodeCliText, knownBinDirs } from "../models/cli-check";
 
 /**
  * 启动官方 CLI（lark-cli / meegle / dws）的统一入口。解决三个桌面端常见问题：
@@ -55,8 +55,10 @@ export function extraBinDirs(): string[] {
   if (WIN) {
     if (process.env.APPDATA) d.push(path.join(process.env.APPDATA, "npm"));
   } else {
-    d.push(path.join(os.homedir(), ".npm-global", "bin"), path.join(os.homedir(), ".local", "bin"), "/usr/local/bin", "/opt/homebrew/bin");
+    d.push(path.join(os.homedir(), ".npm-global", "bin"), "/usr/local/bin");
   }
+  // 不在 PATH 的官方安装位置（如 agy 的 %LOCALAPPDATA%\agy\bin、~/.local/bin）：与模型命令解析共用同一份目录清单
+  d.push(...knownBinDirs());
   const b = bundledCliDir();
   if (b) d.push(b); // 随包版本永远排最后：用户自己装的 / 用 npm 升级过的优先
   return d;

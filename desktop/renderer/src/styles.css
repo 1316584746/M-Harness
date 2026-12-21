@@ -6,7 +6,8 @@
 
   /* 白昼暖色：米白底 + 暖灰边框/文字；主色用低饱和钢蓝、语义色偏暖土，避免高饱和冷色硬凸在暖底上 */
   --bg: #f3ecdd;
-  --surface: #fffdf8;
+  /* 卡片/弹窗面：比底色略浅的同家族暖米色，不要近纯白——纯白块浮在暖底上会显得没统一（2026-12-18 用户反馈） */
+  --surface: #f8f1de;
   --surface-2: #f1eadd;
   --surface-3: #e7dcc6;
   /* 浅色下与 --bg 同色：标题栏/侧边栏/状态栏与内容区合成同一个暖色平面，只靠边框线分隔，两块近似米色叠在一起只会发脏 */
@@ -7909,7 +7910,8 @@ h3 {
 /* 数据表格 */
 .dg { flex: 1; min-height: 0; display: flex; flex-direction: column; min-width: 0; }
 .dg-scroll { flex: 1; min-height: 0; overflow: auto; position: relative; }
-.dg { --dg-odd: #ffffff; --dg-even: #f6f7f9; --dg-head: #f3f4f6; --dg-hover: #edf2fb; --dg-line: #e5e7eb; --dg-line-h: #d5d8de; }
+/* 数据库表格色板跟随主题令牌（原来是一套冷灰蓝灰，与暖色浅色主题不搭，2026-12-18 统一） */
+.dg { --dg-odd: var(--surface); --dg-even: var(--surface-2); --dg-head: var(--surface-3); --dg-hover: var(--accent-soft); --dg-line: var(--border); --dg-line-h: var(--border-strong); }
 [data-theme="dark"] .dg { --dg-odd: #121212; --dg-even: #1b1b1b; --dg-head: #1f1f1f; --dg-hover: #28303d; --dg-line: #262626; --dg-line-h: #343434; }
 .dg-table { border-collapse: separate; border-spacing: 0; table-layout: fixed; font-size: 13px; }
 .dg-table th { position: sticky; top: 0; z-index: 2; background: var(--dg-head); text-align: left; font-weight: 600; padding: 6px 12px 7px; border-bottom: 1px solid var(--dg-line-h); border-right: 1px solid var(--dg-line-h); overflow: hidden; white-space: nowrap; user-select: none; vertical-align: top; }
