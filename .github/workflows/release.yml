@@ -24,6 +24,8 @@ jobs:
             name: mac
           - os: ubuntu-latest
             name: linux
+    # macOS arm64 构建机经常排不上队。排不上时这一格失败，但不取消 Windows / Linux 已经打好的包。
+    continue-on-error: ${{ matrix.name == 'mac' }}
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
