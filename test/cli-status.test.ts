@@ -33,7 +33,8 @@ else if (mode === "agy" && a === "login") {
   console.log("Opening your browser to sign in with Google...\\n  https://accounts.google.com/o/oauth2/auth?client_id=x&redirect_uri=http%3A%2F%2F127.0.0.1%3A1%2Fcb\\nWaiting for sign-in to complete...");
   if (process.env.FAKE_AGY_IN) console.log("Sign-in complete");
   else if (process.env.FAKE_AGY_LIE) console.log("done"); // 假成功：退出码 0 但 --status 仍未登录
-  else { console.error("Your current account is not eligible for Antigravity, because it is not currently available in your location."); process.exit(1); }
+  else if (process.env.FAKE_AGY_LONG) { console.error("You don't have access to the internal Antigravity plan. Verify your account to continue. Alternatively, select another available plan, or try signing in with a different personal Google account. (https://accounts.google.com/o/oauth2/auth?client_id=x&code_challenge=abcdefghijklmnopqrstuvwxyz0123456789ABCDEFGHIJ&continue=https://example.com/auth_success)"); process.exit(1); }
+  else { console.error("Your current account is not eligible for Antigravity, because it is not currently available in your location."); console.error("  https://accounts.google.com/o/oauth2/auth?client_id=x&code_challenge=abcdefghijklmnopqrstuvwxyz0123456789ABCDEFGHIJ&continue=https://developers.google.com/gemini-code-assist/auth/auth_success_gemini&sarp=1&scc=1&flowName=GlifWebSignIn&authuser=0"); process.exit(1); }
 }
 else if (mode === "agy" && a === "login --status") { if (process.env.FAKE_AGY_IN) console.log("signed in"); else { console.error("Error: not signed in; run 'agy.exe login' to sign in"); process.exit(1); } }
 else if (mode === "fail" && a.startsWith("auth login")) { console.error("denied"); process.exit(1); }
@@ -174,6 +175,27 @@ describe("一键登录", () => {
     expect(r.ok).toBe(false);
     expect(urls[0]).toContain("accounts.google.com");
     expect(r.message).toContain("not eligible");
+    // 真实 agy 失败时末尾还会打一遍授权长链接：报错里不能只剩链接参数尾巴这种乱码
+    expect(r.message).not.toContain("continue=");
+    expect(r.message).not.toContain("accounts.google.com");
+    expect(r.message).not.toMatch(/[?&][^\s]*=/);
+  });
+
+  it("agy：长报错不切单词、末尾不留删链接留下的孤立括号", async () => {
+    process.env.FAKE_MODE = "agy";
+    delete process.env.FAKE_AGY_IN;
+    process.env.FAKE_AGY_LONG = "1";
+    try {
+      const r = await loginCli("agy", spec(), collect().hooks);
+      expect(r.ok).toBe(false);
+      // 整句应完整保留：旧的 160 字硬截会把开头切成 "al Antigravity …"、末尾剩一个 "("
+      expect(r.message).toContain("You don't have access to the internal Antigravity plan.");
+      expect(r.message).not.toContain(". (");
+      expect(r.message.endsWith("(")).toBe(false);
+      expect(r.message).not.toContain("accounts.google.com");
+    } finally {
+      delete process.env.FAKE_AGY_LONG;
+    }
   });
 
   it("授权失败 / 没装 CLI / 未知类型：给出原因而不是抛错", async () => {
@@ -184,11 +206,6 @@ describe("一键登录", () => {
     const none = await loginCli("lark", { bin: "definitely-not-a-real-cli-xyz" }, collect().hooks);
     expect(none.ok).toBe(false);
     expect((await loginCli("nope", spec(), collect().hooks)).message).toContain("未知");
-    // gemini 没有可脚本化的登录命令：直调 loginCli 只给人话指引（桌面端走拉终端按钮），不能误报未知集成
-    const gem = await loginCli("gemini", spec(), collect().hooks);
-    expect(gem.ok).toBe(false);
-    expect(gem.message).toContain("Login with Google");
-    expect(gem.message).toContain("API Key");
   });
 });
 

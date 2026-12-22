@@ -42,11 +42,9 @@ describe("buildProvider 按类型声明 caps", () => {
       expect(c.imagesInline).toBe(true);
     }
   });
-  it("Google / Antigravity（ACP）：可续接，但不接 hostTools/ask/图片内联", () => {
-    for (const t of ["google", "google-antigravity"] as const) {
-      const c = providerCaps(buildProvider("g", { type: t } as any));
-      expect(c).toEqual({ driven: false, hostTools: false, ask: false, imagesInline: false, resume: true });
-    }
+  it("Antigravity（ACP）：可续接，但不接 hostTools/ask/图片内联", () => {
+    const c = providerCaps(buildProvider("g", { type: "google-antigravity" } as any));
+    expect(c).toEqual({ driven: false, hostTools: false, ask: false, imagesInline: false, resume: true });
   });
   it("CLI：全关（纯 prompt 新进程）", () => {
     const c = providerCaps(buildProvider("c", { type: "cli", command: "codex" } as any));

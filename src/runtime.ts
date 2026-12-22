@@ -362,6 +362,7 @@ export class Runtime {
       maxSteps: req.maxSteps ?? this.config.limits.maxSteps,
       timeoutMs,
       stallMs: this.config.limits.stallSec * 1000,
+      retryDelaysMs: this.config.limits.retryDelaysMs,
       guard,
       approve,
       // 提问通道按声明转发：接不住 ask 的外部后端不给（给了也只会被忽略，但提示文案已按 caps 收口，这里保持一致）

@@ -6,7 +6,7 @@ import { ApprovalInline } from "../components/ApprovalModal";
 import { useApprovals } from "../lib/approvals";
 import { Icon } from "../components/Icon";
 import { Markdown } from "../components/Markdown";
-import { repairFlatMarkdown } from "../lib/flatMarkdown";
+import { tidyReply } from "../lib/flatMarkdown";
 import { QueuedList } from "../components/QueuedList";
 import { ModelPicker } from "../components/ModelPicker";
 import { ProviderPicker } from "../components/ProviderPicker";
@@ -22,7 +22,7 @@ import { type PasteRef, usePasteText } from "../lib/pasteText";
 import { RunFailure } from "../components/RunLive";
 import { isRunning, type ChatStore, type Turn } from "../lib/chatStore";
 import { buildRunView, fmtMs, fmtTokens } from "../lib/steps";
-import { FlowTranscript, ProcessSteps } from "../components/FlowRun";
+import { FlowLive, FlowTranscript, ProcessSteps } from "../components/FlowRun";
 import { ConvoAi, ConvoUser } from "../components/Convo";
 import { useAtBottom, useStickBottom } from "../lib/useStickBottom";
 import { JumpToBottom, TurnRail } from "../components/TurnRail";
@@ -429,20 +429,16 @@ export const AssistantMsg = memo(function AssistantMsg({ t, onRunSql, onRetry }:
           <>
             <FlowTranscript events={t.events} times={times} startedAt={t.startedAt} running />
             <div className="activity">
-              <span className="typing">
-                <i />
-                <i />
-                <i />
-              </span>
-              {view.activity ?? "准备中…"}
+              <FlowLive events={t.events} times={times} startedAt={t.startedAt} />
             </div>
           </>
         )}
+        {failed && t.events.length > 0 && <FlowTranscript events={t.events} times={times} startedAt={t.startedAt} running={false} />}
         {t.text &&
           (failed ? (
-            <RunFailure text={t.text} aborted={t.status === "aborted"} onRetry={onRetry} />
+            <RunFailure text={t.text} aborted={t.status === "aborted"} retries={t.retries} onRetry={onRetry} />
           ) : (
-            <Markdown text={repairFlatMarkdown(t.text)} onRunSql={onRunSql} />
+            <Markdown text={tidyReply(t.text)} onRunSql={onRunSql} />
           ))}
         {!!t.changes?.length && <ChangesCard runId={t.runId} changes={t.changes} />}
         {!!t.cleaned?.length && (

@@ -59,6 +59,8 @@ export interface Turn {
   cleaned?: string[];
   /** 这一轮用掉的 token 总数（外部 Agent 没报用量时没有） */
   tokens?: number;
+  /** 失败前自动重试次数（试满为 3）：失败框据此说明「已自动重试 N 次仍失败」 */
+  retries?: number;
 }
 
 export interface Session {
@@ -329,6 +331,7 @@ export function useChatStore(state: AppState, storageKey = KEY) {
                         ...(r.changes?.length ? { changes: r.changes } : {}),
                         ...(r.cleaned?.length ? { cleaned: r.cleaned } : {}),
                         ...(r.tokens > 0 ? { tokens: r.tokens } : {}),
+                        ...(r.retries ? { retries: r.retries } : {}),
                         text: r.reason === "final" ? r.text || "（模型没有返回内容）" : `${r.error ?? r.reason}${r.text ? "\n\n" + r.text : ""}`,
                       }
                     : t,

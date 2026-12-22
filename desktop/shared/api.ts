@@ -7,7 +7,7 @@ export interface ProviderInfo {
   desc: string;
   kind: "model" | "agent";
   /** 提供方类型：用来判断支不支持对话级「思考快慢」（openai-compat / cursor-sdk 才有 effort 档位） */
-  type?: "openai-compat" | "anthropic" | "google" | "google-antigravity" | "cli" | "cursor-sdk";
+  type?: "openai-compat" | "anthropic" | "google-antigravity" | "cli" | "cursor-sdk";
   /** 配置里的默认模型名（cli 没有） */
   model?: string;
   /** 创建失败的原因（如缺 Key），为空表示可用 */
@@ -28,7 +28,7 @@ export interface ModelTestDTO {
   ok: boolean;
   error?: string;
   /** 实际使用的协议和地址（和填的不一样时，据此纠正配置） */
-  type?: "openai-compat" | "anthropic" | "google" | "google-antigravity";
+  type?: "openai-compat" | "anthropic" | "google-antigravity";
   baseURL?: string;
   notes?: string[];
   ms?: number;
@@ -42,6 +42,8 @@ export interface KeyProbeDTO {
   /** 模型 id → 免费 / 收费 标记（模型列表里在名字后面挂小标签） */
   pricing?: Record<string, "free" | "paid">;
   user?: { name?: string; email?: string; keyName?: string; createdAt?: string; note?: string };
+  /** ACP 类（Antigravity）实测的 CLI 登录态；未检测时不带 */
+  loggedIn?: boolean;
   error?: string;
   /** 取自缓存（providerModels 才有）：true 表示这次没有联网 */
   cached?: boolean;
@@ -124,7 +126,7 @@ export interface UpdateStateDTO {
   canAutoInstall: boolean;
 }
 
-export type IntegrationKind = "lark" | "meegle" | "dws" | "agy" | "gemini";
+export type IntegrationKind = "lark" | "meegle" | "dws" | "agy";
 
 export interface IntegrationStatusDTO {
   installed: boolean;
@@ -512,6 +514,8 @@ export interface RunOutcome {
   reason: "final" | "max_steps" | "aborted" | "error";
   text: string;
   error?: string;
+  /** 失败前自动重试次数（试满为上限 3）；未重试时不给 */
+  retries?: number;
   steps: number;
   tokens: number;
   messages: Msg[];

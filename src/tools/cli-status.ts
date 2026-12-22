@@ -197,8 +197,20 @@ function explainFailure(out: string): string {
   const j = json(out);
   const m = j?.error?.message ?? j?.message;
   if (typeof m === "string" && m) return [m, j?.error?.hint].filter(x => typeof x === "string" && x).join("：").slice(0, 200);
-  const lines = out.split(/\r?\n/).map(s => s.trim()).filter(Boolean);
-  return lines.slice(-2).join(" ").slice(-160);
+  // 失败输出末尾常带授权长链接（agy 会把刚打开的 Google 授权地址再打一遍，参数几百字）：
+  // 先洗掉链接和残留的参数串再取最后两行，不然界面上只剩一截看不懂的乱码、真正的报错行被截掉
+  const cleaned = out
+    .replace(/\(?\s*https?:\/\/\S+/g, "")
+    .replace(/[^\s]*[?&][^\s]*=[^\s]*/g, "")
+    .replace(/\(\s*\)/g, "")
+    .replace(/\S{60,}/g, "…");
+  const lines = cleaned.split(/\r?\n/).map(s => s.trim().replace(/\s+/g, " ")).filter(Boolean);
+  const joined = lines.slice(-2).join(" ").replace(/\s*\(\s*$/, "").trim();
+  // 太长时不要从正中间切（会把单词切成 "al Antigravity …" 这种残缺文案）：退到词边界并加省略号
+  if (joined.length <= 240) return joined;
+  const cut = joined.slice(-240);
+  const sp = cut.indexOf(" ");
+  return sp > 0 ? `…${cut.slice(sp + 1)}` : cut;
 }
 
 /**
@@ -309,8 +321,6 @@ export function loginCli(kind: string, spec: CliSpec, hooks: LoginHooks, opts?: 
   if (kind === "meegle") return meegleLogin(spec, hooks, opts?.meegleHost);
   if (kind === "dws") return dwsLogin(spec, hooks);
   if (kind === "agy") return agyLogin(spec, hooks);
-  // gemini 没有可脚本化的登录命令（首次运行进交互界面选 Login with Google），只能在真实终端里点；桌面端走单独的拉终端逻辑
-  if (kind === "gemini") return Promise.resolve({ ok: false, message: "gemini 登录需要在真实终端里交互完成：运行 gemini 并选 Login with Google（或在设置里填 API Key 走 Key 登录，免终端登录）" });
   return Promise.resolve({ ok: false, message: `未知集成：${kind}` });
 }
 

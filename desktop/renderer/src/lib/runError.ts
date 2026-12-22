@@ -40,7 +40,7 @@ const rules: Array<{ test: RegExp; make: (raw: string) => Omit<RunErrorInfo, "ra
         title: "这个命令行工具还没登录",
         detail: loginCmd ? `先运行 ${loginCmd} 完成浏览器授权` : undefined,
         hints: [
-          "在终端运行该工具的登录命令完成一次浏览器授权：Antigravity 是 `agy login`，Gemini 用 `gemini`，Codex 用 `codex login`",
+          "在终端运行该工具的登录命令完成一次浏览器授权：Antigravity 是 `agy login`，Codex 用 `codex login`",
           "登录完成后再点「继续」重试——这种连接方式不用填 API Key",
         ],
       };
@@ -124,7 +124,7 @@ const rules: Array<{ test: RegExp; make: (raw: string) => Omit<RunErrorInfo, "ra
     test: /Cursor run (error|expired|cancelled)|status.*(ERROR|EXPIRED)/i,
     make: () => ({
       title: "Cursor 那边运行出错了",
-      hints: ["看下面「失败前最后的输出」找原因", "重试一次；反复失败的话，换一个模型，或检查 Cursor 账号状态"],
+      hints: ["看下面「失败前最后的输出」找原因", "点「继续」带进度接着做；反复失败的话，换一个模型，或检查 Cursor 账号状态"],
     }),
   },
   {
@@ -175,7 +175,7 @@ export function explainRunError(text: string, aborted = false): RunErrorInfo {
   return {
     title: "运行失败了",
     detail: raw ? undefined : "没有收到具体的错误信息",
-    hints: ["展开「过程」页签，看失败前最后做了什么", "重试一次；反复失败就换一个 Agent 或模型", "需要排查的话，点 trace 查看完整记录"],
+    hints: ["展开「过程」页签，看失败前最后做了什么", "点「继续」带进度接着做；反复失败就换一个 Agent 或模型", "需要排查的话，点 trace 查看完整记录"],
     raw,
   };
 }

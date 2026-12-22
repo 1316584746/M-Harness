@@ -45,7 +45,7 @@ export interface RunView {
   /** 外部 Agent 的过程输出（带类别：思考 / 回复 / 工具 / 状态 / 错误；相邻的思考片段已合并） */
   log: LogEntry[];
   notes: string[];
-  done?: { reason: string; text?: string; error?: string };
+  done?: { reason: string; text?: string; error?: string; retries?: number };
   toolCount: number;
   tokens: number;
   /** 外部 Agent（Cursor / 命令行 Agent）跑的：没有「模型步数 / token」这些概念，只统计工具调用和耗时 */
@@ -147,7 +147,7 @@ function buildRunViewUncached(events: HarnessEvent[], timestamps?: number[]): Ru
           t.ms = e.ms;
         }
         sumMs += e.ms;
-        view.activity = "思考中…";
+        view.activity = `正在分析 ${e.name} 的结果…`;
         break;
       }
       case "agent_progress": {
@@ -179,7 +179,7 @@ function buildRunViewUncached(events: HarnessEvent[], timestamps?: number[]): Ru
         }
         break;
       case "done":
-        view.done = { reason: e.reason, text: e.text, error: e.error };
+        view.done = { reason: e.reason, text: e.text, error: e.error, ...(e.retries ? { retries: e.retries } : {}) };
         view.activity = undefined;
         break;
     }

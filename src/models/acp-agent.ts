@@ -7,7 +7,7 @@ export interface AcpAgentOptions {
   command: string;
   args: string[];
   model?: string;
-  /** 进度里显示的名称，如 Google Gemini / Google Antigravity */
+  /** 进度里显示的名称，如 Google Antigravity */
   label: string;
   env?: Record<string, string>;
   /** 单测注入 */
@@ -76,10 +76,6 @@ export function acpAgent(o: AcpAgentOptions): AgentBackend {
           };
           const client = o.connect ? o.connect(clientOpts) : new AcpClient(clientOpts);
           const init = await client.start(signal);
-          if (Array.isArray(init.authMethods) && init.authMethods.length) {
-            // 有的 CLI 仍允许未登录 initialize，真正 prompt 才报 -32000；这里先提示
-            progress(`检测到需要登录：请先在终端完成 ${o.command} 登录`, "status");
-          }
           const name = init.agentInfo?.title || init.agentInfo?.name;
           if (name) progress(`已连接 ${name}`, "status");
           const sess = await client.newSession(cwdAbs, []);

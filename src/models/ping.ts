@@ -1,7 +1,6 @@
 import { anthropic } from "./anthropic";
 import { checkAgyLogin, checkCliCommand } from "./cli-check";
 import { normalizeEndpoint } from "./endpoint";
-import { DEFAULT_GEMINI_ACP_COMMAND } from "./google";
 import { DEFAULT_ANTIGRAVITY_ACP_COMMAND } from "./google-antigravity";
 import { openaiCompat } from "./openai-compat";
 
@@ -20,7 +19,7 @@ export interface PingResult {
   ok: boolean;
   error?: string;
   /** 实际使用的协议和地址（和填的不一样时，调用方可以据此纠正配置） */
-  type?: "openai-compat" | "anthropic" | "google" | "google-antigravity";
+  type?: "openai-compat" | "anthropic" | "google-antigravity";
   baseURL?: string;
   notes?: string[];
   ms?: number;
@@ -30,32 +29,22 @@ export interface PingResult {
  * 真发一次很小的对话请求：列模型接口通不代表对话接口能用（地址、协议、模型名、套餐权限都可能不对），
  * 添加 / 保存模型前用它验证，问题当场暴露，不留到用户第一次提问才报错。
  *
- * Google ACP 类型不发网络请求：只检测本机 CLI 能否启动（登录态由 CLI 自己管）。
+ * Google Antigravity ACP 类型不发网络请求：只检测本机 agy 能否启动，并用 `agy login --status` 查登录态。
  */
 export async function pingModel(req: PingRequest, timeoutMs = 25_000): Promise<PingResult> {
-  // Google ACP：检测 CLI 是否在 PATH / 指定路径可执行
-  if (req.type === "google" || req.type === "google-antigravity") {
-    const command =
-      (req.command ?? "").trim() ||
-      (req.type === "google-antigravity" ? DEFAULT_ANTIGRAVITY_ACP_COMMAND : DEFAULT_GEMINI_ACP_COMMAND);
+  if (req.type === "google-antigravity") {
+    const command = (req.command ?? "").trim() || DEFAULT_ANTIGRAVITY_ACP_COMMAND;
     const t0 = Date.now();
     const r = await checkCliCommand(command, Math.min(timeoutMs, 12_000));
     if (!r.ok) return { ok: false, error: r.error ?? `找不到 ${command}`, type: req.type };
-    const loginNote =
-      req.type === "google-antigravity"
-        ? (await checkAgyLogin(command))
-          ? "已登录（agy login --status 确认）；未实际跑 ACP 会话"
-          : "未实际跑 ACP 会话、未验证登录状态；未登录时实际对话会失败，请先在终端运行 agy login 用 Google 账号登录一次"
-        : (req.apiKey ?? "").trim()
-          ? "已配置 API Key（走 Key 登录，免终端登录）；未实际跑 ACP 会话"
-          : "未实际跑 ACP 会话、未验证登录状态；未登录时实际对话会失败，请先在终端运行 gemini 并选 Login with Google 登录一次，或在设置里填 API Key 走 Key 登录";
+    const notes = [
+      `已检测到 ${command}${r.detail ? `（${r.detail}）` : ""}`,
+      (await checkAgyLogin(command)) ? "已登录" : "未登录，请点「账号登录」或在终端运行 agy login",
+    ];
     return {
       ok: true,
       type: req.type,
-      notes: [
-        `已检测到 ${command}${r.detail ? `（${r.detail}）` : ""}`,
-        loginNote,
-      ],
+      notes,
       ms: Date.now() - t0,
     };
   }

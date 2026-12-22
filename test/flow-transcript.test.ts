@@ -171,4 +171,13 @@ describe("运行中的状态行（参照 Flowship：正在执行 shell · 时长
     const done = [...ev, p("   ✓ run_command → ok", "tool")] as any;
     expect(liveStatus(done, [1000, 2000, 3000], 1000)).toMatchObject({ text: "正在分析 shell 的结果" });
   });
+
+  it("文件已经改完：状态说在分析结果，而不是还停在思考中", () => {
+    const ev = [
+      p("先改样式", "text"),
+      p('🔧 edit {"path":"src/A.tsx"}', "tool"),
+      p("   ✓ edit → ok", "tool"),
+    ] as any;
+    expect(liveStatus(ev, [1, 2, 3], 1).text).toBe("正在分析 edit 的结果");
+  });
 });

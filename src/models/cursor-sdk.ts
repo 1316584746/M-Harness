@@ -1,5 +1,7 @@
 import type { AgentBackend, Asker } from "../core/types";
+import { RETRY_DELAYS_MS, isRetryableRunError, retrySleep } from "../core/retry";
 import { ASK_USER_DESCRIPTION, ASK_USER_JSON_SCHEMA, askOperator } from "../tools/ask-user";
+import { StreamMerge, collapseRepeatedReply, looksLikeFinishedReply } from "./stream-merge";
 import fs from "node:fs";
 import path from "node:path";
 import { loadImages } from "./images";
@@ -168,31 +170,14 @@ export function cursorAskTool(ask: Asker, signal: AbortSignal) {
   };
 }
 
-/** 自动重连：最多几次、每次等多久（毫秒） */
-export const RECONNECT_DELAYS = [2000, 4000, 8000];
+/** 自动重连：最多几次、每次等多久（毫秒）——与全局重试策略（core/retry）同一套，不再各写一份 */
+export const RECONNECT_DELAYS = RETRY_DELAYS_MS;
 
 /** 判断一次失败是不是「连接 / 服务端临时问题」：这类值得原地重连续跑，别的（鉴权、额度、参数错误）重试也没用 */
-export function isRetryable(msg: unknown): boolean {
-  const s = typeof msg === "string" ? msg : msg instanceof Error ? msg.message : "";
-  if (!s || /已中断|abort|cancel/i.test(s)) return false;
-  return /network|ECONN|ETIMEDOUT|EAI_AGAIN|ENOTFOUND|EPIPE|socket hang|fetch failed|deadline|time(d)? ?out|unavailable|\b50[234]\b|repeated resume attempts|no progress|stream (closed|ended)|disconnect|connection (reset|closed|lost)/i.test(s);
-}
+export { isRetryableRunError as isRetryable };
 
 /** 重连后发给同一个 Agent 的话：它自己记得做到哪了，只需要告诉它「刚才断了、接着干」 */
 export const RECONNECT_PROMPT = "（系统消息：刚才连接中断，你上一轮被打断了。请从中断的地方继续——已经完成的不用重做、已经说过的不用重复，接着往下做完。）";
-
-function sleep(ms: number, signal: AbortSignal): Promise<void> {
-  return new Promise(resolve => {
-    if (signal.aborted) return resolve();
-    const t = setTimeout(done, ms);
-    function done() {
-      clearTimeout(t);
-      signal.removeEventListener("abort", done);
-      resolve();
-    }
-    signal.addEventListener("abort", done, { once: true });
-  });
-}
 
 export const SUBAGENTS: Record<string, { description: string; prompt: string; model: "inherit" }> = {
   researcher: {
@@ -216,6 +201,8 @@ export const SUBAGENTS: Record<string, { description: string; prompt: string; mo
 export function cursorSdk(o: CursorSdkOptions): AgentBackend {
   return {
     id: o.id,
+    // 本后端内部已按同一套策略重连（见下面 consume 的重连循环），外层 loop 不再叠一轮重试
+    selfRetrying: true,
     async run({ prompt, resumePrompt, sessionKey, freshSession, images, cwd, signal, onProgress, ask, hostTools }) {
       const pkg = "@cursor/sdk";
       let mod: any;
@@ -278,11 +265,22 @@ export function cursorSdk(o: CursorSdkOptions): AgentBackend {
         }
         if (signal.aborted) onAbort(); // send 返回前已经被中断：补一次取消
         onProgress?.("任务已提交，等待 Cursor 开始处理…", "status");
+        const textMerge = new StreamMerge();
+        const thinkMerge = new StreamMerge();
         try {
           const seen = new Set<string>();
           const consume = async (cur: any) => {
             for await (const m of cur.stream()) {
-              for (const [line, kind] of describeMessage(m, seen)) onProgress?.(line, kind);
+              for (const [line, kind] of describeMessage(m, seen)) {
+                if (kind === "tool" || kind === "status" || kind === "error") {
+                  textMerge.reset();
+                  thinkMerge.reset();
+                  onProgress?.(line, kind);
+                  continue;
+                }
+                const merged = kind === "thinking" ? thinkMerge.take(line) : textMerge.take(line);
+                if (merged) onProgress?.(merged, kind);
+              }
             }
             return cur.wait();
           };
@@ -293,7 +291,7 @@ export function cursorSdk(o: CursorSdkOptions): AgentBackend {
             for (;;) {
               attempt++;
               onProgress?.(`连接中断、正在自动重连（第 ${attempt}/${RECONNECT_DELAYS.length} 次）…`, "status");
-              await sleep(RECONNECT_DELAYS[attempt - 1] ?? 8000, signal);
+              await retrySleep(RECONNECT_DELAYS[attempt - 1] ?? 8000, signal);
               if (signal.aborted) throw new Error("已中断");
               const id = String(agent.agentId);
               try {
@@ -307,7 +305,7 @@ export function cursorSdk(o: CursorSdkOptions): AgentBackend {
                 onProgress?.("重连成功，Agent 接着做", "status");
                 return;
               } catch (e) {
-                if (signal.aborted || attempt >= RECONNECT_DELAYS.length || !isRetryable(e)) throw e;
+                if (signal.aborted || attempt >= RECONNECT_DELAYS.length || !isRetryableRunError(e)) throw e;
               }
             }
           };
@@ -317,21 +315,32 @@ export function cursorSdk(o: CursorSdkOptions): AgentBackend {
             let thrown = false;
             try {
               r = await consume(run);
-              if (r.status === "error" && isRetryable(r.error?.message)) err = new Error(r.error?.message);
+              if (r.status === "error" && isRetryableRunError(r.error?.message)) err = new Error(r.error?.message);
             } catch (e) {
               err = e ?? new Error("未知错误");
               thrown = true;
             }
             if (err === undefined) break;
-            if (signal.aborted || attempt >= RECONNECT_DELAYS.length || !isRetryable(err)) {
+            if (signal.aborted || attempt >= RECONNECT_DELAYS.length || !isRetryableRunError(err)) {
               if (thrown) throw err;
               break; // 不再重试：交给下面按 r.status 报原来的错
             }
             await reconnect();
           }
           if (signal.aborted) throw new Error("已中断");
-          if (r.status !== "finished") throw new Error(r.error?.message ?? `Cursor run ${r.status}`);
-          return { text: r.result ?? "", usage: toUsage(r.usage) };
+          const streamed = textMerge.text.trim();
+          const result = collapseRepeatedReply(String(r.result ?? "").trim() || streamed);
+          // 结论已经写完，收尾状态却不是 finished：把结论交出去，别整轮标失败
+          if (r.status !== "finished") {
+            if (looksLikeFinishedReply(result)) return { text: result, usage: toUsage(r.usage) };
+            throw new Error(r.error?.message ?? `Cursor run ${r.status}`);
+          }
+          return { text: result, usage: toUsage(r.usage) };
+        } catch (e) {
+          if (signal.aborted) throw e;
+          const kept = collapseRepeatedReply(textMerge.text.trim());
+          if (looksLikeFinishedReply(kept)) return { text: kept };
+          throw e;
         } finally {
           signal.removeEventListener("abort", onAbort);
         }

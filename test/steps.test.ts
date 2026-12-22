@@ -35,6 +35,14 @@ describe("事件流 → 步骤视图", () => {
     expect(v.activity).toBeUndefined();
   });
 
+  it("工具刚跑完：状态是在分析结果，不是笼统的思考中", () => {
+    const v = buildRunView([
+      { type: "tool_call", step: 1, name: "edit_file", args: { path: "a.tsx" } },
+      { type: "tool_result", step: 1, name: "edit_file", output: "ok", ms: 4 },
+    ]);
+    expect(v.activity).toBe("正在分析 edit_file 的结果…");
+  });
+
   it("审批通过 / 拒绝 / 被护栏拦截 三种状态区分清楚", () => {
     const v = buildRunView([
       { type: "approval", step: 1, name: "write_file", args: {}, approved: true },

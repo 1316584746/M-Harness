@@ -5,7 +5,7 @@
 ```
 src/
 ├─ core/        loop（Agent 循环）· guardrails（护栏）· context（上下文）· trace（JSONL 回放）· types
-├─ models/      openai-compat · anthropic · google · google-antigravity · cli-agent · cursor-sdk
+├─ models/      openai-compat · anthropic · google-antigravity · cli-agent · cursor-sdk
 ├─ tools/       read_file / write_file / list_dir / run_command / http_request + 路径沙箱
 ├─ channels/    feishu · dingtalk · session（指令/切换模型）· server（HTTP 回调）
 ├─ eval/        YAML 用例 + 断言 + 跨模型对比报告
@@ -41,11 +41,11 @@ npm run desktop:dist     # 生成安装包（Windows: NSIS，macOS: dmg）
 | 类型 | 谁驱动循环 | 配置 `type` | 覆盖 |
 |---|---|---|---|
 | 裸模型 | harness 自己（有护栏、审批、上下文压缩、逐步 trace） | `openai-compat` / `anthropic` | OpenAI、Codex 系列模型、DeepSeek、通义、Kimi、智谱、Ollama、各类中转、Claude |
-| 外部 Agent | 外部 Agent 自己（harness 只做委托、超时、中断、进度观测） | `cli` / `cursor-sdk` / `google` / `google-antigravity` | Codex CLI、Claude Code、Cursor Agent CLI、`@cursor/sdk`、Google Gemini ACP（`gemini --acp`）、Google Antigravity ACP（`agy acp`，本机 CLI 登录） |
+| 外部 Agent | 外部 Agent 自己（harness 只做委托、超时、中断、进度观测） | `cli` / `cursor-sdk` / `google-antigravity` | Codex CLI、Claude Code、Cursor Agent CLI、`@cursor/sdk`、Google Antigravity ACP（`agy acp`，本机 CLI 登录） |
 
 > 外部 Agent 用自己的文件/终端工具，不受 harness 路径沙箱约束；harness 只能限制它的工作目录、时长和触发入口。
 >
-> 软件自身能力（工具、插件、MCP、技能、审批、提问、上下文）只做一套实现，与供给方无关；每个供给方声明能被软件驱动到什么程度（`cursor-sdk` 可注入全部软件工具并可提问、内联图片、续接会话；`google` / `google-antigravity` 的 ACP 可续接会话；纯 `cli` 只能吃提示词），接不住的能力在界面和提示词里明确降级，不为单个厂商另做一套。模型本身的差异（思考参数、是否支持图片等）仍按各厂商适配。
+> 软件自身能力（工具、插件、MCP、技能、审批、提问、上下文）只做一套实现，与供给方无关；每个供给方声明能被软件驱动到什么程度（`cursor-sdk` 可注入全部软件工具并可提问、内联图片、续接会话；`google-antigravity` 的 ACP 可续接会话；纯 `cli` 只能吃提示词），接不住的能力在界面和提示词里明确降级，不为单个厂商另做一套。模型本身的差异（思考参数、是否支持图片等）仍按各厂商适配。
 
 ## 快速开始
 
@@ -134,5 +134,5 @@ npm run harness -- eval evals/ --provider deepseek,claude --judge claude   # 多
 - 飞书已支持 lark-cli 长连接（免公网）；钉钉目前只有 **HTTP 回调** 模式（需公网地址），本机未发现钉钉 CLI，装好后可仿照 `channels/lark-cli.ts` 接入。
 - 外部 Agent（Codex / Cursor 等）暂无跨消息的会话记忆，只会把最近 6 条历史拼进提示词。
 - Cursor CLI / Codex CLI / Antigravity CLI（`agy`）的命令行参数是按公开用法写的预设，版本变化后可在 `providers.*.args` 覆盖。
-- Google Antigravity 托管 Agent（`google-antigravity`）在 Google 云端 Linux 沙箱里执行，看不到本机工作区；要改本机仓库请用 `google`（Gemini 模型走 harness 本地工具）或 `cli` + `antigravity` 预设（本机 `agy`）。
+- Google Antigravity（`google-antigravity`）走本机 `agy acp`，能读写本机工作区，凭据用 `agy login` 的 Google 账号登录态；原来的 Gemini CLI（`google` 类型）已移除，配置里残留的 `google` 条目加载时会被自动丢掉。
 - 桌面端（Electron）尚未开始：`Runtime` 已和 UI 解耦，接 IPC 即可。

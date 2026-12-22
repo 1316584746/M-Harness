@@ -2,7 +2,7 @@ import { memo, useEffect, useMemo, useState } from "react";
 import { briefSegs, buildFlow, conclusionSegs, isAskTool, itemsSummary, liveStatus, segStats, toolArgLine, toolKind, toolLabel, type FlowItem, type FlowSeg, type ToolKind } from "../lib/flow";
 import type { HarnessEvent } from "../../../shared/api";
 import { fmtMs } from "../lib/steps";
-import { repairFlatMarkdown } from "../lib/flatMarkdown";
+import { tidyReply } from "../lib/flatMarkdown";
 import { AskedCard } from "./AskCard";
 import { Icon } from "./Icon";
 import { Markdown } from "./Markdown";
@@ -83,7 +83,7 @@ function Seg({ seg, endAt, live, i }: { seg: FlowSeg; endAt: number; live: boole
       {hhmm(seg.at) && <div className="ft-time">{hhmm(seg.at)}</div>}
       {seg.say && (
         <div className="ft-say">
-          <Markdown text={repairFlatMarkdown(seg.say)} />
+          <Markdown text={tidyReply(seg.say)} />
         </div>
       )}
       {asks.map((x, k) => (

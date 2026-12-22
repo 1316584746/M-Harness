@@ -144,6 +144,8 @@ export type ProgressKind = "thinking" | "text" | "tool" | "status" | "error";
 /** 自带 agent loop 的外部 Agent（Cursor SDK / Codex CLI / Claude Code CLI …）：harness 只做委托 + 观测 */
 export interface AgentBackend {
   id: string;
+  /** 后端自己已经会重连/重试（如 Cursor SDK 的断线重连）：外层 loop 不再叠一轮自动重试 */
+  selfRetrying?: boolean;
   run(input: DelegateInput): Promise<{ text: string; usage?: Usage }>;
 }
 
@@ -196,7 +198,7 @@ export type HarnessEvent =
   | { type: "tool_result"; step: number; name: string; output: string; ms: number; id?: string }
   | { type: "agent_progress"; line: string; kind?: ProgressKind }
   | { type: "context_trim"; before: number; after: number; dropped: number }
-  | { type: "done"; reason: DoneReason; text?: string; error?: string };
+  | { type: "done"; reason: DoneReason; text?: string; error?: string; retries?: number };
 
 export type DoneReason = "final" | "max_steps" | "aborted" | "error";
 
@@ -210,4 +212,6 @@ export interface RunResult {
   /** 本次运行结束时的完整会话，可作为下一轮的 history */
   messages: Msg[];
   error?: string;
+  /** 失败前自动重试的次数（试满时为上限 3）；没重试或重试后成功为实际重试次数，未重试时不给 */
+  retries?: number;
 }

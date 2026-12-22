@@ -39,9 +39,11 @@ describe("Google Antigravity（ACP / agy acp）", () => {
     expect(p.ok).toBe(true);
     // 未确认登录时，说明里要给出具体的登录命令，不能只说「在终端登录」
     expect(p.user?.note).toMatch(/agy login/);
+    expect(p.loggedIn).toBe(false);
     vi.spyOn(cliCheck, "checkAgyLogin").mockResolvedValue(true);
     const logged = await probeKey({ type: "google-antigravity" });
     expect(logged.user?.note).toMatch(/已登录/);
+    expect(logged.loggedIn).toBe(true);
     expect(p.models).toEqual([...ANTIGRAVITY_MODELS]);
     expect(p.models).not.toContain("gemini-2.5-pro");
     expect(p.pricing).toMatchObject({

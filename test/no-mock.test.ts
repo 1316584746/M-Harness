@@ -3,7 +3,7 @@ import os from "node:os";
 import path from "node:path";
 import { describe, expect, it } from "vitest";
 import { Backend, DEFAULT_CONFIG_TEXT } from "../desktop/main/backend";
-import { ProviderRegistry, dropMockProviders, parseConfig } from "../src/config";
+import { ProviderRegistry, dropRemovedProviders, parseConfig } from "../src/config";
 
 describe("产品里不再有 mock 假模型", () => {
   it("默认配置里没有任何提供方、也没有默认模型", () => {
@@ -30,10 +30,16 @@ describe("产品里不再有 mock 假模型", () => {
     expect(c.defaultProvider).toBe("");
   });
 
-  it("dropMockProviders 返回有没有改动", () => {
-    expect(dropMockProviders({ providers: { a: { type: "cli", preset: "codex" } } })).toBe(false);
-    expect(dropMockProviders({ providers: { m: { type: "mock" } } })).toBe(true);
-    expect(dropMockProviders(null)).toBe(false);
+  it("dropRemovedProviders 返回有没有改动", () => {
+    expect(dropRemovedProviders({ providers: { a: { type: "cli", preset: "codex" } } })).toBe(false);
+    expect(dropRemovedProviders({ providers: { m: { type: "mock" } } })).toBe(true);
+    expect(dropRemovedProviders(null)).toBe(false);
+  });
+
+  it("已移除的 Gemini CLI（google 类型）旧配置被丢掉，不让整份配置解析失败", () => {
+    const c = parseConfig({ defaultProvider: "gem", providers: { gem: { type: "google", model: "gemini-2.5-pro" }, agy: { type: "google-antigravity" } } });
+    expect(Object.keys(c.providers)).toEqual(["agy"]);
+    expect(c.defaultProvider).toBe("agy");
   });
 
   it("没有配置模型时给出明确的提示，而不是「未知 provider」", () => {

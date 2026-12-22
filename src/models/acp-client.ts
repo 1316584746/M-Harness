@@ -1,6 +1,7 @@
 import { spawn, type ChildProcessWithoutNullStreams } from "node:child_process";
 import type { ProgressKind } from "../core/types";
 import { CLI_NOT_FOUND_RE, decodeCliText, resolveCommand } from "./cli-check";
+import { StreamMerge, collapseRepeatedReply } from "./stream-merge";
 
 /** ACP JSON-RPC 消息（一行一条，禁止内嵌换行） */
 type JsonRpcMsg = {
@@ -120,7 +121,7 @@ export class AcpClient {
     return { sessionId, configOptions: Array.isArray(r?.configOptions) ? r.configOptions : undefined };
   }
 
-  /** 尽量把模型设进会话（Antigravity / Gemini CLI 的 option id 一般是 model） */
+  /** 尽量把模型设进会话（Antigravity 的 option id 一般是 model） */
   async trySetModel(sessionId: string, model: string): Promise<void> {
     const m = model.trim();
     if (!m) return;
@@ -139,10 +140,17 @@ export class AcpClient {
 
   async prompt(sessionId: string, text: string, onUpdate?: AcpUpdateHandler): Promise<{ stopReason?: string; text: string }> {
     this.onUpdate = onUpdate;
-    let collected = "";
+    const textMerge = new StreamMerge();
+    const thinkMerge = new StreamMerge();
     const wrap: AcpUpdateHandler = (line, kind) => {
-      if (kind === "text" && line) collected += line;
-      onUpdate?.(line, kind);
+      if (kind === "tool" || kind === "status" || kind === "error") {
+        textMerge.reset();
+        thinkMerge.reset();
+        onUpdate?.(line, kind);
+        return;
+      }
+      const merged = kind === "thinking" ? thinkMerge.take(line) : textMerge.take(line);
+      if (merged) onUpdate?.(merged, kind);
     };
     this.onUpdate = wrap;
     try {
@@ -150,7 +158,7 @@ export class AcpClient {
         sessionId,
         prompt: [{ type: "text", text }],
       });
-      return { stopReason: r?.stopReason ? String(r.stopReason) : undefined, text: collected };
+      return { stopReason: r?.stopReason ? String(r.stopReason) : undefined, text: collapseRepeatedReply(textMerge.text) };
     } finally {
       this.onUpdate = undefined;
     }

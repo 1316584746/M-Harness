@@ -4,7 +4,6 @@ import { z } from "zod";
 import { anthropic } from "./models/anthropic";
 import { cliAgent, CLI_PRESETS } from "./models/cli-agent";
 import { cursorSdk } from "./models/cursor-sdk";
-import { google } from "./models/google";
 import { googleAntigravity } from "./models/google-antigravity";
 import { normalizeEndpoint } from "./models/endpoint";
 import { openaiCompat } from "./models/openai-compat";
@@ -35,22 +34,6 @@ const ProviderCfg = z.discriminatedUnion("type", [
     args: z.array(z.string()).optional(),
     promptVia: z.enum(["arg", "stdin", "file"]).optional(),
     timeoutSec: z.number().optional(),
-  }),
-  z.object({
-    type: z.literal("google"),
-    /** 兼容旧配置；ACP 模式不再使用 API Key，凭据走 gemini CLI 登录 */
-    apiKey: z.string().default(""),
-    model: z.string(),
-    /** 可执行文件，默认 gemini；可填绝对路径 */
-    command: z.string().optional(),
-    /** ACP 参数，默认 ["--acp"] */
-    args: z.array(z.string()).optional(),
-    /** 透传给 gemini CLI 子进程的环境变量；如 {"GEMINI_API_KEY":"${GOOGLE_GEMINI_API_KEY}"} 走 API Key 登录（免浏览器 OAuth，值里的 ${VAR} 会展开） */
-    env: z.record(z.string(), z.string()).optional(),
-    /** 兼容旧字段：已忽略 */
-    baseURL: z.string().optional(),
-    temperature: z.number().optional(),
-    maxTokens: z.number().optional(),
   }),
   z.object({
     type: z.literal("google-antigravity"),
@@ -207,8 +190,10 @@ export const ConfigSchema = z.object({
        */
       stallSec: z.number().default(600),
       contextTokens: z.number().default(48000),
+      /** 运行失败自动重试的退避间隔（毫秒）：第 n 次重试前等数组第 n-1 项，最多重试 3 次；测试可传 [0,0,0] */
+      retryDelaysMs: z.array(z.number()).default([2000, 4000, 8000]),
     })
-    .default({ maxSteps: 0, timeoutSec: 3600, agentTimeoutSec: 3600, stallSec: 600, contextTokens: 48000 }),
+    .default({ maxSteps: 0, timeoutSec: 3600, agentTimeoutSec: 3600, stallSec: 600, contextTokens: 48000, retryDelaysMs: [2000, 4000, 8000] }),
   guard: z
     .object({
       allowTools: z.array(z.string()).optional(),
@@ -366,17 +351,20 @@ function expandEnv(v: unknown): unknown {
   return v;
 }
 
+/** 已移除的提供方类型：mock 假模型、Gemini CLI（google，已由 google-antigravity 取代） */
+const REMOVED_PROVIDER_TYPES = new Set(["mock", "google"]);
+
 /**
- * 旧版本有个内置的 mock 假模型，现在已经移除：配置里残留的 mock 提供方直接丢掉，
- * 默认模型指向它的话改成剩下的第一个。返回有没有改动（调用方可以据此把文件也改干净）。
+ * 配置里残留的已移除类型提供方直接丢掉，默认模型指向它的话改成剩下的第一个。
+ * 返回有没有改动（调用方可以据此把文件也改干净）。
  */
-export function dropMockProviders(c: any): boolean {
+export function dropRemovedProviders(c: any): boolean {
   if (!c || typeof c !== "object") return false;
   let changed = false;
   const ps = c.providers;
   if (ps && typeof ps === "object") {
     for (const [k, v] of Object.entries(ps)) {
-      if ((v as any)?.type === "mock") {
+      if (REMOVED_PROVIDER_TYPES.has((v as any)?.type)) {
         delete ps[k];
         changed = true;
       }
@@ -391,7 +379,7 @@ export function dropMockProviders(c: any): boolean {
 
 export function parseConfig(raw: unknown): HarnessConfig {
   const c: any = expandEnv(raw);
-  dropMockProviders(c);
+  dropRemovedProviders(c);
   return ConfigSchema.parse(c);
 }
 
@@ -429,8 +417,6 @@ export class ProviderRegistry {
         return `OpenAI 兼容 · ${c.model} @ ${c.baseURL}`;
       case "anthropic":
         return `Anthropic · ${c.model}`;
-      case "google":
-        return `Google Gemini ACP · ${c.model} · ${c.command || "gemini"}`;
       case "google-antigravity":
         return `Google Antigravity ACP · ${c.model || "gemini-4-hydrogen"} · ${c.command || "agy"}`;
       case "cli":
@@ -451,7 +437,7 @@ export class ProviderRegistry {
     if (hit) return hit;
     const c = this.cfg.providers[name];
     if (!c) throw new Error(this.names().length === 0 ? "还没有配置模型：到「设置 → 模型」里添加一个并填好 Key" : `未知 provider：${name || "（未选择）"}，可用：${this.names().join(", ")}`);
-    let withModel: ProviderConfig = model && (c.type === "openai-compat" || c.type === "anthropic" || c.type === "cursor-sdk" || c.type === "google" || c.type === "google-antigravity") ? { ...c, model } : c;
+    let withModel: ProviderConfig = model && (c.type === "openai-compat" || c.type === "anthropic" || c.type === "cursor-sdk" || c.type === "google-antigravity") ? { ...c, model } : c;
     if (effort && (withModel.type === "openai-compat" || withModel.type === "cursor-sdk")) withModel = withEffort(withModel, effort);
     const p = buildProvider(name, withModel);
     this.cache.set(k, p);
@@ -462,7 +448,7 @@ export class ProviderRegistry {
   modelOf(name: string): string | undefined {
     const c = this.cfg.providers[name];
     if (!c) return undefined;
-    if (c.type === "openai-compat" || c.type === "anthropic" || c.type === "google") return c.model;
+    if (c.type === "openai-compat" || c.type === "anthropic") return c.model;
     if (c.type === "google-antigravity") return c.model || "gemini-4-hydrogen";
     if (c.type === "cursor-sdk") return c.model ?? "composer-2.5";
     return undefined;
@@ -504,10 +490,8 @@ export function buildProvider(name: string, c: ProviderConfig): Provider {
     case "anthropic":
       needKey(name, c.apiKey);
       return { kind: "model", id: name, adapter: anthropic({ id: name, ...c }) };
-    case "google":
-      // ACP 子进程：能续接旧会话，但不接 hostTools / ask / 图片内联（run 里没有这几个参数）
-      return { kind: "agent", id: name, backend: google({ id: name, ...c }), caps: { resume: true } };
     case "google-antigravity":
+      // ACP 子进程：能续接旧会话，但不接 hostTools / ask / 图片内联（run 里没有这几个参数）
       return { kind: "agent", id: name, backend: googleAntigravity({ id: name, ...c }), caps: { resume: true } };
     case "cli": {
       const preset = c.preset ? CLI_PRESETS[c.preset] : undefined;

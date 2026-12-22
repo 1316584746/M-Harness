@@ -1,7 +1,7 @@
 /**
  * 模型「免费 / 收费」标记：给设置页和对话框的模型列表在名字后面挂一个小标签。
  *
- * - Google（Gemini / Antigravity Agent）：按官方定价页的 Free Tier 列——「Free of charge」的算免费，
+ * - Google（Antigravity Agent）：按官方定价页的 Free Tier 列——「Free of charge」的算免费，
  *   其余（「Not available」以及官方没给免费额度的模型）算收费。
  *   来源：https://ai.google.dev/gemini-api/docs/pricing（2026-12 抓取）
  * - 其它提供方：只有模型 id 里明确带 free 的才算免费（如 OpenCode Zen 的 *-free），其余不瞎标。
@@ -46,7 +46,7 @@ export const GOOGLE_FREE_MODELS = new Set<string>([
   "gemma-4",
 ]);
 
-const isGoogleType = (type?: string) => type === "google" || type === "google-antigravity";
+const isGoogleType = (type?: string) => type === "google-antigravity";
 
 /** 模型 id 里明确带 free 的（`-free` / `:free` / `_free` 等） */
 export function hasFreeSuffix(model: string): boolean {

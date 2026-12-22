@@ -208,6 +208,25 @@ describe("agent loop", () => {
     expect(result.error).toContain("只有思考");
   });
 
+  it("已经调用过工具之后继续思考：看门狗不把这一轮当空转停掉", async () => {
+    let n = 0;
+    const adapter: ModelAdapter = {
+      id: "after-tool",
+      async chat(_messages, _tools, signal, onProgress) {
+        n++;
+        if (n === 1) return call("list_dir", { path: "." });
+        for (let i = 0; i < 8; i++) {
+          if (signal.aborted) throw new Error("aborted");
+          onProgress?.(`文件已经看过，正在核对第 ${i} 处图和方案…`, "thinking");
+          await new Promise(r => setTimeout(r, 150));
+        }
+        return say("核对完了");
+      },
+    };
+    const result = await run({ provider: { kind: "model", id: "t", adapter }, tools: builtinTools, system: "test", input: "go", root: tmp(), stallMs: 500 });
+    expect(result).toMatchObject({ reason: "final", text: "核对完了" });
+  });
+
   it("思考期间持续有正文/工具进展：看门狗不误停", async () => {
     const adapter: ModelAdapter = {
       id: "worker",

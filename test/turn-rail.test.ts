@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { activeIndex, plainSnippet, railItems, type RailTurn } from "../desktop/renderer/src/lib/turnRail";
+import { activeIndex, plainSnippet, railItems, shouldCollapseRail, type RailTurn } from "../desktop/renderer/src/lib/turnRail";
 
 const u = (id: string, text: string): RailTurn => ({ id, role: "user", text });
 const a = (id: string, text: string, status: string = "done"): RailTurn => ({ id, role: "assistant", text, status });
@@ -16,6 +16,13 @@ describe("提问导航", () => {
     expect(items[0]!.reply).toBe("答一");
     expect(items[1]!.reply).toBe("回答中…");
     expect(items[2]!.reply).toBe("");
+  });
+
+  it("问数超过 40 才折叠：以内保持一问一根，超过收成脊 + 展开列表", () => {
+    expect(shouldCollapseRail(2)).toBe(false);
+    expect(shouldCollapseRail(40)).toBe(false);
+    expect(shouldCollapseRail(41)).toBe(true);
+    expect(shouldCollapseRail(200)).toBe(true);
   });
 
   it("当前所在：最后一个顶部已滚过视口顶部的提问", () => {

@@ -6,7 +6,9 @@ import { ToolOutputStore } from "../tools/tool-output";
 import type { PausableDeadline } from "./deadline";
 import { AGENT_EFFICIENCY, AGENT_GUARDS } from "../prompt/agent-safety";
 import { coalesceProgress } from "./progress";
+import { MAX_RETRIES, causeMessageOf, isRetryableRunError, retriesUsedOf, withRetry } from "./retry";
 import { displayText, materializeAssistantMessage } from "../models/reply-text";
+import { collapseRepeatedReply } from "../models/stream-merge";
 
 export interface RunOptions {
   provider: Provider;
@@ -42,6 +44,8 @@ export interface RunOptions {
   sessionKey?: string;
   /** 开全新上下文（不续接旧 Agent） */
   freshSession?: boolean;
+  /** 自动重试的退避间隔（毫秒）：不给用默认 [2s, 4s, 8s]，最多重试 3 次；测试可传 [0, 0, 0] */
+  retryDelaysMs?: number[];
 }
 
 /** 只思考、没有工具/正文产出的空转默认上限：10 分钟。正常回复给工具的思考远短于此；长命令执行中豁免（见 run） */
@@ -70,15 +74,19 @@ export async function run(opts: RunOptions): Promise<RunResult> {
   const runId = opts.runId ?? newRunId();
   // 「只思考」看门狗：推理模型可能在一轮回复里只吐思考、迟迟不给工具/正文，
   // 事件流一直有动静，普通「没输出」检测永远不会触发，能空转烧满整轮超时（默认 60 分钟）。
-  // 工具/正文来了才续命；工具正在执行（已发 tool_call 未回结果）和等用户提问/批准（deadline 暂停）时豁免。
+  // 还没动过手时，只有工具/正文才续命；已经调用过工具或写出正文之后，后续思考是在分析结果，也算进展。
+  // 工具正在执行（已发 tool_call 未回结果）和等用户提问/批准（deadline 暂停）时豁免。
   const stallMs = opts.stallMs ?? THINK_STALL_MS;
   const stallCtrl = new AbortController();
   let lastProgress = Date.now();
   let pendingTools = 0;
+  let sawOutput = false;
   const emit: Emit = e => {
     if (e.type === "tool_call") pendingTools++;
     else if (e.type === "tool_result") pendingTools = Math.max(0, pendingTools - 1);
-    if (isProgressEvent(e)) lastProgress = Date.now();
+    const thinkingAfterWork = sawOutput && e.type === "agent_progress" && e.kind === "thinking";
+    if (isProgressEvent(e) || thinkingAfterWork) lastProgress = Date.now();
+    if (isProgressEvent(e)) sawOutput = true;
     rawEmit(e);
   };
   emit({ type: "run_start", runId, provider: opts.provider.id, input: opts.input });
@@ -156,9 +164,9 @@ export async function runAgent(
   let steps = 0;
   let tokens = 0;
 
-  const finish = (reason: RunResult["reason"], text = "", error?: string): RunResult => {
-    emit({ type: "done", reason, text, error });
-    return { reason, text, steps, tokens, error, messages: dropControlHints(slimMessagesForHistory(messages.slice(1))) };
+  const finish = (reason: RunResult["reason"], text = "", error?: string, retries?: number): RunResult => {
+    emit({ type: "done", reason, text, error, ...(retries ? { retries } : {}) });
+    return { reason, text, steps, tokens, error, ...(retries ? { retries } : {}), messages: dropControlHints(slimMessagesForHistory(messages.slice(1))) };
   };
 
   for (let step = 1; unlimited || step <= maxSteps; step++) {
@@ -172,13 +180,30 @@ export async function runAgent(
     let reply;
     const prog = coalesceProgress(emit);
     try {
-      reply = await model.chat(messages, tools, signal, (line, kind) => {
-        if (!signal.aborted) prog.push(line, kind);
-      });
+      // 同一步的模型调用失败（连接/服务端临时问题）：原地自动重试（最多 3 次）；
+      // 这一步还没执行任何工具，重试用同一份 messages，不会重复做事
+      const r = await withRetry(
+        () =>
+          model.chat(messages, tools, signal, (line, kind) => {
+            if (!signal.aborted) prog.push(line, kind);
+          }),
+        {
+          signal,
+          delaysMs: opts.retryDelaysMs,
+          onRetry: n => prog.push(`模型调用失败，正在自动重试（第 ${n}/${MAX_RETRIES} 次）…`, "status"),
+        },
+      );
+      reply = r.value;
     } catch (e: any) {
       prog.flush();
       if (signal.aborted) return finish("aborted", "", abortReason(signal));
-      return finish("error", "", `模型调用失败：${e?.message ?? e}`);
+      const used = retriesUsedOf(e);
+      return finish(
+        "error",
+        "",
+        used >= MAX_RETRIES ? `模型调用失败（已自动重试 ${used} 次仍失败）：${causeMessageOf(e)}` : `模型调用失败：${causeMessageOf(e)}`,
+        used || undefined,
+      );
     }
     prog.flush();
     const used = reply.usage?.total ?? 0;
@@ -374,52 +399,88 @@ export async function runDelegate(
     .filter(Boolean)
     .join("\n\n");
   const base: Msg[] = [...(opts.history ?? []), userMsg(opts)];
-  // 中断要立刻生效：外部 Agent 在「准备中」（创建会话、提交任务）阶段往往不响应 signal，
-  // 所以这里不能干等 backend.run 自己返回，而是让「中断」和「运行结束」赛跑。
-  // backend 自己仍会收到 signal 去清理（杀进程 / 取消 run），只是用户界面不必等它。
-  let onAbort: (() => void) | undefined;
-  const aborted$ = new Promise<never>((_, reject) => {
-    const fail = () => reject(new Error(abortReason(signal)));
-    if (signal.aborted) return fail();
-    onAbort = fail;
-    signal.addEventListener("abort", fail, { once: true });
-  });
   const prog = coalesceProgress(emit);
-  try {
-    // 续接旧 Agent 时它已经有系统要求和此前的对话，只发这一轮的任务
-    const resumePrompt = [`【当前任务】\n${opts.input}`, opts.images?.length && `【附带图片（本机文件，可直接查看）】\n${opts.images.join("\n")}`, AGENT_EFFICIENCY, AGENT_GUARDS].filter(Boolean).join("\n\n");
-    const running = backend.run({
-      prompt,
-      ...(opts.sessionKey ? { sessionKey: opts.sessionKey, resumePrompt, ...(opts.freshSession ? { freshSession: true } : {}) } : {}),
-      ...(opts.ask ? { ask: opts.ask } : {}),
-      ...(opts.hostTools ? { hostTools: opts.hostTools } : {}),
-      // 图片内联按声明转发：不支持的后端只在 prompt 里列路径（上面 prompt 已包含），别把图片当内联参数塞给它
-      images: opts.caps && !opts.caps.imagesInline ? undefined : opts.images,
-      cwd: opts.root,
-      signal,
-      onProgress: (line, kind) => {
-        if (!signal.aborted) prog.push(line, kind);
-      },
+  // 续接旧 Agent 时它已经有系统要求和此前的对话，只发这一轮的任务
+  const resumePrompt = [`【当前任务】\n${opts.input}`, opts.images?.length && `【附带图片（本机文件，可直接查看）】\n${opts.images.join("\n")}`, AGENT_EFFICIENCY, AGENT_GUARDS].filter(Boolean).join("\n\n");
+  // 重试时捎带一句「接着做」：能续接会话的后端靠它接回上下文（不再整单重发），不能续接的至少知道先看工作区现状
+  const retryNote = "（系统消息：刚才这次运行失败，系统正在自动重试。请从中断的地方继续——已经完成的不用重做、已经说过的不用重复，接着往下做完。）";
+  // 这次运行是否已经产出实质过程（思考/正文/工具）：决定失败后能不能安全地自动重跑整单
+  let sawWork = false;
+  const attemptOnce = async (attempt: number) => {
+    // 中断要立刻生效：外部 Agent 在「准备中」（创建会话、提交任务）阶段往往不响应 signal，
+    // 所以这里不能干等 backend.run 自己返回，而是让「中断」和「运行结束」赛跑（每次尝试各挂一回）。
+    // backend 自己仍会收到 signal 去清理（杀进程 / 取消 run），只是用户界面不必等它。
+    let onAbort: (() => void) | undefined;
+    const aborted$ = new Promise<never>((_, reject) => {
+      const fail = () => reject(new Error(abortReason(signal)));
+      if (signal.aborted) return fail();
+      onAbort = fail;
+      signal.addEventListener("abort", fail, { once: true });
     });
-    running.catch(() => {}); // 赛跑输了之后它再失败也不算未处理异常
-    const r = await Promise.race([running, aborted$]);
-    prog.flush();
-    emit({ type: "done", reason: "final", text: r.text });
+    try {
+      const running = backend.run({
+        prompt: attempt === 0 ? prompt : `${prompt}\n\n${retryNote}`,
+        ...(opts.sessionKey
+          ? {
+              sessionKey: opts.sessionKey,
+              resumePrompt: attempt === 0 ? resumePrompt : [`【当前任务】\n${opts.input}`, opts.images?.length && `【附带图片（本机文件，可直接查看）】\n${opts.images.join("\n")}`, retryNote].filter(Boolean).join("\n\n"),
+              ...(opts.freshSession && attempt === 0 ? { freshSession: true } : {}),
+            }
+          : {}),
+        ...(opts.ask ? { ask: opts.ask } : {}),
+        ...(opts.hostTools ? { hostTools: opts.hostTools } : {}),
+        // 图片内联按声明转发：不支持的后端只在 prompt 里列路径（上面 prompt 已包含），别把图片当内联参数塞给它
+        images: opts.caps && !opts.caps.imagesInline ? undefined : opts.images,
+        cwd: opts.root,
+        signal,
+        onProgress: (line, kind) => {
+          if (kind === "text" || kind === "thinking" || kind === "tool") sawWork = true;
+          if (!signal.aborted) prog.push(line, kind);
+        },
+      });
+      running.catch(() => {}); // 赛跑输了之后它再失败也不算未处理异常
+      const r = await Promise.race([running, aborted$]);
+      prog.flush();
+      return r;
+    } finally {
+      if (onAbort) signal.removeEventListener("abort", onAbort);
+    }
+  };
+  try {
+    // 自动重试（最多 3 次）：后端自己会重连的（如 Cursor SDK）不再叠一层；
+    // 已经产出实质过程、后端又不能续接旧会话时不盲目重跑整单（可能重复已做完的事），直接失败走手动「继续」
+    const r = await withRetry(attemptOnce, {
+      signal,
+      delaysMs: opts.retryDelaysMs,
+      shouldRetry: err => {
+        if (backend.selfRetrying) return false;
+        if (!isRetryableRunError(err)) return false;
+        if (sawWork && !opts.caps?.resume) return false;
+        return true;
+      },
+      onRetry: n => prog.push(`外部 Agent 调用失败，正在自动重试（第 ${n}/${MAX_RETRIES} 次）…`, "status"),
+    });
+    const finalText = collapseRepeatedReply(r.value.text);
+    emit({ type: "done", reason: "final", text: finalText, ...(r.retries ? { retries: r.retries } : {}) });
     return {
       reason: "final",
-      text: r.text,
+      text: finalText,
       steps: 1,
-      tokens: r.usage?.total ?? 0,
-      messages: [...base, { role: "assistant", content: r.text }],
+      tokens: r.value.usage?.total ?? 0,
+      ...(r.retries ? { retries: r.retries } : {}),
+      messages: [...base, { role: "assistant", content: finalText }],
     };
   } catch (e: any) {
     prog.flush();
     const aborted = signal.aborted;
-    const error = aborted ? abortReason(signal) : `外部 Agent 失败：${e?.message ?? e}`;
-    emit({ type: "done", reason: aborted ? "aborted" : "error", error });
-    return { reason: aborted ? "aborted" : "error", text: "", steps: 1, tokens: 0, messages: base, error };
-  } finally {
-    if (onAbort) signal.removeEventListener("abort", onAbort);
+    const used = retriesUsedOf(e);
+    const error = aborted
+      ? abortReason(signal)
+      : used >= MAX_RETRIES
+        ? `外部 Agent 失败（已自动重试 ${used} 次仍失败）：${causeMessageOf(e)}`
+        : `外部 Agent 失败：${causeMessageOf(e)}`;
+    emit({ type: "done", reason: aborted ? "aborted" : "error", error, ...(used ? { retries: used } : {}) });
+    return { reason: aborted ? "aborted" : "error", text: "", steps: 1, tokens: 0, messages: base, error, ...(used ? { retries: used } : {}) };
   }
 }
 

@@ -1,6 +1,5 @@
 import { checkAgyLogin, checkCliCommand } from "./cli-check";
 import { isOpenCodeGo, normalizeEndpoint } from "./endpoint";
-import { DEFAULT_GEMINI_ACP_COMMAND, GEMINI_ACP_MODELS } from "./google";
 import { ANTIGRAVITY_MODELS, DEFAULT_ANTIGRAVITY_ACP_COMMAND } from "./google-antigravity";
 import { pricingForModels, type ModelPriceTag } from "./model-pricing";
 
@@ -22,7 +21,7 @@ export interface ProbeRequest {
   type?: string;
   baseURL?: string;
   apiKey?: string;
-  /** Google ACP：可执行文件路径（gemini / agy）；不填用默认命令名 */
+  /** Google Antigravity ACP：可执行文件路径（agy）；不填用默认命令名 */
   command?: string;
   /** 只要模型列表：不查账号信息 / 余额（对话框里的模型选择用，少一次网络往返） */
   skipUser?: boolean;
@@ -36,6 +35,8 @@ export interface ProbeResult {
   /** 模型 id → 免费 / 收费 标记（Google 按官方定价页 Free Tier；其它只认模型名里带 free 的） */
   pricing?: Record<string, ModelPriceTag>;
   user?: KeyUser;
+  /** ACP 类（Antigravity）实测的 CLI 登录态；未检测时不带 */
+  loggedIn?: boolean;
   error?: string;
 }
 
@@ -44,8 +45,7 @@ const TIMEOUT_MS = 12_000;
 export async function probeKey(req: ProbeRequest): Promise<ProbeResult> {
   if (req.type === "cursor-sdk") return probeCursor(req.apiKey ?? "", !!req.skipUser);
   let r: ProbeResult;
-  if (req.type === "google") r = await probeGoogle(req);
-  else if (req.type === "google-antigravity") r = await probeAntigravity(req);
+  if (req.type === "google-antigravity") r = await probeAntigravity(req);
   else if (req.type === "anthropic" || req.type === "openai-compat") r = await probeHttp(req);
   else return { ok: false, error: "该类型不支持获取模型列表" };
   // 统一挂上免费 / 收费标记（各分支也可以自己给）
@@ -63,31 +63,13 @@ async function probeAntigravity(raw: ProbeRequest): Promise<ProbeResult> {
   if (!cli.ok) return { ok: false, error: cli.error ?? `找不到 ${command}` };
   const models = [...ANTIGRAVITY_MODELS];
   const loggedIn = await checkAgyLogin(command);
-  const loginNote = loggedIn
-    ? "已登录（agy login --status 确认）"
-    : "登录状态未验证——请在终端运行 agy login，用 Google 账号在浏览器授权一次（agy login --status 可查是否已登录），未登录时实际对话会失败";
+  const loginNote = loggedIn ? "已登录" : "未登录，请点「账号登录」或在终端运行 agy login";
   return {
     ok: true,
     models,
     pricing: pricingForModels("google-antigravity", models),
-    user: raw.skipUser ? undefined : { note: `已找到 ${command}${cli.detail ? `（${cli.detail}）` : ""}。模型列表为 Antigravity 固定目录；${loginNote}` },
-  };
-}
-
-/**
- * Google Gemini（ACP）：检查本机 `gemini` 是否可启动，模型列表用内置兜底目录。
- * 凭据二选一：填了 API Key 走 Key 登录（免终端登录，经 env 传给 gemini 子进程）；没填则用 Gemini CLI 自己的登录态。
- */
-async function probeGoogle(raw: ProbeRequest): Promise<ProbeResult> {
-  const command = (raw.command ?? "").trim() || DEFAULT_GEMINI_ACP_COMMAND;
-  const cli = await checkCliCommand(command);
-  if (!cli.ok) return { ok: false, error: cli.error ?? `找不到 ${command}` };
-  const models = [...GEMINI_ACP_MODELS];
-  return {
-    ok: true,
-    models,
-    pricing: pricingForModels("google", models),
-    user: raw.skipUser ? undefined : { note: `已找到 ${command}${cli.detail ? `（${cli.detail}）` : ""}。${(raw.apiKey ?? "").trim() ? "已配置 API Key（走 Key 登录，免终端登录）" : "登录状态未验证；请先在终端运行 gemini 并选 Login with Google 登录一次（未登录时实际对话会失败），或填 API Key 走 Key 登录"}；实际可用模型以账号为准` },
+    loggedIn,
+    user: raw.skipUser ? undefined : { note: `已找到 ${command}${cli.detail ? `（${cli.detail}）` : ""}；${loginNote}` },
   };
 }
 

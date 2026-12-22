@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from "react";
+import { MAX_RETRIES } from "../../../../src/core/retry";
 import { explainRunError } from "../lib/runError";
 import type { LogEntry, RunView } from "../lib/steps";
 import { Icon } from "./Icon";
@@ -81,7 +82,7 @@ export function LiveLog({ view, startedAt, lastAt }: { view: RunView; startedAt?
 }
 
 /** 失败 / 中断：说清楚出了什么事、怎么办，并附上失败前最后的输出 */
-export function RunFailure({ text, aborted, log, onRetry }: { text: string; aborted?: boolean; log?: LogEntry[]; onRetry?: () => void }) {
+export function RunFailure({ text, aborted, log, retries, onRetry }: { text: string; aborted?: boolean; log?: LogEntry[]; retries?: number; onRetry?: () => void }) {
   const ex = explainRunError(text, aborted);
   const lastLog = (log ?? []).slice(-6);
   return (
@@ -91,6 +92,11 @@ export function RunFailure({ text, aborted, log, onRetry }: { text: string; abor
         <b>{ex.title}</b>
       </div>
       {ex.detail && <p className="runfail-detail">{ex.detail}</p>}
+      {!!retries && !ex.userAborted && (
+        <p className="runfail-detail" data-testid="run-failure-retries">
+          已自动重试 {retries} 次仍失败{retries >= MAX_RETRIES ? "（已达上限）" : ""}。
+        </p>
+      )}
       {ex.hints.length > 0 && (
         <ul className="runfail-hints">
           {ex.hints.map(h => (

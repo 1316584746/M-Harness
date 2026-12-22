@@ -5,7 +5,7 @@ import { api } from "../api";
 import { BranchPicker } from "../components/BranchPicker";
 import { Icon } from "../components/Icon";
 import { Markdown } from "../components/Markdown";
-import { repairFlatMarkdown } from "../lib/flatMarkdown";
+import { tidyReply } from "../lib/flatMarkdown";
 import { ModelPicker } from "../components/ModelPicker";
 import { useSlashMenu } from "../components/SlashMenu";
 import { ProviderPicker } from "../components/ProviderPicker";
@@ -934,7 +934,7 @@ export function TaskPage({
                   {/* 自由对话（无 step）：事件流若仍没有主文，用落盘 text 兜底。追问同步产物走 brief，正文在左侧，这里不重复贴 */}
                   {!r.user.step && st === "done" && r.ai.text?.trim() && !flowHasSay(r.ai.events) && (
                     <div className="ft-say" data-testid="flow-say-fallback">
-                      <Markdown text={repairFlatMarkdown(r.ai.text)} />
+                      <Markdown text={tidyReply(r.ai.text)} />
                     </div>
                   )}
                   {!!r.ai.changes?.length && <ChangesCard runId={r.ai.runId} changes={r.ai.changes} />}
@@ -943,7 +943,7 @@ export function TaskPage({
                       已自动清理本轮产生的 {r.ai.cleaned.length} 个临时文件：{r.ai.cleaned.slice(0, 6).join("、")}{r.ai.cleaned.length > 6 ? " 等" : ""}
                     </div>
                   )}
-                  {(st === "error" || st === "aborted") && <RunFailure text={r.ai.text ?? ""} aborted={st === "aborted"} onRetry={!running && r.n === lastRound?.n ? () => retryRef.current(r) : undefined} />}
+                  {(st === "error" || st === "aborted") && <RunFailure text={r.ai.text ?? ""} aborted={st === "aborted"} retries={r.ai.retries} onRetry={!running && r.n === lastRound?.n ? () => retryRef.current(r) : undefined} />}
                 </div>
                 {st === "running" && (
                   <div className="activity">
@@ -966,7 +966,7 @@ export function TaskPage({
     [visibleRounds, provider, running, chat.asks, lastRound?.n],
   );
   // 左侧产物 Markdown 也在输入时不重算（产物往往很长）
-  const shownMd = useMemo(() => (shown?.ai?.text ? repairFlatMarkdown(shown.ai.text) : ""), [shown?.ai?.text]);
+  const shownMd = useMemo(() => (shown?.ai?.text ? tidyReply(shown.ai.text) : ""), [shown?.ai?.text]);
 
   return (
     <section className="task" data-testid="task-page" data-phase={phase}>

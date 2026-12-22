@@ -118,7 +118,7 @@ describe("会话：点「重试 / 继续」", () => {
     const llm = await startEchoLlm();
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), "mh-retry-"));
     const providers = bad ? { echo: { ...llm.provider, baseURL: "http://127.0.0.1:1" } } : { echo: llm.provider };
-    const rt = new Runtime(parseConfig({ traceDir: path.join(dir, "t"), defaultProvider: "echo", providers }));
+    const rt = new Runtime(parseConfig({ traceDir: path.join(dir, "t"), defaultProvider: "echo", providers, limits: { retryDelaysMs: [0, 0, 0] } }));
     const sm = new SessionManager(rt, () => {}, { binding: id => (id === "oc_g" ? bind : undefined), repoPath: () => dir }, new ApprovalGate(), new AskGate());
     const metas: Array<{ token: string; label: string } | undefined> = [];
     const finals: Array<{ text: string; failed: boolean }> = [];
@@ -170,7 +170,7 @@ describe("会话：点「重试 / 继续」", () => {
       expect(r.label).toBe("重试");
       expect(click(h.sm, "ou_other", r.token)).toBe(false);
       expect(click(h.sm, "ou_owner", r.token)).toBe(true);
-      for (let i = 0; i < 100 && h.finals.length < 2; i++) await new Promise(r => setTimeout(r, 100)); // 模型连不上会自己重试几次，要等一会儿
+      for (let i = 0; i < 300 && h.finals.length < 2; i++) await new Promise(r => setTimeout(r, 100)); // 模型连不上会自己重试几次，要等一会儿
       expect(h.finals).toHaveLength(2); // 又跑了一遍（还是失败，因为模型还是坏的）
       expect(click(h.sm, "ou_owner", r.token)).toBe(false); // 这个按钮用过了
       expect(click(h.sm, "ou_owner", "nope")).toBe(false);

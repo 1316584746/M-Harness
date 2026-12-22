@@ -211,6 +211,8 @@ export function commandExists(command: string, cwd = process.cwd()): boolean {
 
 /** agy 登录状态：`agy login --status` 退出码 0 = 已登录。没有该子命令的旧版本会非 0 退出，所以只认 0 */
 export async function checkAgyLogin(command: string): Promise<boolean> {
-  const r = await runCliOnce(command, ["login", "--status"]);
+  // 已登录状态的查询要走网络校验，实测在 5~11 秒间波动：给 8 秒默认超时会被误判成未登录
+  //（检测文案、可用提供方过滤和发送前拦截都用这一判定），放宽到 20 秒与登录流程的 15 秒留足余量
+  const r = await runCliOnce(command, ["login", "--status"], 20_000);
   return r?.code === 0;
 }

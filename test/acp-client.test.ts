@@ -43,7 +43,7 @@ describe("ACP 客户端", () => {
   it("initialize → session/new → session/prompt，并自动允许 permission、收集文本", async () => {
     const { child, stdinChunks, stdout } = fakeChild();
     const spawnFn = vi.fn(() => child) as any;
-    const client = new AcpClient({ command: "gemini", args: ["--acp"], spawnFn });
+    const client = new AcpClient({ command: "agy", args: ["acp"], spawnFn });
 
     const startP = client.start();
     // 等 initialize 写出
@@ -135,10 +135,10 @@ describe("acpAgent 后端", () => {
 
     const backend = acpAgent({
       id: "g",
-      command: "gemini",
-      args: ["--acp"],
-      model: "gemini-2.5-flash",
-      label: "Gemini",
+      command: "agy",
+      args: ["acp"],
+      model: "gemini-3.8-flash",
+      label: "Google Antigravity",
       connect: () => makeClient(),
     });
 
