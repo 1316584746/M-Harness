@@ -84,7 +84,10 @@ jobs:
 
   release:
     needs: build
-    if: startsWith(github.ref, 'refs/tags/v')
+    # mac 格排不上构建机时是被平台「取消」（不是失败）：continue-on-error 只兜失败、兜不住取消，
+    # 被取消的需要方会让发布任务被跳过。!cancelled() 指整个运行没被取消——单格被取消时发布照样跑，
+    # 拿已打好的 Windows / Linux 产物发版（mac 包没打出来就先不带）。
+    if: ${{ startsWith(github.ref, 'refs/tags/v') && !cancelled() }}
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
