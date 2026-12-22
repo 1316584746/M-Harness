@@ -80,7 +80,7 @@ export function isApprovalToApply(text: string): boolean {
 export function questionHoldExtra(stepName?: string): string {
   const where = stepName?.trim() ? `左边「${stepName.trim()}」产物` : "左侧产物";
   return [
-    "【先回答再改】用户这句话里有提问。先在对话里直接回答问题，不要只改产物、不回答。一句话里有多个问题时，先自行拆开分析，每个都要回答；这一轮不受简短回复限制。",
+    "【先回答】用户这句话里有提问。先像对话一样把问题答清楚，不要只改产物、不回答。一句话里有多个问题时，先自行拆开分析，每个都要回答；这一轮不受简短回复限制。",
     `如果同一句还要求改产物，先说明准备怎么改，等用户确认后再写入。这一轮不要输出完整产物，不要改${where}。`,
   ].join("");
 }
@@ -134,7 +134,7 @@ export function chatAnswer(userText: string, reply: string): string {
   if (!body) return "";
   if (isPureProductReply(body)) return "";
   if (body.length <= 4000) return body;
-  return `${body.slice(0, 4000).trim()}\n…（完整内容已同步到左侧产物，点左侧查看）`;
+  return `${body.slice(0, 4000).trim()}\n…（全文在左侧产物里）`;
 }
 
 /** 先确认再写入：这一轮只给建议并提问，不改左侧产物。建议在回复正文里给，不要先弹提问卡（卡片会赶在建议送达前出现） */
@@ -142,7 +142,7 @@ export function approvalWaitExtra(stepName?: string): string {
   const where = stepName?.trim() ? `左边「${stepName.trim()}」产物` : "左侧产物";
   return [
     "【先确认再写入】用户要你先给出建议，等他确认或通过之后再写入文档、改产物。",
-    "这一轮：查清依据，把处理建议和可选做法写在对话回复里（写清依据，标明你推荐哪一个；这一轮不受简短回复限制），并在回复末尾用一句话请用户确认。不要调用提问工具（卡片会赶在建议送达前弹出）。",
+    "这一轮：查清依据后，像跟人商量一样把建议说清楚——依据是什么、可选做法有哪些、你推荐哪一个以及为什么（这一轮不受简短回复限制），末尾用一句话请用户确认。不要调用提问工具（卡片会赶在建议送达前弹出）。",
     `不要输出完整产物，不要改${where}，也不要写进文档。用户确认后的下一轮再改。`,
   ].join("");
 }
@@ -203,7 +203,7 @@ export function needsAnswerFollowUp(supplement: string, productRound: boolean, r
 
 /** 步骤轮里带了提问：先在正文开头逐条回答，再输出完整产物正文（回答用编号列表，不要用 # 标题分段） */
 export function answerFirstExtra(): string {
-  return "【必须回答】用户这句话里如果有提问、或引用/点名的文档（评审文档、PRD、需求文档）里有待回答的问题或修改意见，先在回复开头直接回答，不要只改产物、不回答问题。文档里有几条问题/意见就逐条答几条，每条写清现状、是否已改、为什么。一句话里有多个问题时，先自行拆开，每个都要回答。回答不要用 # 标题分段，逐问用编号列表开头；回答单独成段，然后空一行，再从一级标题「# 」开始输出完整产物。左侧只收标题之后的产物正文。";
+  return "【必须回答】用户这句话里如果有提问、或引用/点名的文档（评审文档、PRD、需求文档）里有待回答的问题或修改意见，先在回复开头直接回答，不要只改产物、不回答问题。文档里有几条问题/意见就逐条答几条，每条写清现状、是否已改、为什么。一句话里有多个问题时，先自行拆开，每个都要回答。回答像跟人说话一样自然：只有一个问题时就一段话说清，不用硬套编号；多个问题时逐个编号回答。不要用 # 标题分段（会和产物正文混在一起）；回答单独成段，然后空一行，再从一级标题「# 」开始输出完整产物。左侧只收标题之后的产物正文。";
 }
 
 /**
@@ -222,6 +222,22 @@ export function isProductRevision(text: string, stepName?: string): boolean {
   if (asksQuestion(t)) return false;
   if (isApprovalToApply(t)) return true;
   return hasProductEditIntent(t, stepName);
+}
+
+/**
+ * 只问不改：有提问、没有明确动手口令（改成多少 / 把…补上 / 直接写入 / 重新跑一遍）。
+ * 点步骤时在弹框补充里只问这一句（如「这个字段目前这样加是最优方案了吧？」）就只回答、不重跑整步重写产物；
+ * 真要改或重跑的句子自带动手词，不会被判成纯提问。
+ */
+export function isPlainQuestion(text: string): boolean {
+  const t = text.replace(/\s+/g, " ").trim();
+  if (!t || waitsForApproval(t) || isApprovalToApply(t) || !asksQuestion(t)) return false;
+  if (/(?:重新跑|再跑|重跑|重试|重新执行|再执行|跑一遍|执行一遍)/.test(t)) return false;
+  if (/(?:直接|马上|立刻)(?:去|给|帮|把)?.{0,12}(?:改|补|更新|写入|写进|同步|删|覆盖|重写|调整|加上)/.test(t)) return false;
+  if (/把.{0,40}(?:改成|改为|换成|改写|修改成|删掉|删除|去掉|移除|补上|补全|加上|增加|新增|写入|写进|更新|调整)/.test(t)) return false;
+  if (/^(?:请|麻烦|帮我)?\s*(?:改|补上|补全|更新|调整|重写|完善|润色|补充(?!说明|解释)|加上|删掉|去掉|删除|修改)/.test(t)) return false;
+  if (/(?:改成|改为|换成|修改成|更新成|调整为|调整成)\s*\S+/.test(t)) return false;
+  return true;
 }
 
 /** 这句话里有没有明确的动手改稿词（不看问句/拍板/先行确认）：判断「带问句的那半句是不是也要改产物」用 */

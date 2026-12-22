@@ -88,7 +88,7 @@ export const manualId = () => `m${Date.now().toString(36)}${Math.random().toStri
 
 export type TaskPhase = "todo" | "running" | "waiting" | "broken" | "done";
 
-export const PHASE_TEXT: Record<TaskPhase, string> = { todo: "待确认", running: "进行中", waiting: "等待回复", broken: "已中断", done: "已完成" };
+export const PHASE_TEXT: Record<TaskPhase, string> = { todo: "未开始", running: "进行中", waiting: "等你回复", broken: "已中断", done: "已完成" };
 
 /** 任务现在处于什么阶段：还没开始 / AI 在跑 / 等你回复 / 上次中断了 / 已完成 */
 export function taskPhase(t: Task, s?: Session | null): TaskPhase {

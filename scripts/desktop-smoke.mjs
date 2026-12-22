@@ -1284,7 +1284,7 @@ else { console.error("unknown"); process.exit(2); }`,
   ok("点排期条只建任务，不在排期下面展开详情", await ev(`!document.querySelector('[data-testid="gantt-detail"]')`));
 
   // 点需求：左侧创建任务；点任务：打开任务详情（需求信息 / 关联仓库 / 改动 / MCP / 事件流）
-  ok("点排期条后，左侧「进行中的任务」里多了一个以需求命名的任务，状态待确认", await ev(`(() => { const it = document.querySelectorAll('[data-testid="task-item"]'); const nav = document.querySelector('[data-testid="task-nav"]'); return it.length === 1 && it[0].innerText.includes('飞书排期A') && it[0].innerText.includes('待确认') && !!nav && nav.innerText.includes('进行中的任务') && nav.innerText.includes('今天'); })()`));
+  ok("点排期条后，左侧「进行中的任务」里多了一个以需求命名的任务，状态未开始", await ev(`(() => { const it = document.querySelectorAll('[data-testid="task-item"]'); const nav = document.querySelector('[data-testid="task-nav"]'); return it.length === 1 && it[0].innerText.includes('飞书排期A') && it[0].innerText.includes('未开始') && !!nav && nav.innerText.includes('进行中的任务') && nav.innerText.includes('今天'); })()`));
   ok("工作台的侧边栏里只有任务，没有历史对话", await ev(`!!document.querySelector('.nav [data-testid="task-nav"]') && !document.querySelector('.nav [data-testid="session-group"]') && !document.querySelector('.nav [data-testid="session-item"]:not(.task-item)')`));
   await newChat();
   await until(`!!document.querySelector('.nav [data-testid="session-group"]')`);
@@ -1300,7 +1300,7 @@ else { console.error("unknown"); process.exit(2); }`,
   fs.appendFileSync(readmeFile, "line a\nline b\n");
   await ev(`document.querySelector('[data-testid="task-item"]').click()`);
   await until(`document.querySelector('[data-testid="task-page"]') && !document.querySelector('[data-testid="task-page"]').closest('[hidden]')`);
-  ok("点任务进入任务详情：标题是需求名、状态待确认", await ev(`document.querySelector('[data-testid="task-title"]').innerText === '飞书排期A' && document.querySelector('[data-testid="task-phase"]').innerText.includes('待确认') && document.querySelector('[data-testid="task-item"]').classList.contains('active')`));
+  ok("点任务进入任务详情：标题是需求名、状态未开始", await ev(`document.querySelector('[data-testid="task-title"]').innerText === '飞书排期A' && document.querySelector('[data-testid="task-phase"]').innerText.includes('未开始') && document.querySelector('[data-testid="task-item"]').classList.contains('active')`));
   ok("详情有 基本信息 / 上下文看板 / MCP / 改动 / 任务文件夹 / 关联仓库 / 事件流 / 输入框", await ev(`['task-info-btn','task-ctx-board-btn','task-mcp-btn','task-diff','task-folder','task-repo-add','task-flow','task-composer','task-back'].every(i => !!document.querySelector('[data-testid="' + i + '"]'))`));
   ok("页眉没有挂起/完成/放弃按钮了，完成是流程条末尾的终点节点且排在最后一步之后", await ev(`(() => { const steps = document.querySelectorAll('[data-testid="sf-step"]'); const last = steps[steps.length - 1]; return !!last && last.hasAttribute('data-terminal') && last.innerText.includes('任务完成') && !document.querySelector('[data-testid="task-done"]') && !document.querySelector('[data-testid="task-drop"]') && steps.length > 1; })()`));
   ok("输入框里预填了让 AI 读取这个需求的提示词", await ev(`(() => { const v = document.querySelector('[data-testid="task-input"]').value; return v.includes('飞书排期A') && v.includes('feishu_project_read'); })()`));

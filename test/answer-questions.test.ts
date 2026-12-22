@@ -32,7 +32,7 @@ describe("一句话里的多个问题要拆开并全部回答", () => {
   it("多个问题时附上逐条回答要求", () => {
     const p = multiQuestionPrompt("dryRun是啥？要不要洗数据？");
     expect(p).toContain("有 2 个问题");
-    expect(p).toContain("每个问题都要答");
+    expect(p).toContain("每个问题都要回答");
     expect(p).toContain("1. dryRun是啥");
     expect(p).toContain("2. 要不要洗数据");
   });

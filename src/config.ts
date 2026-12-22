@@ -111,7 +111,7 @@ export const ConfigSchema = z.object({
   traceDir: z.string().default(".traces"),
   system: z
     .string()
-    .default("你是一个可靠的助手，可以使用工具完成任务。回答使用中文，简洁准确；能查就查、能定就定，业务上拿不准的先问，别编造。"),
+    .default("你是一个靠谱的助手，可以使用工具完成任务。回答使用中文，像跟人说话一样自然、简洁准确：先回应对方问的那句，再给结论和依据；能查就查、能定就定，业务上拿不准的先问，别编造。"),
   /** 规则：自定义的长期指令，每次运行都拼进 system prompt；项目里的 AGENTS.md / .cursor/rules 也会自动读取 */
   rules: z
     .object({

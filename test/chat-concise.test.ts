@@ -5,10 +5,11 @@ import { ASK_USER_DESCRIPTION } from "../src/tools/ask-user";
 import { parseConfig } from "../src/config";
 
 describe("对话回复要简短：不要「待确认 / 还没确定 / 假设」这类废话", () => {
-  it("AGENT_EFFICIENCY：只写结果本身、1~3 句；不写待确认/未确定/假设等模板清单", () => {
-    expect(AGENT_EFFICIENCY).toContain("回复只写结果本身");
+  it("AGENT_EFFICIENCY：先回应用户再说结果；不写待确认/未确定/假设等模板清单", () => {
+    expect(AGENT_EFFICIENCY).toContain("先回应用户这句话");
+    expect(AGENT_EFFICIENCY).toContain("再说结果本身");
     expect(AGENT_EFFICIENCY).toContain("不要写「待确认」「未确定」「待定」「假设」「风险点」「下一步建议」");
-    expect(AGENT_EFFICIENCY).toContain("几条要点或 1~3 句就够");
+    expect(AGENT_EFFICIENCY).toContain("简单事几句话说清即可");
     expect(AGENT_EFFICIENCY).toContain("直接做完再报结果");
     expect(AGENT_EFFICIENCY).toContain("不要摆出来让用户确认");
     expect(AGENT_EFFICIENCY).toContain("必须先问");
@@ -22,7 +23,7 @@ describe("对话回复要简短：不要「待确认 / 还没确定 / 假设」�
     expect(AGENT_GUARDS).toContain("合理默认");
     expect(AGENT_GUARDS).toContain("废话清单");
     // 外部 Agent 的边界提示也带上这套规则
-    expect(agentSafetyPrompt("/tmp/root", true)).toContain("回复只写结果本身");
+    expect(agentSafetyPrompt("/tmp/root", true)).toContain("先回应用户这句话");
   });
 
   it("ask 引导 / ask_user 工具说明：不问小细节，不让模型把假设列进最终回复", () => {

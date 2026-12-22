@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { approvalWaitExtra, asksQuestion, artifactBlock, chatAnswer, isApprovalToApply, isProductRevision, isPureProductReply, latestProductsFromTurns, needsAnswerFollowUp, productBody, productDisplayRound, productRevisionExtra, questionHoldExtra, resolveMentionedProduct, resolveProductRevision, stepKeyInfo, waitsForApproval } from "../desktop/renderer/src/lib/taskArtifacts";
+import { approvalWaitExtra, asksQuestion, artifactBlock, chatAnswer, isApprovalToApply, isPlainQuestion, isProductRevision, isPureProductReply, latestProductsFromTurns, needsAnswerFollowUp, productBody, productDisplayRound, productRevisionExtra, questionHoldExtra, resolveMentionedProduct, resolveProductRevision, stepKeyInfo, waitsForApproval } from "../desktop/renderer/src/lib/taskArtifacts";
 import { groupSystem, type TaskGroupBinding } from "../src/channels/group-task";
 import { GROUP_ANSWER_GUIDE, unboundGroupRules } from "../src/prompt/group";
 
@@ -182,7 +182,7 @@ describe("哪些话算「改产物」（才同步左侧）", () => {
     expect(isProductRevision("为什么改成62天？", "方案设计")).toBe(false);
     expect(isApprovalToApply("改吧")).toBe(true);
     expect(isProductRevision("改吧", "方案设计")).toBe(true);
-    expect(questionHoldExtra("方案设计")).toContain("先在对话里直接回答问题");
+    expect(questionHoldExtra("方案设计")).toContain("先像对话一样把问题答清楚");
     expect(questionHoldExtra("方案设计")).toContain("每个都要回答");
     const reply = "dryRun 是只演练、不落库的开关。\n\n# 方案\n有效期 62 天";
     expect(chatAnswer(mixed, reply)).toContain("dryRun 是只演练");
@@ -192,6 +192,18 @@ describe("哪些话算「改产物」（才同步左侧）", () => {
       { role: "assistant", text: reply, status: "done" },
     ]);
     expect(products[0]?.text).toBe("# 方案\n有效期 62 天");
+  });
+
+  it("只是问一句、没有改稿/重跑口令 → 纯提问，不直接重写产物", () => {
+    expect(isPlainQuestion("这个字段目前这样加是最优方案了吧？")).toBe(true);
+    expect(isProductRevision("这个字段目前这样加是最优方案了吧？", "方案设计")).toBe(false);
+    expect(isPlainQuestion("这个需求影响哪些服务？")).toBe(true);
+    expect(isPlainQuestion("把接口清单补上，对吗？")).toBe(false);
+    expect(isPlainQuestion("65天改成62天合理吗？")).toBe(false);
+    expect(isPlainQuestion("重新跑一遍，为什么上次失败？")).toBe(false);
+    expect(isPlainQuestion("通过，写入文档")).toBe(false);
+    expect(isPlainQuestion("按新方案重新输出一遍")).toBe(false);
+    expect(isPlainQuestion("")).toBe(false);
   });
 
   it("群里让按对方结论改方案 → 绑到「方案设计」产物", () => {

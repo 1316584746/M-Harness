@@ -15,9 +15,9 @@ describe("briefSegs：推进动作的事件流不重复贴整份产物", () => {
     expect(r[0].say).toBe("读建表脚本");
   });
 
-  it("运行中：正在写的长文字显示成「正在撰写产物」，不贴原文", () => {
+  it("运行中：正在写的长文字显示成「正在写全文，完成后在左侧看」，不贴原文", () => {
     const r = briefSegs([{ at: 1, say: long, items: [] }], true);
-    expect(r[0].say).toContain("正在撰写产物");
+    expect(r[0].say).toContain("正在写全文");
     expect(r[0].say).not.toContain("产物正文");
   });
 
@@ -48,7 +48,7 @@ describe("briefSegs：推进动作的事件流不重复贴整份产物", () => {
     ];
     expect(briefSegs(mid, false)).toHaveLength(1);
     const running = briefSegs([{ at: 1, say: "# 方案\n刚写了一节。", items: [] }], true);
-    expect(running[0].say).toContain("正在撰写产物");
+    expect(running[0].say).toContain("正在写全文");
   });
 
   it("没有文字的段落原样保留", () => {

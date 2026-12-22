@@ -32,7 +32,7 @@ import { useAtBottom, useStickBottom } from "../lib/useStickBottom";
 import { parseGroupTag } from "../../../../src/channels/group-task";
 import { isRunning, type ChatStore, type StepRef, type Turn } from "../lib/chatStore";
 import { blockedSteps, branchNote, composeStep, flowSteps, landingStepName, visibleSteps } from "../lib/actionSteps";
-import { answerFirstExtra, approvalWaitExtra, asksQuestion, chatAnswer, hasProductEditIntent, isApprovalToApply, isProductRevision, isPureProductReply, latestProductsFromTurns, needsAnswerFollowUp, productBody, productDisplayRound, productRevisionExtra, questionHoldExtra, resolveMentionedProduct, resolveProductRevision, stepKeyInfo, waitsForApproval } from "../lib/taskArtifacts";
+import { answerFirstExtra, approvalWaitExtra, asksQuestion, chatAnswer, hasProductEditIntent, isApprovalToApply, isPlainQuestion, isProductRevision, isPureProductReply, latestProductsFromTurns, needsAnswerFollowUp, productBody, productDisplayRound, productRevisionExtra, questionHoldExtra, resolveMentionedProduct, resolveProductRevision, stepKeyInfo, waitsForApproval } from "../lib/taskArtifacts";
 import { parseContinue } from "../../../../src/prompt/continue";
 import { verifyAdvance } from "../lib/advance";
 import { ChangesCard } from "../components/ChangesCard";
@@ -593,7 +593,7 @@ export function TaskPage({
     const approvalPendingStep = isApprovalToApply(userText) ? lastPendingStep : undefined;
     const approvalProduct = approvalPendingStep ? products.find(p => p.name === approvalPendingStep.name) : undefined;
     const waitApproval = override === undefined && !o?.step && waitsForApproval(userText);
-    const questionHold = override === undefined && !o?.step && !contStep && !waitApproval && asksQuestion(userText) && (!!activeProductStep || !!mentioned || (!!slashAction && hasProductEditIntent(userText)));
+    const questionHold = override === undefined && !o?.step && !contStep && !waitApproval && asksQuestion(userText) && (!!activeProductStep || !!mentioned || (!!slashAction && (hasProductEditIntent(userText) || isPlainQuestion(userText))));
     // 先确认/带问句改稿这轮不跑步骤：斜杠只发补充原文，不发拼好的模板
     if ((waitApproval || questionHold) && slashAction) text = raw.trim();
     const namedRev = override === undefined && !o?.step && !slashAction && !contStep && !waitApproval && !questionHold ? (approvalProduct ?? resolveProductRevision(text, products)) : undefined;
@@ -735,6 +735,10 @@ export function TaskPage({
     if (instruction && waitsForApproval(instruction)) {
       return send(instruction, { fresh: o.fresh, extra: approvalWaitExtra(stepDef?.name), ...(stepDef ? { pendingStep: { id: stepDef.id, name: stepDef.name } } : {}) });
     }
+    // 弹框里补的指令只是提问（「这个字段目前这样加是最优方案了吧？」）：只回答、不重跑整步、不重写产物，步骤记下等下一轮
+    if (instruction && isPlainQuestion(instruction)) {
+      return send(instruction, { fresh: o.fresh, extra: questionHoldExtra(stepDef?.name), ...(stepDef ? { pendingStep: { id: stepDef.id, name: stepDef.name } } : {}) });
+    }
     // 这一步之前已经有产物：让 AI 在它的基础上修改，最后仍交一份完整的最新产物，覆盖原来的，不另起一份
     const prevDone = stepDef ? [...rounds].reverse().find(r => r.user.step?.name === stepDef.name && r.ai?.status === "done" && r.ai.text) : undefined;
     const extra = prevDone?.ai?.text
@@ -842,7 +846,7 @@ export function TaskPage({
     const supplement = round.user.question ?? (round.user.step ? "" : round.user.text);
     const need = needsAnswerFollowUp(supplement, !!(round.user.step || round.user.revise || round.user.pendingStep), round.ai.text ?? "");
     if (!need) return;
-    const askText = "（系统自动追问）上一条回复只给了产物全文、没有在对话里逐条回答问题。请只在对话里逐条回答，不要输出完整产物正文。";
+    const askText = "刚才那条光同步产物了，你的问题还没在对话里回答，这条补上——请只在对话里逐条回答，不要输出完整产物正文。";
     const body = [
       askText,
       need.docRef ? "要回答的问题在用户引用/点名的文档（评审文档、PRD、需求文档）里：逐条列出每个问题/意见，写清现状、是否已改、为什么。结合上一条回复已经改好的产物回答，缺的依据顺手查证。" : "",
@@ -989,7 +993,7 @@ export function TaskPage({
                   {/* 步骤轮（方案设计 / 进行开发…）：正文就是这一步的产物、已同步到左侧产物栏，对话里不再全贴一遍（长文把事件流淹了），只给一行提示；点它回左侧看这份产物（右侧铺满/看板开着时顺带切回来） */}
                   {r.user.step && st === "done" && r.ai.text?.trim() && (
                     <div className="step-summary-note" data-testid="flow-step-product">
-                      已同步到左侧「{r.user.step.name}」产物栏，
+                      「{r.user.step.name}」写好了，放在左侧了，
                       <a
                         className="link"
                         onClick={() => {

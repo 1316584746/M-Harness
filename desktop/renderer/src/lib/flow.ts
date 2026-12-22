@@ -325,7 +325,7 @@ export function conclusionSegs(segs: FlowSeg[], running: boolean): FlowSeg[] {
 /**
  * 「推进动作」的事件流只留简短进度：AI 最后写出来的整份产物会显示在左边，这里不再重复贴一遍。
  * - 跑完后：最后那段只有说明、没有后续步骤的文字就是产物本身，去掉；
- * - 太长的说明（多半是在写产物）：运行中写成「正在撰写产物」，其余的截成一行。
+ * - 太长的说明（多半是在写产物）：运行中写成「正在写全文，完成后在左侧看」，其余的截成一行。
  */
 export function briefSegs(segs: FlowSeg[], running: boolean, max = 160): FlowSeg[] {
   const out: FlowSeg[] = [];
@@ -335,12 +335,12 @@ export function briefSegs(segs: FlowSeg[], running: boolean, max = 160): FlowSeg
     if (trailing && !running) return;
     // 带标题的段基本是产物正文（外部 Agent 常把整份方案当消息流式吐出来）：不管供给方是谁都不往对话区贴，留着这段的工具过程
     if (/(^|\n)#{1,3}\s+\S/.test(s.say)) {
-      if (trailing && running) out.push({ ...s, say: "正在撰写产物…（完成后显示在左侧）" });
+      if (trailing && running) out.push({ ...s, say: "正在写全文，完成后在左侧看" });
       else if (s.items.length) out.push({ ...s, say: undefined });
       return;
     }
     if (s.say.length <= max) return void out.push(s);
-    const say = trailing ? "正在撰写产物…（完成后显示在左侧）" : s.say.replace(/\s+/g, " ").trim().slice(0, 60) + "…";
+    const say = trailing ? "正在写全文，完成后在左侧看" : s.say.replace(/\s+/g, " ").trim().slice(0, 60) + "…";
     out.push({ ...s, say });
   });
   return out;

@@ -91,7 +91,7 @@ export function multiQuestionPrompt(text: string): string | undefined {
   const qs = splitUserQuestions(text);
   if (qs.length < 2) return undefined;
   return [
-    `【逐条回答】用户这一句里有 ${qs.length} 个问题。先自行拆开、分别查清，再逐条回答。每个问题都要答，不能只答其中一个，也不能合成一句带过。`,
+    `【逐条回答】用户这一句里有 ${qs.length} 个问题——先自行拆开、分别查清，像跟人对话一样逐个答清楚：每个问题都要回答，不能只答其中一个，也不能合成一句带过。`,
     ...qs.map((q, i) => `${i + 1}. ${q}`),
   ].join("\n");
 }
