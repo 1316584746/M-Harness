@@ -64,6 +64,7 @@ async function main() {
       try {
         const r = await rt.runTask({
           input,
+          question: input,
           provider: values.provider,
           workspace: values.workspace,
           approve: values.yes ? approveAll : makeApprover(rl!),
@@ -142,6 +143,7 @@ async function chat(rt: Runtime, values: { provider?: string; workspace?: string
     try {
       const r = await rt.runTask({
         input: line,
+        question: line,
         provider,
         history,
         workspace: values.workspace,

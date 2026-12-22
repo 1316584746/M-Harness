@@ -11,6 +11,7 @@ import { toHostTools } from "./tools/host-tools";
 import { AGENT_EFFICIENCY, AGENT_GUARDS, agentSafetyPrompt } from "./prompt/agent-safety";
 import { scopePluginTools } from "./prompt/plugin-scope";
 import { askGuidePrompt } from "./prompt/ask-guide";
+import { multiQuestionPrompt } from "./prompt/answer-questions";
 import { incidentPrompt, looksLikeIncident } from "./prompt/incident";
 import { builtinTools } from "./tools/builtin";
 import { dingtalkProjectTools } from "./tools/dingtalk-project";
@@ -37,6 +38,8 @@ export interface ExtraTools {
 
 export interface TaskRequest {
   input: string;
+  /** 用户原话。一句话里有多个问题时，用来拆开并要求逐条回答；不给就不拆整段 input，避免把上下文里的问句算进去 */
+  question?: string;
   /** 这一轮最多几步；不给就用配置里的 limits.maxSteps */
   maxSteps?: number;
   /** 附带的图片（本机文件绝对路径），发给支持图片的模型 / Agent */
@@ -356,7 +359,7 @@ export class Runtime {
       provider,
       tools: baseTools,
       system,
-      input: droppedNote ? `${req.input}\n\n${droppedNote}` : req.input,
+      input: [req.input, multiQuestionPrompt(req.question ?? ""), droppedNote].filter(Boolean).join("\n\n"),
       images: req.images,
       history: req.history,
       maxSteps: req.maxSteps ?? this.config.limits.maxSteps,

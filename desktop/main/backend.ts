@@ -1804,6 +1804,7 @@ export class Backend {
       if (loginErr) throw new Error(loginErr);
       const r = await this.rt.runTask({
         input: req.input,
+        ...(mir?.question || g?.msg.text ? { question: mir?.question || g?.msg.text } : {}),
         images: Array.isArray(req.images) ? req.images.filter(p => typeof p === "string").slice(0, MAX_IMAGES) : undefined,
         provider: req.provider,
         history: req.history,
@@ -1972,6 +1973,7 @@ export class Backend {
       if (loginErr) throw new Error(loginErr);
       const r = await this.rt.runTask({
         input: a.prompt,
+        question: a.prompt,
         provider: a.provider || this.config.defaultProvider,
         history: [],
         workspace: a.workspace,

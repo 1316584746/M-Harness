@@ -375,6 +375,7 @@ export class SessionManager {
       const r = await this.rt.runTask({
         // 群聊记录（msg.context）放在提问前面，只给 AI 看
         input: `${msg.context ? msg.context + "\n\n" : ""}${cont ? continuePrompt(s.last, cont.extra) : ""}${bind && msg.guest ? `【群成员提问】${msg.text}` : msg.text}`,
+        question: msg.text,
         ...(msg.images?.length ? { images: msg.images } : {}),
         provider,
         history: s.history,

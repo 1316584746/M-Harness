@@ -19,6 +19,8 @@ export interface AdvanceOptions {
   fresh: boolean;
   /** 选的是哪一步（自带步骤的 id，如 build；自定义动作是它自己的 id） */
   stepId?: string;
+  /** 用户在弹框里补的原话（合成模板后模板里的问句不算用户的问题，单独带过来判断先确认/提问） */
+  instruction?: string;
 }
 
 interface Props {
@@ -60,7 +62,7 @@ export function AdvanceDialog({ builtins, actions, vars, blocked = {}, agent, ha
   const toggle = (k: string) => setShut(s => (s.has(k) ? new Set([...s].filter(x => x !== k)) : new Set([...s, k])));
   const go = () => {
     if (!text) return;
-    onAdvance(text, { fresh: hasHistory && !cont, stepId: sel ?? undefined });
+    onAdvance(text, { fresh: hasHistory && !cont, stepId: sel ?? undefined, instruction: input });
     onClose();
   };
   const card = (a: AdvanceAction, sub: string) => {

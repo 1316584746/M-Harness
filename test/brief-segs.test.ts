@@ -32,6 +32,25 @@ describe("briefSegs：推进动作的事件流不重复贴整份产物", () => {
     expect(r[1].say).toBe("再查接口");
   });
 
+  it("带标题的产物段（外部 Agent 流式吐的全文）：不管长短都不往对话区贴，工具过程保留", () => {
+    const segs: FlowSeg[] = [
+      { at: 1, say: "# 方案设计\n第一章：背景。", items: [tool] },
+      { at: 2, say: "再查接口", items: [tool] },
+    ];
+    const r = briefSegs(segs, false);
+    expect(r[0].say).toBeUndefined();
+    expect(r[0].items).toHaveLength(1);
+    expect(r[1].say).toBe("再查接口");
+    // 没有工具的纯产物段（不在尾部）整段去掉；运行中在尾部显示撰写中占位
+    const mid: FlowSeg[] = [
+      { at: 1, say: "## 接口清单\n字段如下。", items: [] },
+      { at: 2, say: "继续核对", items: [tool] },
+    ];
+    expect(briefSegs(mid, false)).toHaveLength(1);
+    const running = briefSegs([{ at: 1, say: "# 方案\n刚写了一节。", items: [] }], true);
+    expect(running[0].say).toContain("正在撰写产物");
+  });
+
   it("没有文字的段落原样保留", () => {
     expect(briefSegs([{ at: 1, items: [tool] }], false)).toHaveLength(1);
   });

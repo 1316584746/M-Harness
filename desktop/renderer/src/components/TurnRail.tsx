@@ -9,7 +9,7 @@ import { Icon } from "./Icon";
  * 鼠标放上去显示这一问的摘要，点一下跳到那一问。
  * （旧做法是只显示当前附近 8 根的滑动窗口：轮次一多，短线不停换位、当前问还会掉出窗口，体验差。）
  *
- * 问数超过 40 时短线会糊成一段、悬停点不准，改收成一条脊（飞书文档 / Notion 大纲点那套）：
+ * 问数超过 24 时短线会糊成一段、悬停点不准，改收成一条脊（飞书文档 / Notion 大纲点那套）：
  * 只留首问、尾问两个锚点，中间一个展开按钮，当前位置用主题色短条在脊上滑动指示；
  * 悬停或点开弹出全量列表（编号 + 问 / 答摘要，当前问高亮），点任意一项跳转。
  */
@@ -141,7 +141,7 @@ export const TurnRail = memo(function TurnRail({ scroller, turns, onReveal }: { 
         {open && (
           <div className="tr-panel" ref={panelRef} data-testid="turn-rail-panel">
             <div className="tr-panel-head">
-              全部 {n} 问 <span>点任意一问跳转</span>
+              提问时间线 <span>{n} 项 · 点任意一问跳转</span>
             </div>
             {items.map((it, i) => (
               <button

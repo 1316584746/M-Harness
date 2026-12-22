@@ -40,4 +40,17 @@ describe("自带动作提示词", () => {
     expect(p).toContain("classDef changed");
     expect(p).toContain("每个核心方法单独一张流程图");
   });
+
+  it("业务拿不准、先确认再写入：必须先问，确认前不改产物", () => {
+    const plan = builtinPrompt("plan");
+    expect(plan).toContain("迁移过来对不上订单的数据怎么处理");
+    expect(plan).toContain("不要输出完整方案、不要改左侧产物");
+    expect(plan).toContain("没调用提问、用户也没回答，不能当成跳过");
+    const analysis = builtinPrompt("analysis");
+    expect(analysis).toContain("对不上关联单据的数据怎么处理");
+    expect(analysis).toContain("没问过，不能当成用户已经确认");
+    expect(plan).toContain("业务口径、数据怎么处理");
+    expect(plan).toContain("必须在对话回复里直接回答");
+    expect(plan).toContain("每个问题都要回答");
+  });
 });

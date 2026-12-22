@@ -333,6 +333,12 @@ export function briefSegs(segs: FlowSeg[], running: boolean, max = 160): FlowSeg
     if (!s.say) return void out.push(s);
     const trailing = k === segs.length - 1 && !s.items.length;
     if (trailing && !running) return;
+    // 带标题的段基本是产物正文（外部 Agent 常把整份方案当消息流式吐出来）：不管供给方是谁都不往对话区贴，留着这段的工具过程
+    if (/(^|\n)#{1,3}\s+\S/.test(s.say)) {
+      if (trailing && running) out.push({ ...s, say: "正在撰写产物…（完成后显示在左侧）" });
+      else if (s.items.length) out.push({ ...s, say: undefined });
+      return;
+    }
     if (s.say.length <= max) return void out.push(s);
     const say = trailing ? "正在撰写产物…（完成后显示在左侧）" : s.say.replace(/\s+/g, " ").trim().slice(0, 60) + "…";
     out.push({ ...s, say });

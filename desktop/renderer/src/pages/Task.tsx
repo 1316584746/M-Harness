@@ -32,7 +32,7 @@ import { useAtBottom, useStickBottom } from "../lib/useStickBottom";
 import { parseGroupTag } from "../../../../src/channels/group-task";
 import { isRunning, type ChatStore, type StepRef, type Turn } from "../lib/chatStore";
 import { blockedSteps, branchNote, composeStep, flowSteps, landingStepName, visibleSteps } from "../lib/actionSteps";
-import { isProductRevision, latestProductsFromTurns, productDisplayRound, productRevisionExtra, resolveProductRevision } from "../lib/taskArtifacts";
+import { answerFirstExtra, approvalWaitExtra, asksQuestion, chatAnswer, hasProductEditIntent, isApprovalToApply, isProductRevision, isPureProductReply, latestProductsFromTurns, needsAnswerFollowUp, productBody, productDisplayRound, productRevisionExtra, questionHoldExtra, resolveMentionedProduct, resolveProductRevision, stepKeyInfo, waitsForApproval } from "../lib/taskArtifacts";
 import { parseContinue } from "../../../../src/prompt/continue";
 import { verifyAdvance } from "../lib/advance";
 import { ChangesCard } from "../components/ChangesCard";
@@ -555,13 +555,13 @@ export function TaskPage({
     const hasWt = Object.keys(wt).length > 0;
     return { note: isolatedDriftNote(bad), ...(first ? { ws: first } : {}), ...(hasWt ? { wt } : {}) };
   };
-  const send = (override?: string, o?: { fresh?: boolean; step?: StepRef; extra?: string; revise?: boolean; rework?: boolean; resume?: boolean; /** 只读步骤：先用原仓读，不懒建隔离工作区 */ readOnly?: boolean }) => {
+  const send = (override?: string, o?: { fresh?: boolean; step?: StepRef; extra?: string; revise?: boolean; rework?: boolean; resume?: boolean; pendingStep?: StepRef; question?: string; /** 只读步骤：先用原仓读，不懒建隔离工作区 */ readOnly?: boolean }) => {
     const imgs = override === undefined ? pics.images : [];
     const pst = override === undefined ? pasted.pastes : [];
     const raw = override ?? input;
     const resolved = override === undefined ? slash.resolve(raw) : { text: raw };
     const slashAction = resolved.action;
-    const text = resolved.text.trim() || (pst.length ? "请看粘贴的文本。" : imgs.length ? "请看附图。" : "");
+    let text = resolved.text.trim() || (pst.length ? "请看粘贴的文本。" : imgs.length ? "请看附图。" : "");
     if (!text) return;
     if (override === undefined) {
       setInput("");
@@ -586,24 +586,45 @@ export function TaskPage({
         { role: "assistant" as const, text: r.ai?.text ?? "", ...(r.ai?.status ? { status: r.ai.status } : {}) },
       ]),
     );
-    const namedRev = override === undefined && !o?.step && !slashAction && !contStep ? resolveProductRevision(text, products) : undefined;
+    // 斜杠动作时 text 已拼上模板，先确认/提问只看用户写的补充原文（raw），模板里的问句不算
+    const userText = slashAction ? raw : text;
+    const mentioned = resolveMentionedProduct(userText, products);
+    const lastPendingStep = rounds.at(-1)?.user.pendingStep;
+    const approvalPendingStep = isApprovalToApply(userText) ? lastPendingStep : undefined;
+    const approvalProduct = approvalPendingStep ? products.find(p => p.name === approvalPendingStep.name) : undefined;
+    const waitApproval = override === undefined && !o?.step && waitsForApproval(userText);
+    const questionHold = override === undefined && !o?.step && !contStep && !waitApproval && asksQuestion(userText) && (!!activeProductStep || !!mentioned || (!!slashAction && hasProductEditIntent(userText)));
+    // 先确认/带问句改稿这轮不跑步骤：斜杠只发补充原文，不发拼好的模板
+    if ((waitApproval || questionHold) && slashAction) text = raw.trim();
+    const namedRev = override === undefined && !o?.step && !slashAction && !contStep && !waitApproval && !questionHold ? (approvalProduct ?? resolveProductRevision(text, products)) : undefined;
     const revise =
       o?.revise ??
       (!!namedRev ||
-        (override === undefined && !!activeProductStep && !o?.step && !slashAction && !contStep && isProductRevision(text, activeProductStep.name)));
+        (!!approvalPendingStep && override === undefined && !o?.step && !slashAction && !contStep && !waitApproval && !questionHold) ||
+        (override === undefined && !!activeProductStep && !o?.step && !slashAction && !contStep && !waitApproval && !questionHold && isProductRevision(text, activeProductStep.name)));
     const step =
-      o?.step ??
-      slashAction ??
-      contStep ??
-      (namedRev ? { id: namedRev.id, name: namedRev.name } : undefined) ??
-      (revise ? activeProductStep : undefined);
+      waitApproval || questionHold
+        ? undefined
+        : (o?.step ??
+          slashAction ??
+          contStep ??
+          (namedRev ? { id: namedRev.id, name: namedRev.name } : undefined) ??
+          (approvalPendingStep ? approvalPendingStep : undefined) ??
+          (revise ? activeProductStep : undefined));
+    const holdStepRef = waitApproval || questionHold ? (activeProductStep ?? (mentioned ? { id: mentioned.id, name: mentioned.name } : undefined) ?? contStep ?? slashAction ?? undefined) : undefined;
     const prevDone =
       step
         ? [...rounds].reverse().find(r => r.user.step?.name === step.name && r.ai?.status === "done" && r.ai.text)
         : undefined;
     let extra = o?.extra;
     if (!extra && revise && step) {
-      extra = productRevisionExtra(step.name, prevDone?.ai?.text);
+      extra = productRevisionExtra(step.name, productBody(prevDone?.ai?.text));
+    }
+    if (!extra && waitApproval) {
+      extra = approvalWaitExtra(holdStepRef?.name);
+    }
+    if (!extra && questionHold) {
+      extra = questionHoldExtra(holdStepRef?.name);
     }
     // 斜杠 / 续跑再跑同一步：带上已有产物 + 速度约束（推进对话框走 o.extra，这里补齐）
     if (!extra && !revise && step && prevDone?.ai?.text) {
@@ -611,8 +632,9 @@ export function TaskPage({
         `【这一步已有的产物】「${step.name}」之前已经产出过一份（见下）。这次是在它的基础上修改：保留仍然正确、已经确认的内容，只改需要变的地方；`,
         "最后仍然输出一份完整的最新产物（它会覆盖原来那份，不会另存一份）。",
         "【速度】已有结论不要重新查；禁止大范围搜代码 / 反复读同一批文件。最多再补查少数几个确缺的点，然后立刻写完整产物。",
+        answerFirstExtra(),
         "---",
-        prevDone.ai.text.length > 20000 ? prevDone.ai.text.slice(0, 20000) + "\n…（已截断）" : prevDone.ai.text,
+        productBody(prevDone.ai.text).length > 20000 ? productBody(prevDone.ai.text).slice(0, 20000) + "\n…（已截断）" : productBody(prevDone.ai.text),
         "---",
       ].join("\n");
     }
@@ -623,6 +645,8 @@ export function TaskPage({
       ...(step ? { step } : {}),
       ...(revise ? { revise: true } : {}),
       ...(extra ? { extra } : {}),
+      ...(holdStepRef ? { pendingStep: holdStepRef } : {}),
+      ...(slashAction ? { question: userText } : {}),
       ...(o?.rework || (revise && !!extra) || hadPrev || !!contOnly ? { rework: true } : {}),
       ...(o?.resume || !!contOnly ? { resume: true } : {}),
     };
@@ -638,7 +662,7 @@ export function TaskPage({
       return;
     }
     const sendNow = (input: string, ws?: string) => {
-      if (running) chat.enqueue(text, onChanged, input, imgs, sendOpts.step, pst, task.sessionId, !!sendOpts.revise, !!sendOpts.rework);
+      if (running) chat.enqueue(text, onChanged, input, imgs, sendOpts.step, pst, task.sessionId, !!sendOpts.revise, !!sendOpts.rework, sendOpts.pendingStep);
       else
         void chat.send(text, onChanged, input, {
           ...sendOpts,
@@ -672,7 +696,7 @@ export function TaskPage({
   const [commitAsk, setCommitAsk] = useState<{
     stepName: string;
     text: string;
-    opts: { fresh?: boolean; step?: StepRef; extra?: string; revise?: boolean; rework?: boolean; resume?: boolean };
+    opts: { fresh?: boolean; step?: StepRef; extra?: string; revise?: boolean; rework?: boolean; resume?: boolean; pendingStep?: StepRef; question?: string };
     repos: CommitDraft[];
     busy?: boolean;
     error?: string;
@@ -706,6 +730,11 @@ export function TaskPage({
   const advance = async (text: string, o: AdvanceOptions) => {
     // 记下这一轮是哪一步：左边的产物按步骤分开放，点了方案设计，业务分析的产物也还在
     const stepDef = o.stepId ? [...steps.builtins, ...steps.custom].find(a => a.id === o.stepId) : undefined;
+    // 弹框里补的指令说了先给建议、确认后再写：这轮不跑步骤，只答建议，记下步骤等下一轮拍板
+    const instruction = o.instruction?.trim() ?? "";
+    if (instruction && waitsForApproval(instruction)) {
+      return send(instruction, { fresh: o.fresh, extra: approvalWaitExtra(stepDef?.name), ...(stepDef ? { pendingStep: { id: stepDef.id, name: stepDef.name } } : {}) });
+    }
     // 这一步之前已经有产物：让 AI 在它的基础上修改，最后仍交一份完整的最新产物，覆盖原来的，不另起一份
     const prevDone = stepDef ? [...rounds].reverse().find(r => r.user.step?.name === stepDef.name && r.ai?.status === "done" && r.ai.text) : undefined;
     const extra = prevDone?.ai?.text
@@ -714,7 +743,7 @@ export function TaskPage({
           "最后仍然输出一份完整的最新产物（它会覆盖原来那份，不会另存一份）。",
           "【速度】已有结论不要重新查；禁止大范围搜代码 / 反复读同一批文件。最多再补查少数几个确缺的点，然后立刻写完整产物。",
           "---",
-          prevDone.ai.text.length > 20000 ? prevDone.ai.text.slice(0, 20000) + "\n…（已截断）" : prevDone.ai.text,
+          productBody(prevDone.ai.text).length > 20000 ? productBody(prevDone.ai.text).slice(0, 20000) + "\n…（已截断）" : productBody(prevDone.ai.text),
           "---",
         ].join("\n")
       : undefined;
@@ -723,8 +752,8 @@ export function TaskPage({
     const deliver = stepDef
       ? `【产物要求】这一步的最后一条回复会原样显示在左边「产物」里给用户审阅。即使你同时把内容写进了飞书文档 / 知识库 / 别的地方，最后一条回复仍然必须是完整的「${stepDef.name}」正文（和写进去的内容一致），不要只回复「已写入…」加链接和几条要点；链接最多在开头用一行带过。`
       : undefined;
-    const extraAll = [up, extra, deliver].filter(Boolean).join("\n\n") || undefined;
-    const opts = { fresh: o.fresh, ...(extraAll ? { extra: extraAll } : {}), ...(o.stepId && stepDef ? { step: { id: o.stepId, name: stepDef.name } } : {}), ...(prevDone ? { rework: true } : {}), ...(o.stepId && READ_ONLY_STEPS.has(o.stepId) ? { readOnly: true } : {}) };
+    const extraAll = [up, extra, deliver, answerFirstExtra()].filter(Boolean).join("\n\n") || undefined;
+    const opts = { fresh: o.fresh, ...(extraAll ? { extra: extraAll } : {}), ...(o.stepId && stepDef ? { step: { id: o.stepId, name: stepDef.name } } : {}), ...(prevDone ? { rework: true } : {}), ...(instruction ? { question: instruction } : {}), ...(o.stepId && READ_ONLY_STEPS.has(o.stepId) ? { readOnly: true } : {}) };
     // 只读步骤（分析 / 方案 / CR / 上线检查）直接用原仓读，不提前铺隔离工作区；要动代码的步骤（开发 / 联调 / 提测）才懒建 worktree + 任务分支
     let stepDirs: Record<string, string> = { ...dirs };
     if (!inRepo && o.stepId && !READ_ONLY_STEPS.has(o.stepId) && task.repos.length) {
@@ -768,6 +797,9 @@ export function TaskPage({
   // 运行方式在任务创建时定（isolated 默认 / 设置「新任务默认使用 worktree」关了是 in-repo），任务页不再给切换按钮
   // ───── 自动推进：用户说了「做完直接提测」这类话，Agent 用 advance_next 登记，本轮正常结束后按原话核对再自动开下一步 ─────
   const advRef = useRef<AdvanceRequestDTO | null>(null);
+  // 回复后校验只看本页打开后新完成的一轮：挂载时已有的最后一轮不补问（切回来不冷不丁追问）
+  const answerFollowUpSeenRef = useRef(rounds.at(-1)?.user.id);
+  const advanceHandledAtRef = useRef(0);
   const turnsRef = useRef(turns);
   turnsRef.current = turns;
   const [advNote, setAdvNote] = useState("");
@@ -795,8 +827,33 @@ export function TaskPage({
     }
     setAdvNote("");
     chainRef.current += 1;
-    void advance(composeStep(step, m.instruction, stepVars), { fresh: false, stepId: step.id });
+    advanceHandledAtRef.current = Date.now();
+    void advance(composeStep(step, m.instruction, stepVars), { fresh: false, stepId: step.id, instruction: m.instruction });
   }, [running]);
+  // 回复后校验：产物轮有问题却没在对话里回答（只甩了产物全文）→ 自动追问一轮，只在对话里逐条补答（不改产物）。只看最新一轮、每轮只触发一次，补答本身是自由对话不会再触发。
+  useEffect(() => {
+    if (running) return;
+    const round = [...rounds].reverse().find(r => r.ai?.status === "done" && r.ai.text?.trim());
+    if (!round?.ai) return;
+    // 自动推进刚接管时让行：它的发送还没进运行状态，补答抢发会把它吞掉；推进那轮完成后再按它自己的回复判断
+    if (Date.now() - advanceHandledAtRef.current < 3000) return;
+    if (answerFollowUpSeenRef.current === round.user.id) return;
+    answerFollowUpSeenRef.current = round.user.id;
+    const supplement = round.user.question ?? (round.user.step ? "" : round.user.text);
+    const need = needsAnswerFollowUp(supplement, !!(round.user.step || round.user.revise || round.user.pendingStep), round.ai.text ?? "");
+    if (!need) return;
+    const askText = "（系统自动追问）上一条回复只给了产物全文、没有在对话里逐条回答问题。请只在对话里逐条回答，不要输出完整产物正文。";
+    const body = [
+      askText,
+      need.docRef ? "要回答的问题在用户引用/点名的文档（评审文档、PRD、需求文档）里：逐条列出每个问题/意见，写清现状、是否已改、为什么。结合上一条回复已经改好的产物回答，缺的依据顺手查证。" : "",
+      need.questions.length ? `要回答的问题：\n${need.questions.map((q, i) => `${i + 1}. ${q}`).join("\n")}` : "",
+      supplement ? `用户原话：${supplement}` : "",
+    ]
+      .filter(Boolean)
+      .join("\n\n");
+    void chat.send(askText, onChanged, body, { sid: task.sessionId });
+    tasks.update(task.id, { ctxSent: sigOf(task) });
+  }, [rounds, running]);
   /** 失败 / 超时 / 中断后「继续」：沿用刚才的问题（同一步骤），并把上次已经读过、搜过、做过的事带上，新开的 Agent 接着做 */
   const lastRound = rounds.at(-1);
   const retry = (r: (typeof rounds)[number]) => {
@@ -815,7 +872,7 @@ export function TaskPage({
     const revExtra = r.user.revise && r.user.step
       ? productRevisionExtra(
           r.user.step.name,
-          [...rounds].reverse().find(x => x.user.step?.name === r.user.step!.name && x.ai?.status === "done" && x.ai.text)?.ai?.text,
+          productBody([...rounds].reverse().find(x => x.user.step?.name === r.user.step!.name && x.ai?.status === "done" && x.ai.text)?.ai?.text),
         )
       : undefined;
     const body = [preamble(task, repos, state.larkBound), r.user.text, up, revExtra, note].filter(Boolean).join("\n\n");
@@ -914,6 +971,21 @@ export function TaskPage({
               >
                 <div className="flow-proc" data-testid="flow-proc">
                   <FlowTranscript events={r.ai.events} times={r.ai.times?.length === r.ai.events.length ? r.ai.times : undefined} startedAt={r.ai.startedAt} running={st === "running"} brief={!!r.user.step} />
+                  {/* 追问里带了提问：回答必须留在对话里。产物仍同步左侧，但不拿整份方案把回答盖掉 */}
+                  {(r.user.revise || r.user.step) && st === "done" && chatAnswer(r.user.question ?? (r.user.step ? "" : r.user.text), r.ai.text ?? "") && (
+                    <div className="ft-say" data-testid="flow-revise-answer">
+                      <Markdown text={tidyReply(chatAnswer(r.user.question ?? (r.user.step ? "" : r.user.text), r.ai.text ?? ""))} />
+                    </div>
+                  )}
+                  {/* 联调/提测的关键结果（MR 链接、部署环境）每次都在对话里露出来，不随产物全文收进左侧 */}
+                  {r.user.step && st === "done" && stepKeyInfo(r.user.step, r.ai.text ?? "", JSON.stringify(r.ai.events ?? [])).length > 0 && (
+                    <div className="step-key-info" data-testid="flow-step-key-info">
+                      <b>{r.user.step.name}结果</b>
+                      {stepKeyInfo(r.user.step, r.ai.text ?? "", JSON.stringify(r.ai.events ?? [])).map((line, i) => (
+                        <Markdown key={i} text={tidyReply(line)} />
+                      ))}
+                    </div>
+                  )}
                   {/* 步骤轮（方案设计 / 进行开发…）：正文就是这一步的产物、已同步到左侧产物栏，对话里不再全贴一遍（长文把事件流淹了），只给一行提示；点它回左侧看这份产物（右侧铺满/看板开着时顺带切回来） */}
                   {r.user.step && st === "done" && r.ai.text?.trim() && (
                     <div className="step-summary-note" data-testid="flow-step-product">
@@ -931,8 +1003,9 @@ export function TaskPage({
                       </a>
                     </div>
                   )}
-                  {/* 自由对话（无 step）：事件流若仍没有主文，用落盘 text 兜底。追问同步产物走 brief，正文在左侧，这里不重复贴 */}
-                  {!r.user.step && st === "done" && r.ai.text?.trim() && !flowHasSay(r.ai.events) && (
+                  {/* 自由对话（无 step）：事件流若仍没有主文，用落盘 text 兜底。追问同步产物走 brief，正文在左侧，这里不重复贴。
+                      先确认/带问句拦下的轮（记了 pendingStep）若模型照样吐纯产物全文，也不整段贴进对话（由自动补答在对话里补答） */}
+                  {!r.user.step && st === "done" && r.ai.text?.trim() && !flowHasSay(r.ai.events) && !(r.user.pendingStep && isPureProductReply(r.ai.text)) && (
                     <div className="ft-say" data-testid="flow-say-fallback">
                       <Markdown text={tidyReply(r.ai.text)} />
                     </div>
@@ -966,7 +1039,7 @@ export function TaskPage({
     [visibleRounds, provider, running, chat.asks, lastRound?.n],
   );
   // 左侧产物 Markdown 也在输入时不重算（产物往往很长）
-  const shownMd = useMemo(() => (shown?.ai?.text ? tidyReply(shown.ai.text) : ""), [shown?.ai?.text]);
+  const shownMd = useMemo(() => (shown?.ai?.text ? tidyReply(productBody(shown.ai.text)) : ""), [shown?.ai?.text]);
 
   return (
     <section className="task" data-testid="task-page" data-phase={phase}>
@@ -1230,7 +1303,7 @@ export function TaskPage({
               <h2>{short(task.title, 40)}</h2>
               <p className="muted">
                 {task.repos.length ? "" : "先在上方关联这个需求要改的代码仓库，"}
-                点上方流程条里灰色的步骤（或输入框旁的推进按钮）选一步（业务分析、方案设计……），那一步的产物会放在这里；右侧只有说改/补/删产物时才会同步左侧，闲聊不影响。
+                点上方流程条里灰色的步骤（或输入框旁的推进按钮）选一步（业务分析、方案设计……），那一步的产物会放在这里；右侧只有确认要改产物时才会同步左侧，先给建议、确认后再写入，以及闲聊，都不动左侧。
               </p>
             </div>
           )}
@@ -1315,7 +1388,7 @@ export function TaskPage({
                     : slash.hasPick
                       ? "补充这次的具体指令，然后发送（Enter）"
                       : activeProductStep
-                        ? `问「${activeProductStep.name}」或说「把…改成/补上…」——只有改产物才会同步左侧`
+                        ? `问「${activeProductStep.name}」或说「把…改成/补上…」——确认要改产物才会同步左侧`
                         : "想改、想问、输入 / 选动作或技能，也可拖入文件或粘贴图片（Enter 发送，Shift+Enter 换行）"
                 }
                 onChange={e => onType(e.target.value)}

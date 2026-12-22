@@ -18,10 +18,10 @@ describe("提问导航", () => {
     expect(items[2]!.reply).toBe("");
   });
 
-  it("问数超过 40 才折叠：以内保持一问一根，超过收成脊 + 展开列表", () => {
+  it("问数超过 24 才折叠：以内保持一问一根（再多刻度就糊成虚线），超过收成脊 + 展开列表", () => {
     expect(shouldCollapseRail(2)).toBe(false);
-    expect(shouldCollapseRail(40)).toBe(false);
-    expect(shouldCollapseRail(41)).toBe(true);
+    expect(shouldCollapseRail(24)).toBe(false);
+    expect(shouldCollapseRail(25)).toBe(true);
     expect(shouldCollapseRail(200)).toBe(true);
   });
 

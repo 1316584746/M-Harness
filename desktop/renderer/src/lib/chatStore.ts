@@ -23,6 +23,8 @@ export interface QueuedMsg {
   revise?: boolean;
   /** 已有产物上的改稿 / 重做：排队时也要带上，否则出队后会丢掉收紧预算 */
   rework?: boolean;
+  /** 先给建议、等确认那轮记下的步骤：用户下一句拍板时按这个绑产物，不靠「最近一份」猜 */
+  pendingStep?: StepRef;
 }
 
 /** 推进任务时选的步骤：id（analysis / plan / build … 或自定义动作的 id）和显示名 */
@@ -43,6 +45,10 @@ export interface Turn {
   step?: StepRef;
   /** true = 右侧自由追问同步某步产物；事件流仍显示用户原话，且不按推进动作限工具 */
   revise?: boolean;
+  /** 用户这条是「先给建议、确认后再写入」：记下建议关于哪一步，下一轮拍板时绑它 */
+  pendingStep?: StepRef;
+  /** 用户原话的补充部分（text 是合成模板时存补充原文，判断问句 / 拆多问用它，不看模板） */
+  question?: string;
   provider?: string;
   events: HarnessEvent[];
   /** 每个事件到达的时间（和 events 一一对应），用来显示已运行多久、多久没有新输出 */
@@ -246,6 +252,10 @@ export function useChatStore(state: AppState, storageKey = KEY) {
         pastes?: PasteRef[];
         step?: StepRef;
         revise?: boolean;
+        /** 先确认再写入那轮记下的步骤（下一轮拍板绑它） */
+        pendingStep?: StepRef;
+        /** 用户原话（与 text 不同时用它拆多问：text 是合成的步骤模板时传用户补充指令） */
+        question?: string;
         /** 已有产物上的改稿：收紧工具预算，别再整仓重探 */
         rework?: boolean;
         /** 失败 / 中断后点「继续」：即使正文还是原问题，也补上「接着做」指令 */
@@ -269,7 +279,7 @@ export function useChatStore(state: AppState, storageKey = KEY) {
       // fresh：这一轮不带之前的对话（开全新上下文），跑完后后续轮次接着这一轮继续
       const history = opts?.fresh ? [] : (cur?.history ?? []);
       const newTurns: Turn[] = [
-        { id: uid(), role: "user", text, events: [], ...(opts?.images?.length ? { images: opts.images } : {}), ...(opts?.pastes?.length ? { pastes: opts.pastes } : {}), ...(opts?.step ? { step: opts.step } : {}), ...(opts?.revise ? { revise: true } : {}) },
+        { id: uid(), role: "user", text, events: [], ...(opts?.images?.length ? { images: opts.images } : {}), ...(opts?.pastes?.length ? { pastes: opts.pastes } : {}), ...(opts?.step ? { step: opts.step } : {}), ...(opts?.revise ? { revise: true } : {}), ...(opts?.pendingStep ? { pendingStep: opts.pendingStep } : {}), ...(opts?.question ? { question: opts.question } : {}) },
         { id: key, role: "assistant", text: "", provider: prov, events: [], times: [], startedAt: Date.now(), status: "running" },
       ];
       if (cur) {
@@ -295,7 +305,7 @@ export function useChatStore(state: AppState, storageKey = KEY) {
         const paceHint = statusCheck
           ? "\n\n【短确认】用户只是在问上一轮是不是改完了。先看对话里已有结论；不够再 git status / diff --stat 一眼。用几句话回答是/否和还剩什么，不要重新实现、不要编译、不要大范围搜索、不要去拉飞书文档/wiki。\n"
           : !opts?.step
-            ? "\n\n【对话·简短】这是对话：直接用已有对话和产物作答，只给结果 / 结论 / 改了什么与验证情况，几条要点或 1~3 句就够；不要写「待确认」「未确定」「假设」「下一步建议」这类清单，也不要复述过程。用户让你加 / 改东西就直接做完再报结果；小细节按合理默认处理，不要摆出来让用户确认。确需查证时别做无谓的重复全仓扫描 / 反复拉 wiki。\n"
+            ? "\n\n【对话·简短】这是对话：直接用已有对话和产物作答，只给结果 / 结论 / 改了什么与验证情况，几条要点或 1~3 句就够；不要写「待确认」「未确定」「假设」「下一步建议」这类清单，也不要复述过程。用户让你加 / 改东西就直接做完再报结果；小细节按合理默认处理，不要摆出来让用户确认。业务上有多种处理、需求没写清怎么处理、或用户要求先给建议再确认写入时，必须先问；用户确认前不要改产物、不要写进文档。用户一句话里有多个问题时，先自行拆开分析，每个问题都要回答，不受 1~3 句限制。确需查证时别做无谓的重复全仓扫描 / 反复拉 wiki。\n"
             : "";
         const lastRun = lastRunFromTurns(cur?.turns ?? []);
         const cont = opts?.fresh ? undefined : parseContinue(text);
@@ -305,7 +315,7 @@ export function useChatStore(state: AppState, storageKey = KEY) {
             ? continuePrompt(lastRun, "")
             : "";
         const input = groupCatchUp(cur?.turns ?? []) + resumeBlock + paceHint + (runInput ?? text) + pasteBlock(opts?.pastes);
-        r = await api.run({ runKey: key, ...(opts?.groupReq ? { groupReq: opts.groupReq } : { mirror: { title: mirrorTitle, question: text } }), input, images: opts?.images?.length ? opts.images : undefined, provider: prov, history, workspace: ws, model: mdl, effort: eff, disabledTools: off.length ? off : undefined, sessionKey: sid, ...(opts?.fresh ? { fresh: true } : {}), ...(asAction && skipPluginsFor(opts?.step?.id) ? { noPlugins: true } : { pluginTexts: [text, ...(cur?.turns ?? []).filter(t => t.role === "user").slice(-2).reverse().map(t => t.text)] }) });
+        r = await api.run({ runKey: key, ...(opts?.groupReq ? { groupReq: opts.groupReq } : { mirror: { title: mirrorTitle, question: opts?.question ?? text } }), input, images: opts?.images?.length ? opts.images : undefined, provider: prov, history, workspace: ws, model: mdl, effort: eff, disabledTools: off.length ? off : undefined, sessionKey: sid, ...(opts?.fresh ? { fresh: true } : {}), ...(asAction && skipPluginsFor(opts?.step?.id) ? { noPlugins: true } : { pluginTexts: [text, ...(cur?.turns ?? []).filter(t => t.role === "user").slice(-2).reverse().map(t => t.text)] }) });
       } catch (e: any) {
         // 主进程那边崩了 / 通道断了：不能让这一轮永远停在「运行中」，按失败处理并给出原因
         r = { reason: "error", text: "", error: `和后台的连接出问题了：${e?.message ?? e}`, steps: 0, tokens: 0, messages: history, traceFile: "", runId: "" } as Awaited<ReturnType<typeof api.run>>;
@@ -379,7 +389,7 @@ export function useChatStore(state: AppState, storageKey = KEY) {
   const [queues, setQueues] = useState<Record<string, QueuedMsg[]>>({});
   const queued = activeId ? (queues[activeId] ?? []) : [];
   const enqueue = useCallback(
-    (text: string, onFinished?: () => void, runInput?: string, images?: string[], step?: StepRef, pastes?: PasteRef[], sid?: string, revise?: boolean, rework?: boolean) => {
+    (text: string, onFinished?: () => void, runInput?: string, images?: string[], step?: StepRef, pastes?: PasteRef[], sid?: string, revise?: boolean, rework?: boolean, pendingStep?: StepRef) => {
       const id = sid ?? activeId;
       if (id) {
         setQueues(q => ({
@@ -395,6 +405,7 @@ export function useChatStore(state: AppState, storageKey = KEY) {
               pastes,
               ...(revise ? { revise: true } : {}),
               ...(rework ? { rework: true } : {}),
+              ...(pendingStep ? { pendingStep } : {}),
             },
           ],
         }));
@@ -420,13 +431,14 @@ export function useChatStore(state: AppState, storageKey = KEY) {
       first.text,
       first.onFinished,
       first.runInput,
-      first.images?.length || first.pastes?.length || first.step || first.revise || first.rework
+      first.images?.length || first.pastes?.length || first.step || first.revise || first.rework || first.pendingStep
         ? {
             ...(first.images?.length ? { images: first.images } : {}),
             ...(first.pastes?.length ? { pastes: first.pastes } : {}),
             ...(first.step ? { step: first.step } : {}),
             ...(first.revise ? { revise: true } : {}),
             ...(first.rework ? { rework: true } : {}),
+            ...(first.pendingStep ? { pendingStep: first.pendingStep } : {}),
           }
         : undefined,
     );

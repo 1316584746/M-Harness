@@ -8,7 +8,7 @@ import type { AskQuestion, Asker, Tool } from "../core/types";
  * 自带 loop 的模型走下面的 askUserTool；Cursor 这类外部 Agent 通过 SDK 的 customTools 挂同一个提问通道（见 cursorAskTool）。
  */
 export const ASK_USER_DESCRIPTION =
-  "向操作人提问并等他回答。不确定的时候就用：需求有多种理解、多种做法各有取舍、缺关键信息、要确认影响范围、做错了不好撤销；自己看代码 / 文档 / 日志能查到的、事后好改的小细节不要问（自己按合理默认做完，不用在回复里列假设）。" +
+  "向操作人提问并等他回答。不确定的时候就用：需求有多种理解、多种做法各有取舍、业务口径或数据怎么处理需求没写清、用户要求先确认再写入、缺关键信息、要确认影响范围、做错了不好撤销；自己看代码 / 文档 / 日志能查到的、事后好改的小细节不要问（自己按合理默认做完，不用在回复里列假设）。" +
   "一次把要问的问题都放进 questions（最多 6 个）；每个问题尽量给 2~5 个互斥的选项（把你推荐的放第一个），操作人也可以自己写回答。" +
   "返回操作人的回答；他选择跳过时返回 answered=false，这时直接按合理默认做完，不要在回复里列假设清单。";
 
@@ -39,13 +39,13 @@ export const ASK_USER_JSON_SCHEMA = {
 
 /** 提问 → 等操作人回答 → 整理成给 AI 的 JSON 文本（两条路径共用） */
 export async function askOperator(questions: RawQuestion[], ask: Asker | undefined, signal: AbortSignal): Promise<string> {
-  if (!ask) return JSON.stringify({ answered: false, note: "当前环境没有人可以回答（不是桌面端的对话）。直接按合理默认做完，不要在回复里列假设。" });
+  if (!ask) return JSON.stringify({ answered: false, note: "当前环境没有人可以回答（不是桌面端的对话）。小细节按合理默认做完，不要在回复里列假设。用户要求确认后再写入时，不要写入文档或改产物，只保留建议。" });
   const qs: AskQuestion[] = questions.slice(0, 6).map((q, i) => {
     const options = [...new Set((q.options ?? []).map(o => String(o).trim()).filter(Boolean))].slice(0, 8);
     return { id: `q${i + 1}`, question: String(q.question ?? "").trim().slice(0, 500), ...(options.length ? { options } : {}), ...(q.multiple && options.length > 1 ? { multiple: true } : {}), allowText: options.length ? q.allow_text !== false : true };
   });
   const answers = await ask(qs, signal).catch(() => null);
-  if (!answers) return JSON.stringify({ answered: false, note: "操作人跳过了这次提问。直接按合理默认做完，不要在回复里列假设清单。" });
+  if (!answers) return JSON.stringify({ answered: false, note: "操作人跳过了这次提问。小细节按合理默认做完，不要在回复里列假设清单。用户要求确认后再写入时，不要写入文档或改产物，只保留建议。" });
   return JSON.stringify({
     answered: true,
     answers: qs.map(q => {

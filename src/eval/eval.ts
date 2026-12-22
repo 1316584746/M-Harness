@@ -138,6 +138,7 @@ export async function runEval(
         try {
           const r = await rt.runTask({
             input: c.input,
+            question: c.input,
             provider,
             system: c.system,
             workspace: c.workspace ? path.resolve(path.dirname(suite.file), c.workspace) : undefined,

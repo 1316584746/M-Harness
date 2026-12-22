@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { artifactBlock, isProductRevision, latestProductsFromTurns, productDisplayRound, productRevisionExtra, resolveProductRevision } from "../desktop/renderer/src/lib/taskArtifacts";
+import { approvalWaitExtra, asksQuestion, artifactBlock, chatAnswer, isApprovalToApply, isProductRevision, isPureProductReply, latestProductsFromTurns, needsAnswerFollowUp, productBody, productDisplayRound, productRevisionExtra, questionHoldExtra, resolveMentionedProduct, resolveProductRevision, stepKeyInfo, waitsForApproval } from "../desktop/renderer/src/lib/taskArtifacts";
 import { groupSystem, type TaskGroupBinding } from "../src/channels/group-task";
 import { GROUP_ANSWER_GUIDE, unboundGroupRules } from "../src/prompt/group";
 
@@ -78,6 +78,122 @@ describe("哪些话算「改产物」（才同步左侧）", () => {
     expect(isProductRevision("你好")).toBe(false);
   });
 
+  it("先给建议、确认后再写入 → 这一轮不改产物；拍板后再同步", () => {
+    const askFirst = "5.1数据清洗额度时账，这里面成交的数据可能存在查不到订单的情况，比如从其他系统迁移过来的数据，可能找不到订单有这种的数据。这种怎么处理，你通过走读代码给个建议，通过后再写入文档";
+    expect(waitsForApproval(askFirst)).toBe(true);
+    expect(isProductRevision(askFirst, "方案设计")).toBe(false);
+    expect(isProductRevision("这种怎么处理，先给建议，确认后再写入文档", "方案设计")).toBe(false);
+    expect(isApprovalToApply("通过")).toBe(true);
+    expect(isProductRevision("通过", "方案设计")).toBe(true);
+    expect(isProductRevision("通过，写入文档", "方案设计")).toBe(true);
+    expect(isProductRevision("按你的建议写入方案", "方案设计")).toBe(true);
+    expect(approvalWaitExtra("方案设计")).toContain("不要改左边「方案设计」产物");
+    expect(approvalWaitExtra("方案设计")).toContain("确认或通过之后再写入");
+  });
+
+  it("「别写文档」类说法这轮不改产物；带问句的拍板也不立刻写", () => {
+    expect(waitsForApproval("先给建议，别写文档")).toBe(true);
+    expect(isProductRevision("先给建议，别写文档", "方案设计")).toBe(false);
+    expect(waitsForApproval("先别写进文档")).toBe(true);
+    expect(isProductRevision("先给建议，先别写进文档", "方案设计")).toBe(false);
+    expect(waitsForApproval("你先说说怎么处理，我看了再定")).toBe(true);
+    expect(isProductRevision("通过，写入文档。dryRun是啥？", "方案设计")).toBe(false);
+    expect(isApprovalToApply("可以写进去吗？")).toBe(false);
+    expect(approvalWaitExtra("方案设计")).toContain("不要调用提问工具");
+  });
+
+  it("联调/提测的关键结果留对话：MR 链接和部署环境从回复或工具结果里捞出来", () => {
+    const reply = "# 联调\n| 仓 | MR |\n| wk-crm | [MR](https://gitlab.wukongedu.net/x/-/merge_requests/123) |\n部署环境：测试环境 https://test.example.com 已更新。\n其余正文略。";
+    const got = stepKeyInfo({ id: "dev", name: "联调" }, reply);
+    expect(got.some(l => l.includes("merge_requests/123"))).toBe(true);
+    expect(got.some(l => l.includes("测试环境"))).toBe(true);
+    expect(got.length).toBeLessThanOrEqual(3);
+    // MR 只在工具结果里、最终回复没复述时也能捞到
+    const fromEvents = stepKeyInfo({ id: "ship", name: "提测" }, "提测完成，见产物。", '{"output":"created MR https://gitlab.wukongedu.net/y/-/merge_requests/9 ok"}');
+    expect(fromEvents.some(l => l.includes("merge_requests/9"))).toBe(true);
+    // 非联调/提测步骤、没有关键行时返回空
+    expect(stepKeyInfo({ id: "plan", name: "方案设计" }, reply)).toEqual([]);
+    expect(stepKeyInfo({ id: "dev", name: "联调" }, "# 联调\n没有链接的一段说明。")).toEqual([]);
+    expect(stepKeyInfo(undefined, reply)).toEqual([]);
+  });
+
+  it("口语拍板也能认成改产物", () => {
+    expect(isApprovalToApply("可以，写进去吧")).toBe(true);
+    expect(isApprovalToApply("行，就这么改")).toBe(true);
+    expect(isApprovalToApply("没问题，同步吧")).toBe(true);
+    expect(isApprovalToApply("OK，按这个落")).toBe(true);
+    expect(isProductRevision("可以，写进去吧", "方案设计")).toBe(true);
+  });
+
+  it("无问号问句也拦下改稿：点名了哪份产物能单独认出来", () => {
+    const products = latestProductsFromTurns([
+      { role: "user", text: "分析", step: { id: "analysis", name: "业务分析" } },
+      { role: "assistant", text: "# 分析\n…", status: "done" },
+      { role: "user", text: "方案", step: { id: "plan", name: "方案设计" } },
+      { role: "assistant", text: "# 方案\n对接点待定", status: "done" },
+    ]);
+    const mixed = "方案里65天怎么改成62天，要不要先灰度";
+    expect(asksQuestion(mixed)).toBe(true);
+    expect(isProductRevision(mixed, "方案设计")).toBe(false);
+    expect(resolveMentionedProduct(mixed, products)?.name).toBe("方案设计");
+    expect(resolveProductRevision(mixed, products)).toBeUndefined();
+  });
+
+  it("长回答、标题分段回答也能拆出产物，长回复不再被截到 600 字", () => {
+    const mixed = "那个方案里的65天修改成62天 dryRun是啥？";
+    const longAnswer = "dryRun是只演练不落库的开关。" + "补充依据说明。".repeat(120);
+    const reply = `${longAnswer}\n\n# 方案\n有效期 62 天`;
+    expect(productBody(reply)).toBe("# 方案\n有效期 62 天");
+    expect(chatAnswer(mixed, reply)).toContain("补充依据说明");
+    const headed = "## dryRun是啥？\n只演练不落库。\n\n## 65天为什么是62？\n因为合同期是62天。\n\n# 方案\n有效期 62 天";
+    expect(productBody(headed)).toBe("# 方案\n有效期 62 天");
+    expect(chatAnswer(mixed, headed)).toContain("只演练不落库");
+    const plain = "回答开始。" + "细节说明。".repeat(400);
+    const shown = chatAnswer(mixed, plain);
+    expect(shown.length).toBeGreaterThan(2000);
+    expect(shown).toContain("细节说明");
+    // 纯产物正文（标题开头、无回答段）：对话区不贴全文，不管哪家供给方；逐问标题分段的回答照常显示
+    expect(isPureProductReply("# 方案设计\n拓科倒计时历史数据刷数……")).toBe(true);
+    expect(isPureProductReply("## dryRun是啥？\n只演练。")).toBe(false);
+    expect(chatAnswer(mixed, "# 方案设计\n" + "正文。".repeat(300))).toBe("");
+  });
+
+  it("回复后校验：产物轮只甩全文、没逐条答 → 需要自动补答；答了就不触发", () => {
+    const pureProduct = "# 方案设计\n有效期 62 天，接口清单如下……";
+    // 原话里有问题、回复只有产物 → 触发，带问题清单
+    expect(needsAnswerFollowUp("dryRun是啥？要不要洗数据？", true, pureProduct)).toEqual({ questions: ["dryRun是啥", "要不要洗数据"], docRef: false });
+    // 问题在评审文档里（原话没有问句）→ 触发，docRef 为真
+    expect(needsAnswerFollowUp("按评审文档的四个问题修改方案设计", true, pureProduct)?.docRef).toBe(true);
+    // 回复开头已经逐条答了 → 不触发
+    const answered = "1. dryRun是只演练不落库的开关。2. 迁移数据先不洗，灰度后看量。\n\n# 方案设计\n有效期 62 天";
+    expect(needsAnswerFollowUp("dryRun是啥？要不要洗数据？", true, answered)).toBeUndefined();
+    // 只有一句「已改好」式确认不算回答 → 仍触发
+    expect(needsAnswerFollowUp("dryRun是啥？", true, `已改好。\n\n${pureProduct}`)?.questions).toEqual(["dryRun是啥"]);
+    // 自由对话轮不触发（不是产物轮）；没有问题的普通步骤轮不触发
+    expect(needsAnswerFollowUp("dryRun是啥？", false, pureProduct)).toBeUndefined();
+    expect(needsAnswerFollowUp("按PRD写技术方案", true, pureProduct)).toBeUndefined();
+    expect(needsAnswerFollowUp("", true, pureProduct)).toBeUndefined();
+  });
+
+  it("同一句既改方案又提问 → 先回答，不立刻改产物；回答从产物正文里拆出来", () => {
+    const mixed = "那个方案里的65天修改成62天 2.dryRun是啥？";
+    expect(asksQuestion(mixed)).toBe(true);
+    expect(isProductRevision(mixed, "方案设计")).toBe(false);
+    expect(isProductRevision("为什么改成62天？", "方案设计")).toBe(false);
+    expect(isApprovalToApply("改吧")).toBe(true);
+    expect(isProductRevision("改吧", "方案设计")).toBe(true);
+    expect(questionHoldExtra("方案设计")).toContain("先在对话里直接回答问题");
+    expect(questionHoldExtra("方案设计")).toContain("每个都要回答");
+    const reply = "dryRun 是只演练、不落库的开关。\n\n# 方案\n有效期 62 天";
+    expect(chatAnswer(mixed, reply)).toContain("dryRun 是只演练");
+    expect(productBody(reply)).toBe("# 方案\n有效期 62 天");
+    const products = latestProductsFromTurns([
+      { role: "user", text: mixed, step: { id: "plan", name: "方案设计" } },
+      { role: "assistant", text: reply, status: "done" },
+    ]);
+    expect(products[0]?.text).toBe("# 方案\n有效期 62 天");
+  });
+
   it("群里让按对方结论改方案 → 绑到「方案设计」产物", () => {
     const products = latestProductsFromTurns([
       { role: "user", text: "分析", step: { id: "analysis", name: "业务分析" } },
@@ -91,6 +207,8 @@ describe("哪些话算「改产物」（才同步左侧）", () => {
     expect(hit).toMatchObject({ id: "plan", name: "方案设计", text: "# 方案\n对接点待定" });
     expect(resolveProductRevision("按技术方案改一下接口清单", products)?.name).toBe("方案设计");
     expect(resolveProductRevision("这个需求影响哪些服务？", products)).toBeUndefined();
+    expect(resolveProductRevision("这种怎么处理，给个建议，通过后再写入文档", products)).toBeUndefined();
+    expect(resolveProductRevision("通过", products)?.name).toBe("方案设计");
   });
 });
 
@@ -101,6 +219,9 @@ describe("右侧追问同步左侧产物", () => {
     expect(e).toContain("## 方案\n改退款接口");
     expect(e).toContain("同步覆盖左边「产物」栏");
     expect(e).toContain("必须输出完整正文");
+    expect(e).toContain("先在回复开头直接回答");
+    expect(e).toContain("评审文档");
+    expect(e).toContain("每条写清现状、是否已改、为什么");
   });
 
   it("尚无正文：只要求这一轮产出完整产物", () => {

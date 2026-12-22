@@ -45,7 +45,7 @@ export function railItems(turns: RailTurn[]): RailItem[] {
  * （悬停点不准、短线糊成一段），改成只留首尾锚点 + 展开按钮，点开是全量列表——
  * 和飞书文档 / Notion 右侧大纲点一个路子：平时收成几个点，悬停 / 点击展开成目录。
  */
-export const RAIL_COLLAPSE_AT = 40;
+export const RAIL_COLLAPSE_AT = 24;
 
 export function shouldCollapseRail(n: number): boolean {
   return n > RAIL_COLLAPSE_AT;

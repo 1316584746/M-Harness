@@ -11,6 +11,9 @@ describe("对话回复要简短：不要「待确认 / 还没确定 / 假设」�
     expect(AGENT_EFFICIENCY).toContain("几条要点或 1~3 句就够");
     expect(AGENT_EFFICIENCY).toContain("直接做完再报结果");
     expect(AGENT_EFFICIENCY).toContain("不要摆出来让用户确认");
+    expect(AGENT_EFFICIENCY).toContain("必须先问");
+    expect(AGENT_EFFICIENCY).toContain("用户没确认前不要改产物");
+    expect(AGENT_EFFICIENCY).toContain("每个问题都要回答");
   });
 
   it("AGENT_GUARDS：小细节按合理默认直接定，不在回复里摆「还没确定 / 待确认 / 我的假设」", () => {
@@ -26,6 +29,9 @@ describe("对话回复要简短：不要「待确认 / 还没确定 / 假设」�
     const g = askGuidePrompt();
     expect(g).toContain("不用在回复里列「还没确定 / 我的假设」");
     expect(g).toContain("不要把假设清单写在最终回复里");
+    expect(g).toContain("业务口径、数据怎么处理");
+    expect(g).toContain("确认前不要写");
+    expect(g).toContain("没问过，不能当成用户已经跳过");
     expect(g).not.toContain("并在最终回复里写明");
     expect(ASK_USER_DESCRIPTION).toContain("不用在回复里列假设");
     expect(ASK_USER_DESCRIPTION).toContain("不要在回复里列假设清单");
@@ -36,6 +42,7 @@ describe("对话回复要简短：不要「待确认 / 还没确定 / 假设」�
     const cfg = parseConfig({});
     expect(cfg.system).toContain("简洁准确");
     expect(cfg.system).toContain("能查就查、能定就定");
+    expect(cfg.system).toContain("业务上拿不准的先问");
     expect(cfg.system).not.toContain("不确定时先说明");
   });
 });

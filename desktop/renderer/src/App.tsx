@@ -18,7 +18,7 @@ import { PHASE_TEXT, TIME_GROUPS, splitTaskNav, taskPhase, timeGroup, useTaskSto
 import { Automations } from "./pages/Automations";
 import { Defects } from "./pages/Defects";
 import { useDefects } from "./lib/defects";
-import { artifactBlock, latestProductsFromTurns, productRevisionExtra, resolveProductRevision } from "./lib/taskArtifacts";
+import { artifactBlock, asksQuestion, isApprovalToApply, latestProductsFromTurns, productRevisionExtra, resolveMentionedProduct, resolveProductRevision, waitsForApproval } from "./lib/taskArtifacts";
 import { GROUP_ANSWER_GUIDE } from "../../../src/prompt/group";
 import { groupTag } from "../../../src/channels/group-task";
 import { ENTRY_NAME } from "../../shared/defects";
@@ -171,7 +171,13 @@ function Shell({ state, refresh }: { state: AppState; refresh: () => void }) {
       const repos = t.repos.filter(n => repoCfg[n]?.path).map(n => ({ name: n, path: (t.workspaceMode === "in-repo" ? undefined : t.worktrees?.[n]?.path) ?? String(repoCfg[n].path) }));
       const need = s.turns.length === 0 || t.ctxSent !== sigOf(t);
       // 群里说「按对方结论改方案设计」：绑对应步骤 + 改稿预算，最后一条回复同步左侧产物（和任务页追问改产物同一条路）
-      const rev = resolveProductRevision(m.text, latestProductsFromTurns(s.turns));
+      const products = latestProductsFromTurns(s.turns);
+      const mentionedProd = resolveMentionedProduct(m.text, products);
+      const lastUserTurn = [...s.turns].reverse().find(t => t.role === "user");
+      const approvalPending = isApprovalToApply(m.text) ? lastUserTurn?.pendingStep : undefined;
+      let rev = resolveProductRevision(m.text, products);
+      if (!rev && approvalPending) rev = products.find(p => p.name === approvalPending.name) ?? { id: approvalPending.id, name: approvalPending.name, text: "" };
+      const holdPending = !rev && (waitsForApproval(m.text) || (asksQuestion(m.text) && !!mentionedProd)) && mentionedProd ? { id: mentionedProd.id, name: mentionedProd.name } : undefined;
       const revExtra = rev ? productRevisionExtra(rev.name, rev.text) : "";
       const hint = `（这条消息来自飞书（需求群，或你和机器人的单聊里选定了这个任务）：你的回复会原样发回群里，不要向用户提问等待；写文件 / 执行命令会先在群里问发这条消息的人确认。${m.guest ? `（发消息的是群成员「${m.from || "群成员"}」，不是机器人的主人；主人已允许群成员指挥你改动，只做和这个需求有关的事。）` : ""}${rev ? `\n这一轮要更新任务页左边的「${rev.name}」产物：最后一条回复必须是完整正文，会覆盖原来的产物栏（不要只回「已改好」）。` : ""}\n${GROUP_ANSWER_GUIDE}）`;
       const runInput = [need ? preamble(t, repos, live.current.lark) : "", m.context, m.text, hint, revExtra].filter(Boolean).join("\n\n");
@@ -179,6 +185,7 @@ function Shell({ state, refresh }: { state: AppState; refresh: () => void }) {
         sid: s.id,
         groupReq: m.reqId,
         ...(rev ? { step: { id: rev.id, name: rev.name }, revise: true, rework: true } : {}),
+        ...(holdPending ? { pendingStep: holdPending } : {}),
         ...(m.images?.length ? { images: m.images } : {}),
       });
       tasks.update(t.id, { ctxSent: sigOf(t) });
