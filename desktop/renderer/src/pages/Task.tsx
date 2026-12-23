@@ -33,6 +33,7 @@ import { parseGroupTag } from "../../../../src/channels/group-task";
 import { isRunning, type ChatStore, type StepRef, type Turn } from "../lib/chatStore";
 import { blockedSteps, branchNote, composeStep, flowSteps, landingStepName, visibleSteps } from "../lib/actionSteps";
 import { answerFirstExtra, approvalWaitExtra, asksQuestion, chatAnswer, hasProductEditIntent, isApprovalToApply, isPlainQuestion, isProductRevision, isPureProductReply, latestProductsFromTurns, needsAnswerFollowUp, productBody, productDisplayRound, productRevisionExtra, questionHoldExtra, resolveMentionedProduct, resolveProductRevision, stepKeyInfo, waitsForApproval } from "../lib/taskArtifacts";
+import { isAutoTurnText } from "../lib/turnRail";
 import { parseContinue } from "../../../../src/prompt/continue";
 import { verifyAdvance } from "../lib/advance";
 import { ChangesCard } from "../components/ChangesCard";
@@ -846,16 +847,18 @@ export function TaskPage({
     const supplement = round.user.question ?? (round.user.step ? "" : round.user.text);
     const need = needsAnswerFollowUp(supplement, !!(round.user.step || round.user.revise || round.user.pendingStep), round.ai.text ?? "");
     if (!need) return;
-    const askText = "刚才那条光同步产物了，你的问题还没在对话里回答，这条补上——请只在对话里逐条回答，不要输出完整产物正文。";
+    // 显示文本是给人看的说明（标「系统」，不能看着像用户自己打的）；body 是给模型的指令，分开写
+    const askText = "系统补答：上一条只同步了产物，还没回答你的问题，这条在对话里补上。";
+    const instruction = "上一条回复只同步了产物、没有在对话里逐条回答问题。请只在对话里逐条回答，不要输出完整产物正文。";
     const body = [
-      askText,
+      instruction,
       need.docRef ? "要回答的问题在用户引用/点名的文档（评审文档、PRD、需求文档）里：逐条列出每个问题/意见，写清现状、是否已改、为什么。结合上一条回复已经改好的产物回答，缺的依据顺手查证。" : "",
       need.questions.length ? `要回答的问题：\n${need.questions.map((q, i) => `${i + 1}. ${q}`).join("\n")}` : "",
       supplement ? `用户原话：${supplement}` : "",
     ]
       .filter(Boolean)
       .join("\n\n");
-    void chat.send(askText, onChanged, body, { sid: task.sessionId });
+    void chat.send(askText, onChanged, body, { sid: task.sessionId, auto: true });
     tasks.update(task.id, { ctxSent: sigOf(task) });
   }, [rounds, running]);
   /** 失败 / 超时 / 中断后「继续」：沿用刚才的问题（同一步骤），并把上次已经读过、搜过、做过的事带上，新开的 Agent 接着做 */
@@ -939,12 +942,13 @@ export function TaskPage({
         const v = r.ai ? buildRunView(r.ai.events, r.ai.times?.length === r.ai.events.length ? r.ai.times : undefined) : null;
         const st = r.ai?.status;
         const grp = parseGroupTag(r.user.text); // 飞书群里 @ 机器人问的：标出是谁问的
+        const autoTurn = !!r.user.auto || isAutoTurnText(r.user.text); // 系统自动补答：不挂用户名（旧版存下来的按原句认）
         return (
           <div key={r.n} className="flow-round" data-testid="flow-round" data-turn={r.user.id}>
             <ConvoUser
-              who={grp ? `群 · ${grp.who}` : "我"}
+              who={grp ? `群 · ${grp.who}` : autoTurn ? "系统" : "我"}
               at={r.ai?.startedAt}
-              tag={r.user.step ? r.user.step.name : undefined}
+              tag={autoTurn ? "自动补答" : r.user.step ? r.user.step.name : undefined}
               title={r.user.step ? "点一下，左边产物区看这一轮的结果" : undefined}
               onClick={r.user.step ? () => (setSel(r.n), setTabKey(null)) : undefined}
               images={r.user.images}
@@ -1003,7 +1007,7 @@ export function TaskPage({
                           setTabKey(null);
                         }}
                       >
-                        点这里查看 →
+                        看全文 →
                       </a>
                     </div>
                   )}

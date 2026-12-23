@@ -10,7 +10,8 @@ import { Icon } from "./Icon";
  * （旧做法是只显示当前附近 8 根的滑动窗口：轮次一多，短线不停换位、当前问还会掉出窗口，体验差。）
  *
  * 问数超过 24 时短线会糊成一段、悬停点不准，改收成一条脊（飞书文档 / Notion 大纲点那套）：
- * 只留首问、尾问两个锚点，中间一个展开按钮，当前位置用主题色短条在脊上滑动指示；
+ * 展开按钮在脊的最上面，脊上仍按每一问一根刻度排满（照 Flowship 的样子，一眼能看出问答的密度和当前在哪），
+ * 首问 / 尾问是可点的锚点，当前位置用主题色短条在脊上滑动指示；
  * 悬停或点开弹出全量列表（编号 + 问 / 答摘要，当前问高亮），点任意一项跳转。
  */
 export const TurnRail = memo(function TurnRail({ scroller, turns, onReveal }: { scroller: RefObject<HTMLElement | null>; turns: Turn[]; onReveal?: (id: string) => void }) {
@@ -95,25 +96,19 @@ export const TurnRail = memo(function TurnRail({ scroller, turns, onReveal }: { 
           if (!pinned && !e.currentTarget.contains(e.relatedTarget as Node | null)) setOpen(false);
         }}
       >
-        <nav className="turn-rail collapsed" aria-label="提问导航" data-testid="turn-rail">
-          <button
-            type="button"
-            className={`tr-tick${cur === 0 ? " on" : ""}`}
-            data-testid="turn-rail-tick"
-            aria-label={`第 1 问：${items[0]!.ask}`}
-            onClick={() => go(items[0]!.id)}
-          >
-            <span className="tr-line" />
-            {tickCard(items[0]!, 0)}
-          </button>
-          <span className="tr-spine-thumb" style={{ top: `${(cur / (n - 1)) * 100}%` }} aria-hidden="true" />
+        <nav
+          className="turn-rail collapsed"
+          aria-label="提问导航"
+          data-testid="turn-rail"
+          style={{ "--tr-gap": `${100 / Math.max(1, n - 1)}%` } as React.CSSProperties}
+        >
           <button
             type="button"
             className="tr-expand"
             data-testid="turn-rail-expand"
             aria-expanded={open}
-            aria-label={`展开全部 ${n} 问`}
-            title={`全部 ${n} 问`}
+            aria-label={`展开提问时间线，共 ${n} 项`}
+            title={`提问时间线（${n} 项）`}
             onClick={() => {
               if (pinned) {
                 setPinned(false);
@@ -125,11 +120,23 @@ export const TurnRail = memo(function TurnRail({ scroller, turns, onReveal }: { 
             }}
             onFocus={() => setOpen(true)}
           >
-            <Icon name="list" size={14} />
+            <Icon name="timeline" size={15} />
           </button>
           <button
             type="button"
-            className={`tr-tick${cur === n - 1 ? " on" : ""}`}
+            className={`tr-tick${cur === 0 ? " on" : ""}`}
+            data-testid="turn-rail-tick"
+            aria-label={`第 1 问：${items[0]!.ask}`}
+            onClick={() => go(items[0]!.id)}
+          >
+            <span className="tr-line" />
+            {tickCard(items[0]!, 0)}
+          </button>
+          <span className="tr-spine-ticks" aria-hidden="true" />
+          <span className="tr-spine-thumb" style={{ top: `${(cur / (n - 1)) * 100}%` }} aria-hidden="true" />
+          <button
+            type="button"
+            className={`tr-tick last${cur === n - 1 ? " on" : ""}`}
             data-testid="turn-rail-tick"
             aria-label={`第 ${n} 问：${items[n - 1]!.ask}`}
             onClick={() => go(items[n - 1]!.id)}

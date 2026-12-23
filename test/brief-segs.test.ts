@@ -21,6 +21,14 @@ describe("briefSegs：推进动作的事件流不重复贴整份产物", () => {
     expect(r[0].say).not.toContain("产物正文");
   });
 
+  it("中间段的关键思考保留完整句子，不从半句话截断", () => {
+    const thinking = "接口在 OrderConsumer 里，现有逻辑按当前时间加 30 天过期，所以必须同步改成加 60 天。基数是 stage_rule_time，Redis 标记仍是 MODIFIED 时会丢掉非空值，这个坑方案里没写。后面还有一大段展开分析，继续补充背景、边界和各表的影响范围细节。".repeat(2);
+    const r = briefSegs([{ at: 1, say: thinking, items: [tool] }, { at: 2, say: "再查接口", items: [tool] }], false);
+    expect(r[0].say).toContain("必须同步改成加 60 天。");
+    expect(r[0].say!.length).toBeLessThanOrEqual(160);
+    expect(r[0].say!.endsWith("。")).toBe(true);
+  });
+
   it("中间夹着的长说明截成一行，短说明原样保留", () => {
     const segs: FlowSeg[] = [
       { at: 1, say: long, items: [tool] },

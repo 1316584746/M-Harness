@@ -784,8 +784,8 @@ pre.mini {
   background: var(--accent);
   box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 16%, transparent);
 }
-/* 问数多时收起成一条脊（首问 / 尾问两个锚点 + 中间展开钮），当前位置用主题色短条在脊上滑动指示；
-   悬停或点开钮弹出全量列表（飞书文档 / Notion 右侧大纲点那套：平时收成几个点，展开成目录） */
+/* 问数多时收起成一条脊（展开钮在最上面，脊上按每一问一根刻度排满，首 / 尾锚点可点），
+   当前位置用主题色短条在脊上滑动指示；悬停或点开弹出全量列表（飞书文档 / Notion 右侧大纲点那套） */
 .turn-rail-wrap {
   position: absolute;
   right: 10px;
@@ -797,11 +797,32 @@ pre.mini {
 .turn-rail.collapsed {
   position: absolute;
   inset: 0;
-  justify-content: space-between;
+  justify-content: flex-start;
+}
+.turn-rail.collapsed .tr-expand {
+  margin-bottom: 8px;
 }
 .turn-rail.collapsed .tr-tick {
   flex: none;
   height: 16px;
+}
+.turn-rail.collapsed .tr-tick.last {
+  margin-top: auto;
+}
+/* 收起后脊上仍按每一问一根刻度排满（照 Flowship 的样子）：--tr-gap（在组件里按问数算）决定刻度间距，
+   首尾淡出免得和首 / 尾问锚点撞；当前位置由 .tr-spine-thumb 的主题色条指示 */
+.tr-spine-ticks {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  right: 1px;
+  width: 12px;
+  pointer-events: none;
+  background: repeating-linear-gradient(to bottom, color-mix(in srgb, var(--text-3) 60%, transparent) 0 3px, transparent 3px var(--tr-gap, 4%));
+  border-radius: 3px;
+  opacity: 0.55;
+  -webkit-mask-image: linear-gradient(to bottom, transparent, black 5%, black 95%, transparent);
+  mask-image: linear-gradient(to bottom, transparent, black 5%, black 95%, transparent);
 }
 .tr-spine-thumb {
   position: absolute;

@@ -26,6 +26,7 @@ import { FlowLive, FlowTranscript, ProcessSteps } from "../components/FlowRun";
 import { ConvoAi, ConvoUser } from "../components/Convo";
 import { useAtBottom, useStickBottom } from "../lib/useStickBottom";
 import { JumpToBottom, TurnRail } from "../components/TurnRail";
+import { isAutoTurnText } from "../lib/turnRail";
 import { ChangesCard } from "../components/ChangesCard";
 import { SessionContextDialog } from "../components/SessionContext";
 
@@ -369,7 +370,7 @@ const ChatTurns = memo(function ChatTurns({
       )}
       {list.map(t =>
         t.role === "user" ? (
-          <UserMsg key={t.id} id={t.id} text={t.text} images={t.images} pastes={t.pastes} />
+          <UserMsg key={t.id} id={t.id} text={t.text} images={t.images} pastes={t.pastes} auto={t.auto || isAutoTurnText(t.text)} />
         ) : (
           <AssistantMsg key={t.id} t={t} onRetry={t.id === lastId ? onRetry : undefined} />
         ),
@@ -380,10 +381,10 @@ const ChatTurns = memo(function ChatTurns({
   );
 });
 
-export const UserMsg = memo(function UserMsg({ id, text, images, pastes, at }: { id?: string; text: string; images?: string[]; pastes?: PasteRef[]; at?: number }) {
+export const UserMsg = memo(function UserMsg({ id, text, images, pastes, at, auto }: { id?: string; text: string; images?: string[]; pastes?: PasteRef[]; at?: number; auto?: boolean }) {
   return (
     <div className="cv-turn" {...(id ? { "data-turn": id } : {})}>
-      <ConvoUser who="我" at={at} images={images} pastes={pastes}>
+      <ConvoUser who={auto ? "系统" : "我"} tag={auto ? "自动补答" : undefined} at={at} images={images} pastes={pastes}>
         {text}
       </ConvoUser>
     </div>

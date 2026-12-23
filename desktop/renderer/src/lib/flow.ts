@@ -325,7 +325,7 @@ export function conclusionSegs(segs: FlowSeg[], running: boolean): FlowSeg[] {
 /**
  * 「推进动作」的事件流只留简短进度：AI 最后写出来的整份产物会显示在左边，这里不再重复贴一遍。
  * - 跑完后：最后那段只有说明、没有后续步骤的文字就是产物本身，去掉；
- * - 太长的说明（多半是在写产物）：运行中写成「正在写全文，完成后在左侧看」，其余的截成一行。
+ * - 太长的说明（多半是在写产物）：运行中写成「正在写全文，完成后在左侧看」；中间段的关键思考保留完整句子（到上限为止），没有整句才截短。
  */
 export function briefSegs(segs: FlowSeg[], running: boolean, max = 160): FlowSeg[] {
   const out: FlowSeg[] = [];
@@ -340,7 +340,11 @@ export function briefSegs(segs: FlowSeg[], running: boolean, max = 160): FlowSeg
       return;
     }
     if (s.say.length <= max) return void out.push(s);
-    const say = trailing ? "正在写全文，完成后在左侧看" : s.say.replace(/\s+/g, " ").trim().slice(0, 60) + "…";
+    // 中间段的长说明多半是关键思考：优先保留完整句子（到上限内的最后一个句号），别从半句话截断；实在没有整句才截 60 字
+    const flat = s.say.replace(/\s+/g, " ").trim();
+    const head = flat.slice(0, max);
+    const end = Math.max(head.lastIndexOf("。"), head.lastIndexOf("！"), head.lastIndexOf("？"), head.lastIndexOf("；"));
+    const say = trailing ? "正在写全文，完成后在左侧看" : end >= 40 ? head.slice(0, end + 1) : flat.slice(0, 60) + "…";
     out.push({ ...s, say });
   });
   return out;

@@ -47,6 +47,8 @@ export interface Turn {
   revise?: boolean;
   /** 用户这条是「先给建议、确认后再写入」：记下建议关于哪一步，下一轮拍板时绑它 */
   pendingStep?: StepRef;
+  /** 系统自动发送的轮次（如产物轮没答完问题的自动补答）：不是用户打的，界面上标「系统」、不进提问时间线 */
+  auto?: boolean;
   /** 用户原话的补充部分（text 是合成模板时存补充原文，判断问句 / 拆多问用它，不看模板） */
   question?: string;
   provider?: string;
@@ -254,6 +256,8 @@ export function useChatStore(state: AppState, storageKey = KEY) {
         revise?: boolean;
         /** 先确认再写入那轮记下的步骤（下一轮拍板绑它） */
         pendingStep?: StepRef;
+        /** 系统自动发送（补答等）：不是用户打的字，显示时标「系统」 */
+        auto?: boolean;
         /** 用户原话（与 text 不同时用它拆多问：text 是合成的步骤模板时传用户补充指令） */
         question?: string;
         /** 已有产物上的改稿：收紧工具预算，别再整仓重探 */
@@ -279,7 +283,7 @@ export function useChatStore(state: AppState, storageKey = KEY) {
       // fresh：这一轮不带之前的对话（开全新上下文），跑完后后续轮次接着这一轮继续
       const history = opts?.fresh ? [] : (cur?.history ?? []);
       const newTurns: Turn[] = [
-        { id: uid(), role: "user", text, events: [], ...(opts?.images?.length ? { images: opts.images } : {}), ...(opts?.pastes?.length ? { pastes: opts.pastes } : {}), ...(opts?.step ? { step: opts.step } : {}), ...(opts?.revise ? { revise: true } : {}), ...(opts?.pendingStep ? { pendingStep: opts.pendingStep } : {}), ...(opts?.question ? { question: opts.question } : {}) },
+        { id: uid(), role: "user", text, events: [], ...(opts?.images?.length ? { images: opts.images } : {}), ...(opts?.pastes?.length ? { pastes: opts.pastes } : {}), ...(opts?.step ? { step: opts.step } : {}), ...(opts?.revise ? { revise: true } : {}), ...(opts?.pendingStep ? { pendingStep: opts.pendingStep } : {}), ...(opts?.auto ? { auto: true } : {}), ...(opts?.question ? { question: opts.question } : {}) },
         { id: key, role: "assistant", text: "", provider: prov, events: [], times: [], startedAt: Date.now(), status: "running" },
       ];
       if (cur) {
@@ -305,7 +309,7 @@ export function useChatStore(state: AppState, storageKey = KEY) {
         const paceHint = statusCheck
           ? "\n\n用户在确认上一轮改完没有。先看对话里已有结论，不够再 git status / diff --stat 看一眼；是就是、还差什么就直说，不用重新实现、编译或全仓重搜，也不用拉飞书文档/wiki。\n"
           : !opts?.step
-            ? "\n\n这是自由对话，像正常聊天一样回：先回应用户这句话——问了什么就答什么（确认类就确认，问为什么、合不合理就讲清依据），再补充结论、改了什么、验证情况；简单事几句带过，问题需要展开时就正常展开，别硬压篇幅。别每轮都以「待确认 / 未确定 / 下一步建议」之类的清单结尾，没进展就别硬列；不确定的直说并给依据，不要编。用户让你加 / 改东西就直接做完再报结果；小细节按合理默认处理，不要摆出来让用户确认。业务上有多种处理、需求没写清怎么处理、或用户要求先给建议再确认写入时，必须先问清楚再动，确认前不要改产物、不要写进文档。用户一句话里有多个问题时，先自行拆开分析，每个问题都要回答，不受篇幅限制。确需查证时先看对话和已有产物，缺什么再查，别为小事全仓重搜、反复拉 wiki。\n"
+            ? "\n\n这是自由对话，像正常聊天一样回：先回应用户这句话——问了什么就答什么（确认类就确认，问为什么、合不合理就讲清依据），再补充结论、改了什么、验证情况；关键判断别只甩结论，把依据和取舍说一句（查到了什么、为什么这么定、否掉了哪个备选），不确定的直说并说靠什么能定；简单事几句带过，问题需要展开时就正常展开，别硬压篇幅。别每轮都以「待确认 / 未确定 / 下一步建议」之类的清单结尾，没进展就别硬列；不确定的直说并给依据，不要编。用户让你加 / 改东西就直接做完再报结果；小细节按合理默认处理，不要摆出来让用户确认。业务上有多种处理、需求没写清怎么处理、或用户要求先给建议再确认写入时，必须先问清楚再动，确认前不要改产物、不要写进文档。用户一句话里有多个问题时，先自行拆开分析，每个问题都要回答，不受篇幅限制。确需查证时先看对话和已有产物，缺什么再查，别为小事全仓重搜、反复拉 wiki。\n"
             : "";
         const lastRun = lastRunFromTurns(cur?.turns ?? []);
         const cont = opts?.fresh ? undefined : parseContinue(text);

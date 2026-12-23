@@ -54,6 +54,16 @@ const P: Record<string, ReactNode> = {
   ),
   file: <path d="M7 3h7l5 5v13H7zM14 3v5h5" />,
   list: <path d="M8 6h13M8 12h13M8 18h13M3.5 6h.01M3.5 12h.01M3.5 18h.01" />,
+  /** 提问时间线：竖脊上串着节点，每个节点一根短杠（和右侧刻度列一个意思） */
+  timeline: (
+    <>
+      <path d="M8 3v18" />
+      <path d="M8 6h9M8 12h9M8 18h9" />
+      <circle cx="8" cy="6" r="2" fill="currentColor" stroke="none" />
+      <circle cx="8" cy="12" r="2" fill="currentColor" stroke="none" />
+      <circle cx="8" cy="18" r="2" fill="currentColor" stroke="none" />
+    </>
+  ),
   sun: (
     <>
       <circle cx="12" cy="12" r="4" />

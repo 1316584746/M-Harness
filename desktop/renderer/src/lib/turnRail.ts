@@ -4,6 +4,8 @@ export interface RailTurn {
   role: "user" | "assistant";
   text: string;
   status?: string;
+  /** 系统自动发送的轮次（补答等）：不算用户提问，不进时间线 */
+  auto?: boolean;
 }
 
 export interface RailItem {
@@ -28,12 +30,21 @@ export function plainSnippet(md: string, max = 90): string {
   return s.length > max ? s.slice(0, max) + "…" : s;
 }
 
+/**
+ * 旧版自动补答没有 auto 标记、直接以用户消息存下来的：按当时的原句认出来，显示上不挂用户名、不进时间线。
+ * 新的补答轮都带 auto 标记，走 Turn.auto。
+ */
+const LEGACY_AUTO_PREFIXES = ["（系统自动追问）", "刚才那条光同步产物了，你的问题还没在对话里回答，这条补上"];
+export function isAutoTurnText(text: string): boolean {
+  return LEGACY_AUTO_PREFIXES.some(p => text.startsWith(p));
+}
+
 /** 每个用户提问一个条目：问题 + 紧跟着的回答摘要 */
 export function railItems(turns: RailTurn[]): RailItem[] {
   const out: RailItem[] = [];
   for (let i = 0; i < turns.length; i++) {
     const t = turns[i]!;
-    if (t.role !== "user") continue;
+    if (t.role !== "user" || t.auto || isAutoTurnText(t.text)) continue;
     const a = turns[i + 1]?.role === "assistant" ? turns[i + 1]! : undefined;
     out.push({ id: t.id, ask: plainSnippet(t.text, 48) || "（图片）", reply: a ? plainSnippet(a.text || "", 90) || (a.status === "running" ? "回答中…" : "") : "" });
   }
