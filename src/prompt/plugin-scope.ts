@@ -43,10 +43,22 @@ export interface PluginScope {
   /** 挂上的插件段 / 没挂的插件段 */
   kept: string[];
   dropped: string[];
+  /** 命中的插件段按得分从高到低（点名的 +100 自然排最前）：工具总量封顶时按这个顺序先保谁 */
+  ranked: string[];
+  /** 话里被点名的插件段（名字里的词出现在了用户的话里） */
+  named: string[];
 }
 
 /** 一次最多挂几个插件：长文本（群聊上下文 / 任务提示）几乎能命中所有触发词，全挂就是几十个工具、几万 token 的工具定义，每步都重发一遍 */
 export const MAX_PLUGINS_PER_TURN = 2;
+
+/** 插件名本身被点名：名字里够长且有区分度的词出现在了话里 */
+function isNamed(seg: string, text: string): boolean {
+  return seg
+    .split(/[^a-zA-Z0-9]+/)
+    .filter(w => w.length >= 4 && !NOISE.has(w.toLowerCase()))
+    .some(w => new RegExp(w.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"), "i").test(text));
+}
 
 /** 命中的触发词个数（去重）+ 插件名本身被点名 */
 function scorePlugin(seg: string, text: string): number {
@@ -54,11 +66,7 @@ function scorePlugin(seg: string, text: string): number {
   if (!re || !re.test(text)) return 0;
   const matches = text.match(new RegExp(re.source, "gi")) ?? [];
   const distinct = new Set(matches.map(m => m.toLowerCase()));
-  const named = seg
-    .split(/[^a-zA-Z0-9]+/)
-    .filter(w => w.length >= 4 && !NOISE.has(w.toLowerCase()))
-    .some(w => new RegExp(w.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"), "i").test(text));
-  return distinct.size + (named ? 100 : 0);
+  return distinct.size + (isNamed(seg, text) ? 100 : 0);
 }
 
 /**
@@ -69,13 +77,8 @@ export function scopePluginTools(tools: Tool[], texts: string[], maxPlugins = MA
   const text = texts.filter(Boolean).join("\n");
   const segs = [...new Set(tools.map(t => pluginSeg(t.name)).filter((s): s is string => !!s))];
   const scored = segs.map(s => ({ s, score: scorePlugin(s, text) })).filter(x => x.score > 0);
-  const top = new Set(
-    scored
-      .slice()
-      .sort((a, b) => b.score - a.score)
-      .slice(0, Math.max(1, maxPlugins))
-      .map(x => x.s),
-  );
+  const byScore = scored.slice().sort((a, b) => b.score - a.score);
+  const top = new Set(byScore.slice(0, Math.max(1, maxPlugins)).map(x => x.s));
   // 输出保持原顺序，调用方 / 测试拿到的 kept 稳定
   const kept = segs.filter(s => top.has(s));
   const keepSet = new Set(kept);
@@ -86,5 +89,7 @@ export function scopePluginTools(tools: Tool[], texts: string[], maxPlugins = MA
     }),
     kept,
     dropped: segs.filter(s => !keepSet.has(s)),
+    ranked: byScore.map(x => x.s),
+    named: scored.filter(x => isNamed(x.s, text)).map(x => x.s),
   };
 }

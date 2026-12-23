@@ -484,8 +484,10 @@ export async function runDelegate(
     .join("\n\n");
   const base: Msg[] = [...(opts.history ?? []), userMsg(opts)];
   const prog = coalesceProgress(emit);
-  // 续接旧 Agent 时它已经有系统要求和此前的对话，只发这一轮的任务
-  const resumePrompt = [`【当前任务】\n${opts.input}`, opts.images?.length && `【附带图片（本机文件，可直接查看）】\n${opts.images.join("\n")}`, AGENT_EFFICIENCY, AGENT_GUARDS].filter(Boolean).join("\n\n");
+  // 续接旧 Agent 时它已经有系统要求和此前的对话，只发这一轮的任务；但系统要求里点名 ask_user 的指引不会再发，
+  // 只剩效率提示里的泛称「提问工具」，它就会退化成在回复末尾列「选项 A / B」等用户打字——有提问通道时每轮末尾点名带一遍
+  const askResume = opts.ask ? "【需要你拍板时】先用 ask_user 工具弹选项卡让用户点击作答（关键改动、多方案取舍、缺关键信息），不要只在回复末尾列「选项 A / B」等用户打字；用户已明确交代的事不要再用它问一遍。" : undefined;
+  const resumePrompt = [`【当前任务】\n${opts.input}`, opts.images?.length && `【附带图片（本机文件，可直接查看）】\n${opts.images.join("\n")}`, AGENT_EFFICIENCY, AGENT_GUARDS, askResume].filter(Boolean).join("\n\n");
   // 重试时捎带一句「接着做」：能续接会话的后端靠它接回上下文（不再整单重发），不能续接的至少知道先看工作区现状
   const retryNote = "（系统消息：刚才这次运行失败，系统正在自动重试。请从中断的地方继续——已经完成的不用重做、已经说过的不用重复，接着往下做完。）";
   // 这次运行是否已经产出实质过程（思考/正文/工具）：决定失败后能不能安全地自动重跑整单
@@ -507,7 +509,7 @@ export async function runDelegate(
         ...(opts.sessionKey
           ? {
               sessionKey: opts.sessionKey,
-              resumePrompt: attempt === 0 ? resumePrompt : [`【当前任务】\n${opts.input}`, opts.images?.length && `【附带图片（本机文件，可直接查看）】\n${opts.images.join("\n")}`, retryNote].filter(Boolean).join("\n\n"),
+              resumePrompt: attempt === 0 ? resumePrompt : [`【当前任务】\n${opts.input}`, opts.images?.length && `【附带图片（本机文件，可直接查看）】\n${opts.images.join("\n")}`, retryNote, askResume].filter(Boolean).join("\n\n"),
               ...(opts.freshSession && attempt === 0 ? { freshSession: true } : {}),
             }
           : {}),

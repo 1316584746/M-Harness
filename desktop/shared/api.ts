@@ -404,7 +404,7 @@ export interface RunRequest {
   fresh?: boolean;
   /** 不给外部 Agent 挂插件工具（任务里的内置步骤用不到，挂着只会拖慢每一步） */
   noPlugins?: boolean;
-  /** 插件工具按需挂载用：用户这一轮和前两轮说的话（不含系统拼上去的前言）；话里没提到的插件这一轮不挂 */
+  /** 插件工具按需挂载用：用户这一轮和前四轮说的话（不含系统拼上去的前言）；话里没提到的插件这一轮不挂 */
   pluginTexts?: string[];
   /** 这一轮是飞书需求群里问的（见 GroupInboundDTO.reqId）：过程和结果由主进程发回群里，写 / 执行的确认也在群里问 */
   groupReq?: string;

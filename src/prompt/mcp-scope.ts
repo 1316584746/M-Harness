@@ -44,6 +44,8 @@ export interface McpScope {
   keep: Tool[];
   /** 没挂的服务名 */
   dropped: string[];
+  /** 话里被点名的服务段（工具总量封顶时排前面先保） */
+  named: string[];
   /** 用户点名了、但没能挂上的服务：名字 + 原因 */
   unavailable: Array<{ server: string; why: string }>;
 }
@@ -68,7 +70,7 @@ export function scopeMcpTools(tools: Tool[], servers: McpServerStatus[], texts: 
     else if (s.state !== "ready") unavailable.push({ server: s.name, why: "还没连上" });
     else if (!mcpTools.some(t => mcpSeg(t.name) === safe(s.name))) unavailable.push({ server: s.name, why: "已连接，但它的工具在本对话里都被关掉了（对话框里的「MCP」可以重新开启）" });
   }
-  return { keep: mcpTools.filter(t => keepSeg.has(mcpSeg(t.name)!)), dropped: segs.filter(s => !keepSeg.has(s)), unavailable };
+  return { keep: mcpTools.filter(t => keepSeg.has(mcpSeg(t.name)!)), dropped: segs.filter(s => !keepSeg.has(s)), named: [...named], unavailable };
 }
 
 /** 给 Agent 的提示：有哪些 MCP 工具可以直接用、点名的服务出了什么问题、点名了却找不到时怎么办 */
@@ -78,7 +80,7 @@ export function mcpNote(scope: McpScope, mounted: Tool[]): string {
     "【MCP 与工具】用户在本软件里配置了 MCP 服务，它们的工具以 mcp__<服务>__<工具> 的名字挂在你的自定义工具里" + (segs.length ? `（已挂载：${segs.join("、")}）` : "（这一轮没有可用的）") + "。",
     "用户说「用 XX mcp / XX 工具」时：先在你的工具列表里按服务名、工具名、说明找；没有就调 find_tool 在整个软件（MCP 服务、插件、技能）里搜；找到就直接用，不要因为眼前列表里没有就回答「没有」，更不要让用户去别处配置。",
   ];
-  if (scope.dropped.length) lines.push(`这一轮没挂的 MCP 服务（工具定义占地方 / 用户没点名）：${scope.dropped.join("、")}。需要时自己调 load_tools（关键词）挂上用；没有 load_tools 就先用 find_tool 查、再请用户点名。`);
+  if (scope.dropped.length) lines.push(`这一轮没挂的 MCP 服务（工具定义占地方）：${scope.dropped.join("、")}。需要时自己调 load_tools（关键词）挂上用；没有 load_tools 就先调 find_tool 查它在不在软件里，在但没挂就一句话告诉用户工具太多这轮超限了，不要让用户反复点名。`);
   for (const u of scope.unavailable) lines.push(`用户点名的 MCP 服务「${u.server}」现在不能用：${u.why}。如实告诉用户原因和该怎么处理（设置 → MCP 里重连 / 启用），不要编造它的结果。`);
   return lines.join("\n");
 }

@@ -76,6 +76,17 @@ describe("runDelegate 把提问通道交给后端", () => {
     expect(seen[0]).toBe(ask);
     expect(seen[1]).toBeUndefined();
   });
+
+  it("续接会话的提示：有提问通道时点名 ask_user 弹选项卡，没有时不提", async () => {
+    const seen: Array<{ resumePrompt?: string }> = [];
+    const backend: AgentBackend = { id: "fake", run: async i => (seen.push({ resumePrompt: i.resumePrompt }), { text: "ok" }) };
+    const base = { backend, emit: () => {}, signal, input: "hi", root: process.cwd(), tools: [], system: "", guard: undefined as any, approve: async () => false, context: undefined as any, runId: "r", sessionKey: "s1" } as any;
+    await runDelegate({ ...base, ask: async () => null });
+    await runDelegate({ ...base });
+    expect(seen[0]!.resumePrompt).toContain("ask_user");
+    expect(seen[0]!.resumePrompt).toContain("选项卡");
+    expect(seen[1]!.resumePrompt).not.toContain("ask_user");
+  });
 });
 
 describe("换模型 / 换 Agent 时接上上一轮的线索", () => {

@@ -34,6 +34,14 @@ describe("工具定义（API tools）也受预算约束", () => {
     expect(r.droppedGroups).toEqual(["io_dbx_ssh", "grafana"]);
   });
 
+  it("keepFirst：排第一的组超预算也挂上，后面的组仍按预算丢；不带此选项时第一组也丢", () => {
+    const tools2 = [tool("plugin__io_dbx_xxljob-console__create", 4000), tool("plugin__io_dbx_xxljob-console__list", 4000), tool("plugin__io_dbx_ssh__ssh_exec", 4000)];
+    const r = capToolGroups(tools2, 10, { keepFirst: true });
+    expect(r.kept.map(t => t.name)).toEqual(["plugin__io_dbx_xxljob-console__create", "plugin__io_dbx_xxljob-console__list"]);
+    expect(r.droppedGroups).toEqual(["io_dbx_ssh"]);
+    expect(capToolGroups(tools2, 10).kept).toHaveLength(0);
+  });
+
   it("预算充足时原样保留", () => {
     const r = capToolGroups(tools, 1_000_000);
     expect(r.kept).toHaveLength(tools.length);

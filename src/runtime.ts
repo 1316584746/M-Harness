@@ -10,7 +10,7 @@ import { providerCaps, type Asker, type Emit, type HostTool, type Msg, type RunR
 import { askUserTool } from "./tools/ask-user";
 import { toHostTools } from "./tools/host-tools";
 import { AGENT_EFFICIENCY, AGENT_GUARDS, agentSafetyPrompt } from "./prompt/agent-safety";
-import { scopePluginTools } from "./prompt/plugin-scope";
+import { pluginSeg, scopePluginTools } from "./prompt/plugin-scope";
 import { askGuidePrompt } from "./prompt/ask-guide";
 import { multiQuestionPrompt } from "./prompt/answer-questions";
 import { incidentPrompt, looksLikeIncident } from "./prompt/incident";
@@ -18,7 +18,7 @@ import { builtinTools } from "./tools/builtin";
 import { dingtalkProjectTools } from "./tools/dingtalk-project";
 import { feishuProjectTools } from "./tools/feishu-project";
 import { McpManager } from "./mcp/manager";
-import { findToolHostTool, mcpNote, MCP_MOUNT_MODEL_LIMIT, scopeMcpTools } from "./prompt/mcp-scope";
+import { findToolHostTool, mcpNote, mcpSeg, MCP_MOUNT_MODEL_LIMIT, scopeMcpTools } from "./prompt/mcp-scope";
 import { buildLoadToolsTool } from "./prompt/load-tools";
 import { buildFindResourcesTool } from "./prompt/resources";
 import { customOfficePrompt } from "./prompt/office";
@@ -90,8 +90,11 @@ function toolGroupKey(name: string): string {
 
 const toolGroupLabel = (key: string): string => (key.startsWith("mcp__") || key.startsWith("plugin__") ? key.split("__")[1] ?? key : key);
 
-/** 可选工具（MCP / 插件）按组受工具定义 token 预算封顶；超出的整组不挂，并返回组名供提示里说明 */
-export function capToolGroups<T extends Tool>(tools: T[], budgetTokens: number): { kept: T[]; dropped: T[]; droppedGroups: string[] } {
+/**
+ * 可选工具（MCP / 插件）按组受工具定义 token 预算封顶；超出的整组不挂，并返回组名供提示里说明。
+ * keepFirst：排第一的组无条件挂上（调用方已按得分排过序——用户点名要的插件不能因为预算紧被挤掉，否则就是「点了名也用不上」的死循环）。
+ */
+export function capToolGroups<T extends Tool>(tools: T[], budgetTokens: number, opts?: { keepFirst?: boolean }): { kept: T[]; dropped: T[]; droppedGroups: string[] } {
   const groups = new Map<string, T[]>();
   const order: string[] = [];
   for (const t of tools) {
@@ -106,10 +109,10 @@ export function capToolGroups<T extends Tool>(tools: T[], budgetTokens: number):
   const dropped: T[] = [];
   const droppedGroups: string[] = [];
   let used = 0;
-  for (const key of order) {
+  for (const [idx, key] of order.entries()) {
     const list = groups.get(key)!;
     const cost = toolsTokens(list);
-    if (used + cost <= budgetTokens) {
+    if (used + cost <= budgetTokens || (opts?.keepFirst && idx === 0)) {
       kept.push(...list);
       used += cost;
     } else {
@@ -237,8 +240,9 @@ export class Runtime {
     // 模型走 API tools；外部 Agent 走 hostTools（接不住的后端 caps.hostTools=false，组装了也白组装，下面按声明收口）。
     // 两边 MCP 都按限额 / 点名挂载（模型限额更严）
     const wantMcp = !req.guest && (caps.driven || (provider.kind === "agent" && !req.noPlugins));
+    // 外部 Agent 的工具列表在会话创建时定死、轮内加不进来：靠「这轮提到才挂」会变成点名等下一轮。外部 Agent 一律全挂（封顶兜底），作用域只决定排序
     const mcpScope = wantMcp
-      ? scopeMcpTools(allMcpTools, this.mcp.status(), scopeTexts, caps.driven ? MCP_MOUNT_MODEL_LIMIT : undefined)
+      ? scopeMcpTools(allMcpTools, this.mcp.status(), scopeTexts, caps.driven ? MCP_MOUNT_MODEL_LIMIT : Number.POSITIVE_INFINITY)
       : undefined;
 
     // 工具定义每一步都要重发（不经过上下文裁剪）：MCP / 插件按整组受 token 预算封顶。
@@ -246,13 +250,27 @@ export class Runtime {
     // 每模型上下文预算：窗口已知就按窗口的 8 折（留输出和工具结果余量，上限 60 万），认不出来的用配置值（默认 48000）
     const modelWin = contextWindowFor(req.model ?? this.registry.modelOf(providerName) ?? providerName);
     const contextTokens = modelWin ? Math.max(4000, Math.min(Math.floor(modelWin * 0.8), 600_000)) : this.config.limits.contextTokens;
-    // 工具定义总量封顶：随预算放大，但不超 14k token（再多就会被模型白白阅读、还挤掉消息）
-    const toolSchemaBudget = Math.max(3000, Math.min(14000, Math.floor(contextTokens * 0.35)));
-    const capMcp = capToolGroups(mcpScope?.keep ?? [], toolSchemaBudget);
-    const capPlugin = capToolGroups(pluginTools, Math.max(1500, toolSchemaBudget - toolsTokens(capMcp.kept)));
+    // 工具定义总量封顶：模型随预算放大但不超 14k token（每步重发、再多只是白读）；外部 Agent 不逐字重发、上下文也大，封顶放宽到 64k 只兜底
+    const toolSchemaBudget = caps.driven ? Math.max(3000, Math.min(14000, Math.floor(contextTokens * 0.35))) : 65_536;
+    // MCP 组 / 插件组都按点名得分排好序再封顶（点名命中的排最前先保、第一组无条件挂），按注册顺序先到先得会把排后面的挤掉
+    const mcpRank = new Map((mcpScope?.named ?? []).map((s, i) => [s, i]));
+    const mcpOrdered =
+      mcpRank.size > 0
+        ? (mcpScope?.keep ?? []).map((t, i) => ({ t, i, r: mcpRank.get(mcpSeg(t.name) ?? "") ?? Number.MAX_SAFE_INTEGER })).sort((a, b) => a.r - b.r || a.i - b.i).map(x => x.t)
+        : (mcpScope?.keep ?? []);
+    const capMcp = capToolGroups(mcpOrdered, toolSchemaBudget, caps.driven ? undefined : { keepFirst: true });
+    const pluginRank = new Map((pluginScope?.ranked ?? []).map((s, i) => [s, i]));
+    // 外部 Agent：挂全部启用插件（得分只决定封顶时的先后，不决定挂不挂）；模型：仍按作用域挂、缺的自己 load_tools 热挂
+    const pluginCandidates = caps.driven ? pluginTools : allPluginTools;
+    const pluginToolsOrdered =
+      pluginRank.size > 1
+        ? pluginCandidates.map((t, i) => ({ t, i, r: pluginRank.get(pluginSeg(t.name) ?? "") ?? Number.MAX_SAFE_INTEGER })).sort((a, b) => a.r - b.r || a.i - b.i).map(x => x.t)
+        : pluginCandidates;
+    const capPlugin = capToolGroups(pluginToolsOrdered, Math.max(1500, toolSchemaBudget - toolsTokens(capMcp.kept)), { keepFirst: true });
     const optionalMcp = capMcp.kept;
     const optionalPlugins = capPlugin.kept;
-    const pluginDropped = [...new Set([...(pluginScope?.dropped ?? []), ...capPlugin.droppedGroups])];
+    // 未挂清单：模型看作用域没挂上的（能自己 load_tools 热挂）；外部 Agent 只看封顶真丢掉的组（其余都已挂上，别再说没挂）
+    const pluginDropped = caps.driven ? [...new Set([...(pluginScope?.dropped ?? []), ...capPlugin.droppedGroups])] : capPlugin.droppedGroups;
 
     // 按需挂载时没挂上的插件 / MCP 工具（给模型 load_tools 自己按需挂）
     const mountedNames = new Set([...optionalMcp, ...optionalPlugins].map(t => t.name));
@@ -338,7 +356,7 @@ export class Runtime {
       ? caps.driven
         ? `【未挂载的插件】为了少占上下文，这一轮先没挂这些插件的工具：${pluginDropped.join("、")}。需要时**自己调 load_tools（关键词 / 插件名）把它们挂上用**，不用等用户点名；确实没有（没装 / 没配）再告诉用户。`
         : caps.hostTools
-          ? `【未挂载的插件】为了少占上下文，这一轮没有挂上这些插件的工具：${pluginDropped.join("、")}。用户的话里没提到它们；如果任务确实需要，先调 find_tool 看能不能用，能用的请在回复里告诉用户“需要用 xxx 插件，请在话里点名”，不要自己去装客户端或另找办法。`
+          ? `【未挂载的插件】工具总量超限，这一轮没挂上这些插件的工具：${pluginDropped.join("、")}（其余插件都已挂上、直接可用，不用点名）。如果任务确实需要其中某个，先调 find_tool 查清它在不在软件里：在的话用一句话告诉用户工具太多这轮超限、关掉不常用的插件后就能挂上，不要长篇解释；确实没有（没装 / 连接没配）才说缺什么、去哪配。不要自己去装客户端或另找办法。`
           : `【未挂载的插件】这一轮没有挂上这些插件的工具：${pluginDropped.join("、")}。这轮你的运行方式里没有插件工具通道；如果任务确实需要它们，在回复里告诉用户“需要用 xxx 插件，请在话里点名”（用户在消息里点名后会按可用方式挂载），不要自己去装客户端或另找办法。`
       : undefined;
     const mountedPlugins = caps.driven ? optionalPlugins : agentPlugins;

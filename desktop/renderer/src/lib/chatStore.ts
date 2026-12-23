@@ -319,7 +319,7 @@ export function useChatStore(state: AppState, storageKey = KEY) {
             ? continuePrompt(lastRun, "")
             : "";
         const input = groupCatchUp(cur?.turns ?? []) + resumeBlock + paceHint + (runInput ?? text) + pasteBlock(opts?.pastes);
-        r = await api.run({ runKey: key, ...(opts?.groupReq ? { groupReq: opts.groupReq } : { mirror: { title: mirrorTitle, question: opts?.question ?? text } }), input, images: opts?.images?.length ? opts.images : undefined, provider: prov, history, workspace: ws, model: mdl, effort: eff, disabledTools: off.length ? off : undefined, sessionKey: sid, ...(opts?.fresh ? { fresh: true } : {}), ...(asAction && skipPluginsFor(opts?.step?.id) ? { noPlugins: true } : { pluginTexts: [text, ...(cur?.turns ?? []).filter(t => t.role === "user").slice(-2).reverse().map(t => t.text)] }) });
+        r = await api.run({ runKey: key, ...(opts?.groupReq ? { groupReq: opts.groupReq } : { mirror: { title: mirrorTitle, question: opts?.question ?? text } }), input, images: opts?.images?.length ? opts.images : undefined, provider: prov, history, workspace: ws, model: mdl, effort: eff, disabledTools: off.length ? off : undefined, sessionKey: sid, ...(opts?.fresh ? { fresh: true } : {}), ...(asAction && skipPluginsFor(opts?.step?.id) ? { noPlugins: true } : { pluginTexts: [text, ...(cur?.turns ?? []).filter(t => t.role === "user").slice(-4).reverse().map(t => t.text)] }) });
       } catch (e: any) {
         // 主进程那边崩了 / 通道断了：不能让这一轮永远停在「运行中」，按失败处理并给出原因
         r = { reason: "error", text: "", error: `和后台的连接出问题了：${e?.message ?? e}`, steps: 0, tokens: 0, messages: history, traceFile: "", runId: "" } as Awaited<ReturnType<typeof api.run>>;

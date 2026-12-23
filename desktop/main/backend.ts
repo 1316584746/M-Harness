@@ -1815,7 +1815,7 @@ export class Backend {
         disabledTools: req.disabledTools,
         ...(req.sessionKey ? { sessionKey: req.sessionKey, freshSession: !!req.fresh } : {}),
         ...(req.noPlugins ? { noPlugins: true } : {}),
-        ...(!req.noPlugins && Array.isArray(req.pluginTexts) && this.pluginAi.onDemand() ? { pluginTexts: req.pluginTexts.slice(0, 3).map(String) } : {}),
+        ...(!req.noPlugins && Array.isArray(req.pluginTexts) && this.pluginAi.onDemand() ? { pluginTexts: req.pluginTexts.slice(0, 5).map(String) } : {}),
         mode: "local",
         signal: ac.signal,
         approve: g ? q => this.groupGate.ask(g.msg.conversationId, g.msg.userId, approvalPrompt(q), t => g.msg.reply(t), g.msg.approvalCard) : ({ tool, args, reason }) => this.askApproval(req.runKey, tool, args, reason),

@@ -19,13 +19,13 @@ function fakeMcp() {
   } as any;
 }
 
-async function run(opts: { input: string; provider?: "agent" | "model"; disabledTools?: string[] }) {
+async function run(opts: { input: string; provider?: "agent" | "model"; disabledTools?: string[]; plugins?: any[]; pluginTexts?: string[] }) {
   let got: any;
-  const rt = new Runtime(parseConfig({ traceDir: path.join(os.tmpdir(), "m-harness-test-mcp-agent"), defaultProvider: "ag" }), { mcp: fakeMcp() });
+  const rt = new Runtime(parseConfig({ traceDir: path.join(os.tmpdir(), "m-harness-test-mcp-agent"), defaultProvider: "ag" }), { mcp: fakeMcp(), extra: { tools: () => opts.plugins ?? [], prepare: async () => {} } });
   // 这个假后端模拟能接 hostTools 的外部 Agent（同 cursor-sdk）：能力要显式声明，没声明默认接不住
   const agent = { kind: "agent" as const, id: "ag", caps: { hostTools: true, ask: true, imagesInline: true, resume: true }, backend: { id: "ag", run: async (i: any) => ((got = i), { text: "好" }) } };
   (rt.registry as any).cache.set("ag", agent);
-  await rt.runTask({ input: opts.input, provider: "ag", disabledTools: opts.disabledTools, approve: async () => true });
+  await rt.runTask({ input: opts.input, provider: "ag", disabledTools: opts.disabledTools, approve: async () => true, ...(opts.pluginTexts ? { pluginTexts: opts.pluginTexts } : {}) });
   return got;
 }
 
@@ -47,6 +47,13 @@ describe("外部 Agent 能用软件里配的 MCP", () => {
     const got = await run({ input: "随便聊聊", disabledTools: ["mcp__wk-create-data-mcp__off"] });
     expect(got.hostTools["mcp__wk-create-data-mcp__off"]).toBeUndefined();
     expect(got.hostTools["mcp__wk-create-data-mcp__create_lead"]).toBeDefined();
+  });
+
+  it("插件按需挂载时，外部 Agent 没被点名也挂全部启用插件（不用等下一轮）", async () => {
+    const ptool = (name: string) => ({ name, description: `插件工具 ${name}`, risk: "write" as const, schema: { safeParse: (v: unknown) => ({ success: true, data: v ?? {} }) } as any, jsonSchema: { type: "object", properties: {} }, run: async () => "ok" });
+    const got = await run({ input: "创建吧，在开发环境创建", pluginTexts: ["创建吧，在开发环境创建"], plugins: [ptool("plugin__io_dbx_xxljob-console__create_job"), ptool("plugin__io_dbx_ssh__ssh_exec")] });
+    expect(Object.keys(got.hostTools)).toEqual(expect.arrayContaining(["plugin__io_dbx_xxljob-console__create_job", "plugin__io_dbx_ssh__ssh_exec"]));
+    expect(got.prompt).not.toContain("未挂载的插件");
   });
 
   it("find_tool 能把没挂的、没连上的服务也找出来", async () => {

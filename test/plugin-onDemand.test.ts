@@ -60,4 +60,11 @@ describe("插件工具按需挂载", () => {
     expect(r.kept.length).toBeLessThanOrEqual(2);
     expect(r.dropped.length).toBeGreaterThan(0);
   });
+
+  it("点名插件：ranked 排最前且记为已点名（工具封顶时先保它）", () => {
+    const r = scopePluginTools(tools, ["先看服务器日志，再用 io_dbx_xxljob-console 插件在开发环境创建定时任务"]);
+    expect(r.named).toContain("io_dbx_xxljob-console");
+    expect(r.ranked[0]).toBe("io_dbx_xxljob-console");
+    expect(r.kept).toContain("io_dbx_xxljob-console");
+  });
 });
