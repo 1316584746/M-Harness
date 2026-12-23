@@ -81,7 +81,13 @@ const OVERLAY = {
   light: { color: "#f3ecdd", symbolColor: "#333333", height: 39 },
 };
 
-const ICON = path.join(app.getAppPath(), "build", "icon.png");
+// 窗口/任务栏图标：开发时用仓库里的 build/icon.png；打包后 files 清单不带 build/，
+// 图标由 extraResources 放到 resources/icon.png，从那里加载——否则正式版找不到文件、
+// 不设窗口图标，任务栏会回落 Electron 默认 atom 标。exe 内嵌图标（桌面/开始菜单快捷方式）
+// 走 win.icon 的 icon.ico，与这里是两条路，须同步更新。
+const ICON = app.isPackaged
+  ? path.join(process.resourcesPath, "icon.png")
+  : path.join(app.getAppPath(), "build", "icon.png");
 
 function createWindow() {
   // 记住上次的窗口位置、大小和是否最大化（像桌面软件那样，下次打开还在原来的地方）
@@ -96,7 +102,7 @@ function createWindow() {
     // 先藏着，等首屏主题和页面 ready 再亮，避免启动时左下角闪一截浅色残影
     show: false,
     title: "M-Harness",
-    // 开发时用项目里的图标；打包后由 electron-builder 把 build/icon.ico 写进 exe
+    // 窗口图标见上方 ICON：正式版从 resources/icon.png 加载（exe 内嵌图标另走 win.icon）
     ...(fs.existsSync(ICON) ? { icon: ICON } : {}),
     // 无系统菜单栏；自绘标题栏，窗口按钮用系统覆盖层
     titleBarStyle: "hidden",

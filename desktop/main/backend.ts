@@ -8,6 +8,7 @@ import { FeishuMirror } from "../../src/channels/mirror";
 import { sendOnlineNotice } from "../../src/channels/online-notice";
 import { loadImage, MAX_IMAGE_BYTES, MAX_IMAGES } from "../../src/models/images";
 import { SessionManager } from "../../src/channels/session";
+import { GroupMemory } from "../../src/channels/group-memory";
 import { dropRemovedProviders, loadConfig, parseConfig, type HarnessConfig } from "../../src/config";
 import { pruneTraces, readTrace, readTraceEnds } from "../../src/core/trace";
 import type { AskAnswer, AskQuestion, HarnessEvent, Tool } from "../../src/core/types";
@@ -2140,11 +2141,15 @@ export class Backend {
         },
       },
       this.groupGate,
+      undefined,
+      undefined,
+      // 群记忆落数据目录，重启后还在（群里交代的找谁/负责人等信息记下来，答疑时带上）
+      new GroupMemory(path.join(this.home, "group-memory.jsonl"), { onError: e => this.log(`[group-memory] 写入群记忆失败：${e instanceof Error ? e.message : String(e)}`) }),
     );
     // 群里发来的图片 / 文件下载到数据目录下（超过 30 天的顺手清掉）
     const attachDir = path.join(this.home, "feishu-attachments");
     sweepAttachments(attachDir);
-    const ch = new LarkCliChannel(cfg, l => this.log(l), undefined, { attachDir, stateFile: path.join(this.home, "feishu-seen.json") });
+    const ch = new LarkCliChannel(cfg, l => this.log(l), undefined, { attachDir, stateFile: path.join(this.home, "feishu-seen.json"), mentionFile: path.join(this.home, "group-mentions.json") });
     ch.start(
       m => void sessions.handle(m),
       a => {
@@ -2175,7 +2180,7 @@ export class Backend {
         at: Date.now(),
         ack: v => (clearTimeout(timer), resolve(v)),
       });
-      this.host.send("group:inbound", { reqId, taskId: b.taskId, text: msg.text, ...(msg.guest ? { guest: true, from: msg.userName ?? "" } : {}), ...(msg.context ? { context: msg.context } : {}), ...(msg.images?.length ? { images: msg.images } : {}) });
+      this.host.send("group:inbound", { reqId, taskId: b.taskId, text: msg.text, ...(msg.guest ? { guest: true, from: msg.userName ?? "" } : {}), ...(msg.fromBot ? { fromBot: true, from: msg.userName ?? "" } : {}), ...(msg.context ? { context: msg.context } : {}), ...(msg.images?.length ? { images: msg.images } : {}) });
     });
     if (!ok) this.groupPending.delete(reqId);
     return ok;
@@ -2224,7 +2229,7 @@ export class Backend {
     this.openTasks = list
       .filter(b => b && typeof b.taskId === "string" && b.taskId && typeof b.title === "string")
       .sort((a, b) => (b.updated ?? 0) - (a.updated ?? 0))
-      .map(b => ({ groupId: typeof b.groupId === "string" ? b.groupId : "", taskId: b.taskId, title: b.title, briefing: String(b.briefing ?? ""), repos: Array.isArray(b.repos) ? b.repos : [], reply: b.reply }));
+      .map(b => ({ groupId: typeof b.groupId === "string" ? b.groupId : "", taskId: b.taskId, title: b.title, briefing: String(b.briefing ?? ""), repos: Array.isArray(b.repos) ? b.repos : [], reply: b.reply, provider: b.provider, model: b.model }));
     for (const b of list) {
       if (!b || typeof b.groupId !== "string" || !b.groupId) continue;
       if (!m.has(b.groupId)) m.set(b.groupId, { ...b, repos: Array.isArray(b.repos) ? b.repos : [] });

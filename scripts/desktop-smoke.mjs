@@ -46,6 +46,8 @@ const pkgUrl = mkPkg("com.pkg.url", "0.3.0");
 
 // 假的 OpenAI 兼容服务：先要求写文件，拿到工具结果后给出最终回答
 let lastChat = {};
+// 历次请求的用户内容（只留最近 80 次）：一轮多步时图片只在首步发，后面步不再重发，断言要能回看首步那次
+const chatUsersHistory = [];
 const llm = http.createServer((req, res) => {
   if (req.method === "GET" && req.url.endsWith("/models")) {
     const authed = req.headers.authorization === "Bearer sk-fake-12345";
@@ -118,6 +120,8 @@ const llm = http.createServer((req, res) => {
   req.on("end", () => {
     const body = JSON.parse(raw);
     lastChat = { model: body.model, tools: (body.tools ?? []).map(t => t.function.name), system: String(body.messages?.[0]?.content ?? ""), users: body.messages.filter(m => m.role === "user").map(m => m.content) };
+    chatUsersHistory.push(lastChat.users);
+    if (chatUsersHistory.length > 80) chatUsersHistory.splice(0, chatUsersHistory.length - 80);
     if (body.model === "echo") {
       // 回声：把用户最后一句话原样回出来（产品里没有内置假模型，测试走真实的 openai-compat 适配器）
       const lastUser = [...body.messages].reverse().find(m => m.role === "user")?.content ?? "";
@@ -631,9 +635,11 @@ try {
   const imgDone = (await ev(`${lastAnswer}.dataset.status`)) === "done";
   ok("带图片的这一轮正常完成", imgDone);
   if (!imgDone) out.push("INFO 失败原因：" + (await ev(`${lastAnswer}.textContent.slice(0, 300)`)));
-  const sentContent = lastChat.users?.at(-1);
-  const sentTextPart = Array.isArray(sentContent) ? (sentContent.find(p => p?.text)?.text ?? "") : String(sentContent ?? "");
-  ok("模型收到 text + image_url（data URL）", Array.isArray(sentContent) && sentTextPart.includes("这是什么图") && sentContent.some(p => /^data:image\/png;base64,/.test(p?.image_url?.url ?? "")));
+  // 图片只在首步发给模型、后续步不再重发（省 token）：看这一轮历次请求里有没有收到过 text + image_url
+  const allUserContents = [lastChat.users ?? [], ...chatUsersHistory].flat();
+  const hasImgPart = allUserContents.some(c => Array.isArray(c) && c.some(p => /^data:image\/png;base64,/.test(p?.image_url?.url ?? "")));
+  const hasTextPart = allUserContents.some(c => JSON.stringify(c).includes("这是什么图"));
+  ok("模型收到 text + image_url（data URL）", hasImgPart && hasTextPart);
   ok("发送后输入框里的图片清空，消息里显示图片", (await ev(`document.querySelectorAll('[data-testid="image-item"]').length`)) === 0 && (await ev(`document.querySelectorAll('.cv-msg.user [data-testid="msg-images"] img').length`)) === 1);
   await shot("4b-image-sent");
 
@@ -1164,7 +1170,7 @@ else if (a[0] === "subtask" && a[1] === "update") {
   const cur = ss[id] || {};
   if (g("action") === "confirm") cur.is_finished = true;
   else if (g("action") === "rollback") cur.is_finished = false;
-  else if (g("action") === "update") { const s = JSON.parse(g("schedule")); if (s.estimate_start_date) { cur.estimate_start_date = s.estimate_start_date; cur.estimate_end_date = s.estimate_end_date; } if (s.points !== undefined) cur.points = s.points; }
+  else if (g("action") === "update") { const s = g("schedule") ? JSON.parse(g("schedule")) : {}; if (s.estimate_start_date) { cur.estimate_start_date = s.estimate_start_date; cur.estimate_end_date = s.estimate_end_date; } if (s.points !== undefined) cur.points = s.points; const fl = g("fields") ? JSON.parse(g("fields")) : []; for (const f of fl) if (f.field_key === "name") cur.sub_task_name = f.field_value; }
   ss[id] = cur;
   require("fs").writeFileSync(f, JSON.stringify(ss));
   console.log("{}");
@@ -1258,6 +1264,13 @@ else { console.error("unknown"); process.exit(2); }`,
   await until(`!${row(1)}.innerText.includes('未排期') && ${row(1)}.innerText.includes('2 人天')`);
   ok("在子任务上填排期和人天后，飞书那边（假飞书）也改了", (() => { const s = subState()["102"] || {}; return s.points === 2 && !!s.estimate_start_date && s.estimate_end_date > s.estimate_start_date; })());
   ok("界面上的排期是从飞书读回来的，没有「本地」标记，也不再写本机 localStorage", await ev(`!document.body.innerText.includes('（本地）') && !localStorage.getItem('harness.schedule.v1')`));
+  // 点子任务名改名称：直接改到飞书项目（假飞书把名称记在 sub-state.json 里）
+  await ev(`${row(1)}.querySelector('[data-testid="wb-child-title"]').click()`);
+  await until(`!!${row(1)}.querySelector('[data-testid="sub-name-input"]')`);
+  await ev(setVal('[data-testid="wb-active-item"] [data-testid="sub-name-input"]', "已做完的联调（改名）", "HTMLInputElement", "input"));
+  await ev(`${row(1)}.querySelector('[data-testid="sub-name-input"]').dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }))`);
+  await until(`!${row(1)}.querySelector('[data-testid="sub-name-input"]') && ${row(1)}.querySelector('[data-testid="wb-child-title"]')?.innerText.includes('已做完的联调（改名）')`);
+  ok("点子任务名改名称后同步到飞书：界面显示新名、假飞书里的名称也改了、输入框收起", subState()["102"]?.sub_task_name === "已做完的联调（改名）");
   // 点圆 = 在飞书里完成 / 回滚
   await ev(`${row(0)}.querySelector('[data-testid="wb-child-check"]').click()`);
   await until(`!!${row(0)}.querySelector('.sub-check.on')`);
@@ -1407,17 +1420,24 @@ else { console.error("unknown"); process.exit(2); }`,
   await until(`document.querySelector('[data-testid="task-mcp-num"]') && /\\d+\\/\\d+/.test(document.querySelector('[data-testid="task-mcp-num"]').innerText)`);
   ok("MCP 显示 已连接 / 已启用 数量", true);
   await shot("0e-task");
+  const flowMetrics = () => ev(`(() => { const el = document.querySelector('[data-testid="task-flow"]'); return el ? { top: el.scrollTop, h: el.clientHeight, sh: el.scrollHeight, gap: el.scrollHeight - el.scrollTop - el.clientHeight } : null; })()`);
+  await until(`(() => { const el = document.querySelector('[data-testid="task-flow"]'); return !!el && el.scrollHeight - el.scrollTop - el.clientHeight < 80; })()`, 3000).catch(() => {});
+  { const fm = await flowMetrics(); ok(`进入任务页定位到最新消息（底部 gap=${fm?.gap ?? "?"}）`, !!fm && fm.gap < 80); }
   await ev(click("task-send"));
   await until(`document.querySelectorAll('[data-testid="flow-round"]').length === 1`);
-  await until(`document.querySelector('[data-testid="task-phase"]').innerText.includes('等待回复')`, 20000);
-  ok("发出指令后出现 #1 轮次，状态变成等待回复，AI 的回复在右侧事件流里", await ev(`document.querySelector('[data-testid="flow-round"]').innerText.includes('#1') && document.querySelector('[data-testid="flow-round"]').innerText.includes('【echo】')`));
+  await until(`document.querySelector('[data-testid="task-phase"]').innerText.includes('等你回复')`, 20000).catch(async e => {
+    const phase = await ev(`document.querySelector('[data-testid="task-phase"]')?.innerText ?? '(无 task-phase)'`).catch(() => "?");
+    const round0 = await ev(`document.querySelector('[data-testid="flow-round"]')?.innerText?.slice(0, 400) ?? '(无轮次)'`).catch(() => "?");
+    throw new Error(`${e.message}｜阶段=${JSON.stringify(phase)}｜首轮=${JSON.stringify(round0)}`);
+  });
+  ok("发出指令后出现 #1 轮次，状态变成等你回复，AI 的回复在右侧事件流里", await ev(`document.querySelector('[data-testid="flow-round"]').innerText.includes('#1') && document.querySelector('[data-testid="flow-round"]').innerText.includes('【echo】')`));
   ok("自由对话没有产物：左边没有产物区，只有提示", await ev(`!document.querySelector('[data-testid="out-body"]') && !!document.querySelector('[data-testid="task-empty"]')`));
   ok("第一次发送会带上任务说明：需求名、关联仓库、任务上下文", await ev(`(() => { const t = document.querySelector('[data-testid="flow-round"]').innerText; return t.includes('【任务】飞书排期A') && t.includes('demo') && t.includes('接口文档：见群公告'); })()`));
   ok("事件流里记录了这一轮", await ev(`(() => { const r = document.querySelectorAll('[data-testid="flow-round"]'); return r.length === 1 && r[0].innerText.includes('已回复'); })()`));
   await ev(setVal('[data-testid="task-input"]', "第二条", "HTMLTextAreaElement", "input"));
   await ev(click("task-send"));
   await until(`document.querySelectorAll('[data-testid="flow-round"]').length === 2`);
-  await until(`document.querySelector('[data-testid="task-phase"]').innerText.includes('等待回复') && document.querySelectorAll('[data-testid="flow-round"]')[1]?.innerText.includes('第二条')`, 20000);
+  await until(`document.querySelector('[data-testid="task-phase"]').innerText.includes('等你回复') && document.querySelectorAll('[data-testid="flow-round"]')[1]?.innerText.includes('第二条')`, 20000);
   await until(`document.querySelectorAll('[data-testid="flow-round"]').length === 2 && !document.querySelectorAll('[data-testid="flow-round"]')[1]?.innerText.includes('【任务】') && !document.querySelector('[data-testid="out-body"]')`, 15000).catch(() => {});
   ok("第二轮不再重复带任务说明，回复也只在事件流里", await ev(`!document.querySelectorAll('[data-testid="flow-round"]')[1].innerText.includes('【任务】') && document.querySelectorAll('[data-testid="flow-round"]').length === 2 && !document.querySelector('[data-testid="out-body"]')`));
   await ev(`document.querySelectorAll('[data-testid="flow-round"]')[0].querySelector('.cv-msg.user').click()`);
@@ -1430,15 +1450,20 @@ else { console.error("unknown"); process.exit(2); }`,
     await ev(`document.querySelector('[data-testid="adv-card"][data-id="${id}"]').click()`);
     await ev(click("adv-go"));
   };
-  const roundsDone = n => until(`document.querySelectorAll('[data-testid="flow-round"]').length === ${n} && document.querySelector('[data-testid="task-phase"]').innerText.includes('等待回复')`, 20000);
+  const roundsDone = n => until(`document.querySelectorAll('[data-testid="flow-round"]').length === ${n} && document.querySelector('[data-testid="task-phase"]').innerText.includes('等你回复')`, 20000);
   await advanceTo("analysis");
   await roundsDone(3);
   await advanceTo("plan");
   await roundsDone(4);
+  await until(`(() => { const el = document.querySelector('[data-testid="task-flow"]'); return !!el && el.scrollHeight - el.scrollTop - el.clientHeight < 80; })()`, 3000).catch(() => {});
+  { const fm = await flowMetrics(); ok(`推进/发送后停在最新消息处（gap=${fm?.gap ?? "?"}）`, !!fm && fm.gap < 80); }
   ok("默认停在最新产物：流程条上方案设计是当前步、左侧标题是 #4", await ev(`document.querySelector('.out-title em')?.innerText === '#4' && document.querySelector('[data-testid="sf-step"][data-step="plan"]')?.classList.contains('current')`));
+  // 点已完成的节点直接弹推进框（不再有单独的 ↻ 重跑小标，节点本身就是入口）
   await ev(`document.querySelector('[data-testid="sf-step"][data-step="analysis"]').click()`);
+  await until(`document.querySelector('[data-testid="advance-dialog"]')`);
+  ok("点已完成的「业务分析」节点直接弹推进框，且没有 ↻ 重跑小标了", await ev(`!!document.querySelector('[data-testid="advance-dialog"]') && !document.querySelector('.sf-rerun')`));
+  await ev(`document.querySelector('[data-testid="advance-dialog"] .cx-x')?.click()`);
   await sleep(300);
-  ok("点流程条「业务分析」，看到的是业务分析那一轮的产物（#3），没有被方案设计顶掉", await ev(`document.querySelector('.out-title em')?.innerText === '#3'`));
   // 跑过动作之后随口问一句：产物不被顶掉，仍停在最新动作（方案设计 #4）上
   await ev(setVal('[data-testid="task-input"]', "随口问一句", "HTMLTextAreaElement", "input"));
   await ev(click("task-send"));
@@ -1491,10 +1516,12 @@ else { console.error("unknown"); process.exit(2); }`,
   await sleep(500);
   await ev(click("nav-workbench"));
   await until(`document.querySelector('[data-testid="task-item"]')`);
-  ok("重启后任务还在，状态是等待回复", await ev(`(() => { const t = document.querySelector('[data-testid="task-item"]'); return t.innerText.includes('飞书排期A') && t.innerText.includes('等待回复'); })()`));
+  ok("重启后任务还在，状态是等你回复", await ev(`(() => { const t = document.querySelector('[data-testid="task-item"]'); return t.innerText.includes('飞书排期A') && t.innerText.includes('等你回复'); })()`));
   await ev(`document.querySelector('[data-testid="task-item"]').click()`);
   await until(`document.querySelector('[data-testid="task-page"]') && !document.querySelector('[data-testid="task-page"]').closest('[hidden]')`);
   await until(`document.querySelectorAll('[data-testid="flow-round"]').length === 6`, 20000).catch(() => {});
+  await until(`(() => { const el = document.querySelector('[data-testid="task-flow"]'); return !!el && el.scrollHeight - el.scrollTop - el.clientHeight < 80; })()`, 3000).catch(() => {});
+  { const fm = await flowMetrics(); ok(`重启后重新进入任务页定位到最新消息（gap=${fm?.gap ?? "?"}）`, !!fm && fm.gap < 80); }
   const roundsAfterRestart = await ev(`document.querySelectorAll('[data-testid="flow-round"]').length`);
   const chipAfterRestart = await ev(`document.querySelector('[data-testid="task-repo"]')?.innerText.replace(/\\n/g, ' / ')`);
   const stepsAfterRestart = await ev(`document.querySelectorAll('[data-testid="sf-step"]').length`);
@@ -2847,7 +2874,9 @@ else { console.error("unknown"); process.exit(2); }`,
   console.log(out.join("\n"));
   const failed = out.some(l => l.startsWith("FAIL") || l.startsWith("ERROR"));
   try { ws?.close(); } catch {}
-  child.kill();
+  // Windows 上只 kill 主进程会留下 Electron 子进程孤儿（占着 9333 端口和临时目录锁），整树杀掉
+  try { spawnSync("taskkill", ["/pid", String(child.pid), "/T", "/F"], { stdio: "ignore" }); } catch {}
+  try { child.kill(); } catch {}
   llm.close();
   setTimeout(() => {
     try { fs.rmSync(home, { recursive: true, force: true, maxRetries: 15, retryDelay: 300 }); } catch {}

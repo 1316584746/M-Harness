@@ -11,6 +11,7 @@ import { approvalCard, approvalDoneCard, askCard, askDoneCard, parseCardAction, 
 import type { AskCardIO } from "./ask-gate";
 import { MAX_FILES, MAX_IMAGES, TIMEOUT_CODE, withRetry, downloadResource, explainFeishuError, fetchChatContext, fetchMessage, parseAttachments, parseJsonLoose, quoteBlock, quoteLimiter, type Exec } from "./feishu-api";
 import { decodeCliText } from "../models/cli-check";
+import { MentionBook, convertMentions, extractAtIds, type ExpectEntry } from "./group-mentions";
 
 /** 群里提问做得比较久才另发一条 @ 提问人的提醒（改卡片不会推送；很快就答完的，人还在看着，不用再打扰） */
 const NOTIFY_AFTER_MS = 20_000;
@@ -21,6 +22,14 @@ const SEEN_MAX = 300;
 const DEFAULT_CONTEXT = 20;
 /** 提问人的 open_id 才能 @（别的通道 / 老格式的 id 不 @） */
 const asAt = (sender: string, isGroup: boolean): string | undefined => (isGroup && /^ou_[A-Za-z0-9]+$/.test(sender) ? sender : undefined);
+/** 能真 @ 的 id：真人 ou_、机器人 cli_（别的机器人 @ 进来交接时，回复开头要 @ 回它本身） */
+const validAtId = (v: string): boolean => /^(ou|cli)_[A-Za-z0-9]+$/.test(v);
+/** 回复开头的一串 @ 标签（去重、只留能真 @ 的） */
+const atPrefix = (ids: string[]): string => {
+  const ok = [...new Set(ids)].filter(validAtId);
+  return ok.length ? ok.map(v => `<at user_id="${v}"></at>`).join(" ") + " " : "";
+};
+const normAts = (at?: string | string[]): string[] => (at === undefined ? [] : Array.isArray(at) ? at : [at]);
 
 export type LarkCliCfg = NonNullable<HarnessConfig["channels"]["larkCli"]>;
 
@@ -76,15 +85,20 @@ export class LarkCliChannel {
   private contextOk = quoteLimiter();
   private contextWarned = false;
   private botCtxRetryAt = 0;
+  /** 群成员名册 + 等结果登记（正文 @名字 转真 @、对方回复命中续处理） */
+  private mentions: MentionBook;
+  /** message_id → 这条消息的群 / 提问人（回复时登记「等谁回话」要靠它） */
+  private msgMeta = new Map<string, { chatId?: string; senderId?: string; senderName?: string }>();
 
   constructor(
     private cfg: LarkCliCfg,
     private log: (s: string) => void = console.log,
     /** 测试时可替换：执行一次 lark-cli 子命令并返回 stdout */
     private exec: Exec = withRetry((a, s, cwd) => runOnce(cfg, a, s, cwd), l => log(l)),
-    /** attachDir：群里发来的图片 / 文件下载到哪（不给就不读附件） */
-    private opts: { attachDir?: string; stateFile?: string } = {},
+    /** attachDir：群里发来的图片 / 文件下载到哪（不给就不读附件）；mentionFile：名册+登记落盘文件 */
+    private opts: { attachDir?: string; stateFile?: string; mentionFile?: string } = {},
   ) {
+    this.mentions = new MentionBook(opts.mentionFile, undefined, e => log(`[feishu-cli] 群名册/等结果登记落盘失败：${e instanceof Error ? e.message : String(e)}`));
     this.loadSeen();
   }
 
@@ -181,6 +195,12 @@ export class LarkCliChannel {
     const isGroup = ev.chat_type === "group";
     const mentions: Array<{ id?: string; key?: string; name?: string }> = ev.mentions ?? [];
     const botId = await this.getBotOpenId();
+    // 名册：记住发送者和被 @ 的人（机器人也记）——回复正文里手打的「@名字」靠这本名册转真 @；顺手记下这条消息的群/提问人供回复登记用
+    if (ev.chat_id) {
+      this.mentions.learn(ev.chat_id, sender, typeof ev.sender_name === "string" ? ev.sender_name : undefined);
+      for (const m of mentions) this.mentions.learn(ev.chat_id, m.id, m.name);
+      this.rememberMeta(messageId, { chatId: ev.chat_id, senderId: sender, ...(typeof ev.sender_name === "string" && ev.sender_name ? { senderName: ev.sender_name } : {}) });
+    }
     // 机器人（智能体）发的消息：默认忽略（防回环），但「群里明确 @ 到本机器人」时放行
     // （别的 harness 机器人找我们确认口径 / 交接任务，如江耳的Flowship @M-码上到），带严格限流防两机器人互聊。
     // 配置 botMentions=false 则一律忽略机器人消息。
@@ -209,12 +229,22 @@ export class LarkCliChannel {
       if (!hit) return;
     }
 
-    // 群里的回复都 @ 提问人（单聊不用）；机器人发的就不 @ 回去，免得两个机器人你 @ 我我 @ 你转圈
-    const at = isBotSender ? undefined : asAt(sender, isGroup);
-    const reply = (text: string) => this.reply(messageId, text, at);
+    // 群里的回复都 @ 提问人（单聊不用）。别的机器人 @ 进来的（交接 / 问话）：开头 @ 回那个机器人本身 + 它这条消息里 @ 的其他人（多半是它的归属者 / 相关人），
+    // 结果才传得到人——以前机器人发的完全不 @，答完了对方机器人和它主人那边都收不到提醒。互聊循环由 botMentionAllowed 的限流兜着。
+    const otherMentions = mentions.filter(m => !!m.id && m.id !== botId && m.id !== sender && /^ou_[A-Za-z0-9]+$/.test(m.id)).map(m => m.id!).slice(0, 3);
+    const humanAt = asAt(sender, isGroup);
+    let atIds: string[] = isBotSender ? [sender, ...otherMentions] : humanAt ? [humanAt] : [];
+    const reply = (text: string) => this.reply(messageId, text, atIds);
     if (guest && !this.guestAllowed(sender)) {
       await reply("提问太频繁了，请稍等一会儿再问。").catch(() => {});
       return;
+    }
+
+    // 等结果命中：之前我们 @ 过这个机器人请它处理事，现在它 @ 回来了——这条当作要等的结果续处理（登记消费即焚）
+    let expectHit: ExpectEntry | undefined;
+    if (isBotSender && ev.chat_id) {
+      expectHit = this.mentions.takeExpect(ev.chat_id, sender);
+      if (expectHit?.fromId && /^ou_[A-Za-z0-9]+$/.test(expectHit.fromId)) atIds = [...new Set([expectHit.fromId, ...atIds])];
     }
 
     const mt: string = ev.message_type ?? "text";
@@ -270,8 +300,16 @@ export class LarkCliChannel {
     if (!text) return;
 
     // 群里的聊天记录：「这个 / 上面那个」这类话要结合前面的聊天才看得懂。读不到不影响回答
-    const ctx = isGroup && typeof ev.chat_id === "string" ? await this.groupContext(ev.chat_id, messageId, sender) : { block: "" };
-    const context = ctx.block;
+    const ctx = isGroup && typeof ev.chat_id === "string" ? await this.groupContext(ev.chat_id, messageId, sender) : { block: "", names: {} };
+    // 群聊记录里的人（包括机器人）补进名册：之后回复正文里的「@名字」才能转真 @
+    if (isGroup && ev.chat_id) {
+      for (const [id, nm] of Object.entries(ctx.names)) this.mentions.learn(ev.chat_id, id, nm);
+      if (ctx.name) this.mentions.learn(ev.chat_id, sender, ctx.name);
+    }
+    const briefing = expectHit
+      ? `【等的回复到了】你之前在这条回复里 @「${expectHit.targetName}」请它处理一件事${expectHit.fromName ? `（最初是 ${expectHit.fromName} 问的）` : ""}，你当时的回复节选：「${expectHit.task}」。它回的话就是下面最后那条提问。这是要等的结果：基于它把事情处理完，给最初提问的人一个结论（你的回复会自动 @ 他）；不用再 @ 对方机器人确认收到，除非确实还要它接着做。`
+      : "";
+    const context = [briefing, ctx.block].filter(Boolean).join("\n\n");
     const userName = ctx.name ?? (typeof ev.sender_name === "string" && ev.sender_name ? ev.sender_name : undefined);
 
     onMessage({
@@ -280,6 +318,8 @@ export class LarkCliChannel {
       userId: sender,
       text,
       ...(context ? { context } : {}),
+      ...(expectHit ? { expect: { task: expectHit.task, targetName: expectHit.targetName, ...(expectHit.fromId ? { fromId: expectHit.fromId } : {}), ...(expectHit.fromName ? { fromName: expectHit.fromName } : {}) } } : {}),
+      ...(isBotSender ? { fromBot: true } : {}),
       ...(userName ? { userName } : {}),
       ...(images.length ? { images } : {}),
       reply,
@@ -288,16 +328,16 @@ export class LarkCliChannel {
       isGroup,
       react: emoji => this.react(messageId, emoji),
       sendImage: file => this.sendImage(messageId, file),
-      stream: meta => this.openStream(messageId, meta, at),
+      stream: meta => this.openStream(messageId, meta, atIds),
       approvalCard: this.cfg.card === false ? undefined : this.approvalCardIO(messageId),
       askCard: this.cfg.card === false ? undefined : this.askCardIO(messageId),
     });
   }
 
   /** 读这个群最近的聊天记录，整理成给 AI 的一段；关了（groupContext=0）、限流、读不到都返回空串 */
-  private async groupContext(chatId: string, currentId: string, sender: string): Promise<{ block: string; name?: string }> {
+  private async groupContext(chatId: string, currentId: string, sender: string): Promise<{ block: string; name?: string; names: Record<string, string> }> {
     const limit = this.cfg.groupContext ?? DEFAULT_CONTEXT;
-    if (limit <= 0 || !this.contextOk()) return { block: "" };
+    if (limit <= 0 || !this.contextOk()) return { block: "", names: {} };
     // 每个人的机器人权限不一样：机器人没开「读群消息」权限时会一直被拒，记住「改用你的登录身份读」，30 分钟后再试一次机器人（可能已经开了权限）
     const userOnly = Date.now() < this.botCtxRetryAt;
     const r = await fetchChatContext(this.exec, this.cfg.binArgs, chatId, { limit, excludeId: currentId, ...(userOnly ? { order: ["user" as const] } : {}) }).catch(e => ({ error: String(e?.message ?? e) }));
@@ -307,9 +347,9 @@ export class LarkCliChannel {
         this.contextWarned = true;
         this.log(`[feishu-cli] 读不到群里的聊天记录（不影响回答，只是 AI 看不到前文）：${r.error}\n  → 到飞书开放平台给机器人开通「获取群组中所有消息」权限（im:message.group_msg）并发布版本；或到设置 → 办公集成里重新点一次飞书「登录」，登录有效时会自动改用你的账号去读（只读这个群）`);
       }
-      return { block: "" };
+      return { block: "", names: {} };
     }
-    return { block: r.block, ...(r.names[sender] ? { name: r.names[sender] } : {}) };
+    return { block: r.block, names: r.names, ...(r.names[sender] ? { name: r.names[sender] } : {}) };
   }
 
   /**
@@ -344,14 +384,15 @@ export class LarkCliChannel {
   }
 
   /** 流式回复：先回一条「处理中」，之后编辑同一条消息；拿不到消息 id（没法编辑）就返回 undefined */
-  async openStream(messageId: string, meta?: CardMeta, at?: string): Promise<StreamHandle | undefined> {
+  async openStream(messageId: string, meta?: CardMeta, at?: string | string[]): Promise<StreamHandle | undefined> {
     const flag = this.cfg.replyFormat === "markdown" ? "--markdown" : "--text";
     const useCard = this.cfg.card !== false;
-    const tag = at ? `<at user_id="${at}"></at> ` : "";
+    const atIds = normAts(at);
+    const tag = atPrefix(atIds);
     // 编辑卡片不会推送：以前做得久了会另发一条短提醒。但答案卡片开头已经 @ 了提问人，再发一条是重复消息，
     // 所以改成默认不发；想要手机提醒的在配置里写 doneNotice: true。
     const done =
-      at && this.cfg.doneNotice === true
+      atIds.length && this.cfg.doneNotice === true
         ? async (failed: boolean, ms: number) => {
             if (ms >= NOTIFY_AFTER_MS) await this.sendText(messageId, `${tag}${failed ? "这次没做完，原因见上面那条消息。" : "做完了，结果见上面那条消息。"}`, "--text");
           }
@@ -360,13 +401,21 @@ export class LarkCliChannel {
       useCard
         ? {
             // 卡片：蓝色「处理中」一直改到最终答案（变绿）；卡片发不出来 / 改不了就自动退回文字
-            send: async (text, m) => (await this.sendCard(messageId, progressCard(text, false, false, m))) ?? (await this.sendText(messageId, text, flag)),
-            edit: async (id, text, final, failed, m) => (await this.patchCard(id, progressCard(text, !!final, !!failed, m))) || (await this.editText(id, final ? tag + text : text, flag)),
+            send: async (text, m) => {
+              const c = this.convFor(messageId, text, "card");
+              return (await this.sendCard(messageId, progressCard(c.text, false, false, m))) ?? (await this.sendText(messageId, this.convFor(messageId, text, "text").text, flag));
+            },
+            edit: async (id, text, final, failed, m) => {
+              const c = this.convFor(messageId, text, "card");
+              const r = (await this.patchCard(id, progressCard(c.text, !!final, !!failed, m))) || (await this.editText(id, final ? tag + this.convFor(messageId, text, "text").text : this.convFor(messageId, text, "text").text, flag));
+              if (final) this.registerMentions(messageId, [...c.targets, ...extractAtIds(c.text)], [...(m?.ats ?? []), ...(m?.at ? [m.at] : []), ...atIds], text);
+              return r;
+            },
             reply: text => this.reply(messageId, text, at),
             ...(done ? { done } : {}),
           }
         : this.textIO(messageId, flag, at, done),
-      { meta: { ...(meta ?? {}), ...(at ? { at } : {}) } },
+      { meta: { ...(meta ?? {}), ...(atIds.length ? { ats: atIds } : {}) } },
     );
     return (await s.start()) ? s : undefined;
   }
@@ -380,11 +429,15 @@ export class LarkCliChannel {
     return (await this.exec([...this.cfg.binArgs, "im", "+messages-edit", "--as", "bot", "--message-id", id, flag, "-"], text)).code === 0;
   }
 
-  private textIO(messageId: string, flag: string, at?: string, done?: StreamIO["done"]): StreamIO {
-    const tag = at ? `<at user_id="${at}"></at> ` : "";
+  private textIO(messageId: string, flag: string, at?: string | string[], done?: StreamIO["done"]): StreamIO {
+    const tag = atPrefix(normAts(at));
     return {
-      send: text => this.sendText(messageId, text, flag),
-      edit: (id, text, final) => this.editText(id, final ? tag + text : text, flag),
+      send: text => this.sendText(messageId, this.convFor(messageId, text, "text").text, flag),
+      edit: (id, text, final) => {
+        const c = this.convFor(messageId, text, "text");
+        if (final) this.registerMentions(messageId, [...c.targets, ...extractAtIds(c.text)], normAts(at), text);
+        return this.editText(id, final ? tag + c.text : c.text, flag);
+      },
       reply: text => this.reply(messageId, text, at),
       ...(done ? { done } : {}),
     };
@@ -422,12 +475,41 @@ export class LarkCliChannel {
     return true;
   }
 
+  private rememberMeta(messageId: string, meta: { chatId?: string; senderId?: string; senderName?: string }): void {
+    this.msgMeta.set(messageId, meta);
+    while (this.msgMeta.size > 1000) {
+      const first = this.msgMeta.keys().next().value as string | undefined;
+      if (first === undefined) break;
+      this.msgMeta.delete(first);
+    }
+  }
+
+  /** 按这条消息所在群的名册把正文里的手打「@名字」转真 @；拿不到群就原样发 */
+  private convFor(messageId: string, text: string, style: "text" | "card"): { text: string; targets: string[] } {
+    const chatId = this.msgMeta.get(messageId)?.chatId;
+    if (!chatId) return { text, targets: [] };
+    return convertMentions(text, this.mentions.candidates(chatId, this.botOpenId ?? undefined), style);
+  }
+
+  /** 回复里真 @ 了某个机器人就登记「等它回话」：它 @ 回来时命中、消息当结果续处理；最初提问人不登记 */
+  private registerMentions(messageId: string, targets: string[], askerIds: string[], taskText: string): void {
+    const meta = this.msgMeta.get(messageId);
+    if (!meta?.chatId || !targets.length) return;
+    const task = taskText.replace(/\s+/g, " ").trim().slice(0, 200);
+    for (const t of targets) {
+      if (!t || askerIds.includes(t)) continue;
+      this.mentions.registerExpect({ chatId: meta.chatId, targetId: t, targetName: this.mentions.nameOf(meta.chatId, t) ?? "", fromId: askerIds[0] ?? meta.senderId, fromName: meta.senderName, task });
+    }
+  }
+
   /** at：提问人的 open_id；给了就在第一段开头 @ 他（群里的回复用，会推送提醒） */
-  async reply(messageId: string, text: string, at?: string): Promise<void> {
+  async reply(messageId: string, text: string, at?: string | string[]): Promise<void> {
     const flag = this.cfg.replyFormat === "markdown" ? "--markdown" : "--text";
-    const tag = at && /^ou_[A-Za-z0-9]+$/.test(at) ? `<at user_id="${at}"></at> ` : "";
+    const tag = atPrefix(normAts(at));
+    // 正文里手打的「@名字」先按名册转真 @（纯文字对方收不到）；转完真 @ 到的机器人一并登记等它回话
+    const conv = this.convFor(messageId, text, "text");
     let first = true;
-    for (const part of chunkText(text, 3500)) {
+    for (const part of chunkText(conv.text, 3500)) {
       const r = await this.exec(
         [...this.cfg.binArgs, "im", "+messages-reply", "--message-id", messageId, "--as", "bot", flag, "-"],
         first ? tag + part : part,
@@ -435,6 +517,7 @@ export class LarkCliChannel {
       first = false;
       if (r.code !== 0) throw new Error(this.sendError("回复", r));
     }
+    this.registerMentions(messageId, [...conv.targets, ...extractAtIds(conv.text)], normAts(at), text);
   }
 
   /** 发送失败的报错：附上能认出来的原因和处理办法（被移出群 / 禁言 / 缺权限 …） */

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { approvalWaitExtra, asksQuestion, artifactBlock, chatAnswer, isApprovalToApply, isPlainQuestion, isProductRevision, isPureProductReply, latestProductsFromTurns, needsAnswerFollowUp, productBody, productDisplayRound, productRevisionExtra, questionHoldExtra, resolveMentionedProduct, resolveProductRevision, stepKeyInfo, waitsForApproval } from "../desktop/renderer/src/lib/taskArtifacts";
+import { approvalWaitExtra, asksQuestion, artifactBlock, chatAnswer, isApprovalToApply, isPlainQuestion, isProductRevision, isPureProductReply, latestProductsFromTurns, productBody, productDisplayRound, productRevisionExtra, questionHoldExtra, resolveMentionedProduct, resolveProductRevision, stepKeyInfo, waitsForApproval } from "../desktop/renderer/src/lib/taskArtifacts";
 import { groupSystem, type TaskGroupBinding } from "../src/channels/group-task";
 import { GROUP_ANSWER_GUIDE, unboundGroupRules } from "../src/prompt/group";
 
@@ -158,23 +158,6 @@ describe("哪些话算「改产物」（才同步左侧）", () => {
     expect(chatAnswer(mixed, "# 方案设计\n" + "正文。".repeat(300))).toBe("");
   });
 
-  it("回复后校验：产物轮只甩全文、没逐条答 → 需要自动补答；答了就不触发", () => {
-    const pureProduct = "# 方案设计\n有效期 62 天，接口清单如下……";
-    // 原话里有问题、回复只有产物 → 触发，带问题清单
-    expect(needsAnswerFollowUp("dryRun是啥？要不要洗数据？", true, pureProduct)).toEqual({ questions: ["dryRun是啥", "要不要洗数据"], docRef: false });
-    // 问题在评审文档里（原话没有问句）→ 触发，docRef 为真
-    expect(needsAnswerFollowUp("按评审文档的四个问题修改方案设计", true, pureProduct)?.docRef).toBe(true);
-    // 回复开头已经逐条答了 → 不触发
-    const answered = "1. dryRun是只演练不落库的开关。2. 迁移数据先不洗，灰度后看量。\n\n# 方案设计\n有效期 62 天";
-    expect(needsAnswerFollowUp("dryRun是啥？要不要洗数据？", true, answered)).toBeUndefined();
-    // 只有一句「已改好」式确认不算回答 → 仍触发
-    expect(needsAnswerFollowUp("dryRun是啥？", true, `已改好。\n\n${pureProduct}`)?.questions).toEqual(["dryRun是啥"]);
-    // 自由对话轮不触发（不是产物轮）；没有问题的普通步骤轮不触发
-    expect(needsAnswerFollowUp("dryRun是啥？", false, pureProduct)).toBeUndefined();
-    expect(needsAnswerFollowUp("按PRD写技术方案", true, pureProduct)).toBeUndefined();
-    expect(needsAnswerFollowUp("", true, pureProduct)).toBeUndefined();
-  });
-
   it("同一句既改方案又提问 → 先回答，不立刻改产物；回答从产物正文里拆出来", () => {
     const mixed = "那个方案里的65天修改成62天 2.dryRun是啥？";
     expect(asksQuestion(mixed)).toBe(true);
@@ -184,6 +167,7 @@ describe("哪些话算「改产物」（才同步左侧）", () => {
     expect(isProductRevision("改吧", "方案设计")).toBe(true);
     expect(questionHoldExtra("方案设计")).toContain("先像对话一样把问题答清楚");
     expect(questionHoldExtra("方案设计")).toContain("每个都要回答");
+    expect(questionHoldExtra("方案设计")).toContain("用提问工具带选项确认");
     const reply = "dryRun 是只演练、不落库的开关。\n\n# 方案\n有效期 62 天";
     expect(chatAnswer(mixed, reply)).toContain("dryRun 是只演练");
     expect(productBody(reply)).toBe("# 方案\n有效期 62 天");

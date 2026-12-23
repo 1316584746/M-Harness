@@ -215,7 +215,8 @@ export function formatChatContext(stdout: string, opts: { limit: number; exclude
   // 发言人名字：包括当前这条（它不进上下文，但提问人的名字要从里面拿）
   for (const m of raw) {
     const s = m?.sender;
-    if (s && typeof s.id === "string" && typeof s.name === "string" && s.name && s.sender_type !== "app" && s.sender_type !== "bot") names[s.id] = s.name;
+    // 机器人也记名字：名册要靠它认人（正文「@名字」转真 @、等结果登记都要认出是哪个机器人）
+    if (s && typeof s.id === "string" && typeof s.name === "string" && s.name) names[s.id] = s.name;
   }
   for (const m of raw) {
     if (!m || m.deleted || m.message_id === opts.excludeId) continue;

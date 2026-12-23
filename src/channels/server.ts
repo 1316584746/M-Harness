@@ -1,9 +1,11 @@
 import http from "node:http";
+import path from "node:path";
 import type { Runtime } from "../runtime";
 import { DingtalkChannel } from "./dingtalk";
 import { FeishuChannel } from "./feishu";
 import { LarkCliChannel } from "./lark-cli";
 import { SessionManager } from "./session";
+import { GroupMemory } from "./group-memory";
 import type { Channel, IncomingMessage } from "./types";
 
 const MAX_BODY = 1024 * 1024;
@@ -22,7 +24,8 @@ function isLoopback(host: string) {
 
 /** 启动办公通道回调服务。额外提供 /healthz 与（仅本机监听时）/dev/chat 方便本地联调 */
 export function startServer(rt: Runtime, channels = buildChannels(rt), log = console.log): http.Server {
-  const sessions = new SessionManager(rt, log);
+  // 群记忆落在 traceDir 同级（CLI 模式下即数据目录），重启后还在
+  const sessions = new SessionManager(rt, log, undefined, undefined, undefined, undefined, new GroupMemory(path.resolve(rt.config.traceDir, "..", "group-memory.jsonl"), { onError: e => log(`[group-memory] 写入群记忆失败：${e instanceof Error ? e.message : String(e)}`) }));
   const { port, host } = rt.config.channels.server;
   const routes = new Map(channels.map(c => [c.path, c]));
   const devEnabled = isLoopback(host);
@@ -73,7 +76,7 @@ export function startServer(rt: Runtime, channels = buildChannels(rt), log = con
 
   // 飞书 CLI 长连接通道（不依赖 HTTP 回调与公网）
   const larkCfg = rt.config.channels.larkCli;
-  const lark = larkCfg ? new LarkCliChannel(larkCfg, log) : undefined;
+  const lark = larkCfg ? new LarkCliChannel(larkCfg, log, undefined, { mentionFile: path.resolve(rt.config.traceDir, "..", "group-mentions.json") }) : undefined;
   server.on("close", () => lark?.stop());
   for (const sig of ["SIGINT", "SIGTERM"] as const) {
     process.once(sig, () => {

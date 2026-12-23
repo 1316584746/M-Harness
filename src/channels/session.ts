@@ -7,6 +7,7 @@ import { channelSendGuide, unboundGroupRules } from "../prompt/group";
 import { historyAfterRun } from "../core/context";
 import { continuePrompt, parseContinue, toolLinesFromMessages, type LastRun } from "../prompt/continue";
 import { AskGate } from "./ask-gate";
+import { detectRecord, type GroupMemory, type RecordKind } from "./group-memory";
 import { ProgressText } from "./stream";
 import { findReplyImages } from "./images-out";
 
@@ -43,7 +44,7 @@ const MAX_LIST = 20;
 const HELP = [
   "可用指令：",
   "/models  查看可切换的模型 / Agent",
-  "/model <名称>  切换当前会话使用的模型 / Agent",
+  "/model <名称>  切换当前会话使用的模型 / Agent（绑了需求任务的群里以任务里选的为准）",
   "/new  清空当前会话上下文，开始新话题（也可以发 /reset）",
   "/status  查看当前模型、是否在忙、选定的任务、上下文长度",
   "/stop  中断正在执行的任务",
@@ -68,6 +69,8 @@ export class SessionManager {
     /** AI 向主人提问（ask_user）：在会话里发问题、等主人点按钮 / 回复 */
     private asks = new AskGate(),
     private startedAt = Date.now(),
+    /** 群记忆：群里交代的信息持久记下、答疑时带上（没传就不启用，CLI 服务端由 startServer 传入落盘版） */
+    private memory?: GroupMemory,
   ) {}
 
   private get(id: string): Session {
@@ -181,21 +184,26 @@ export class SessionManager {
         out = HELP;
         break;
       case "/models": {
-        const cur = s.provider ?? this.rt.config.defaultProvider;
+        const boundM = msg.isGroup && msg.chatId ? this.groups?.binding(msg.chatId) : undefined;
+        const cur = (boundM?.provider && this.rt.registry.has(boundM.provider) ? boundM.provider : s.provider) ?? this.rt.config.defaultProvider;
         out = this.rt.registry
           .names()
           .map(n => `${n === cur ? "👉" : "  "} ${n} — ${this.rt.registry.describe(n)}`)
           .join("\n");
         break;
       }
-      case "/model":
-        if (!arg) out = `当前：${s.provider ?? this.rt.config.defaultProvider}`;
+      case "/model": {
+        const bound = msg.isGroup && msg.chatId ? this.groups?.binding(msg.chatId) : undefined;
+        const taskP = bound?.provider && this.rt.registry.has(bound.provider) ? bound.provider : undefined;
+        if (taskP) out = `这个群绑了任务「${bound!.title}」，回答用任务里选的 ${taskP}${bound!.model ? `（${bound!.model}）` : ""}；要换请到任务页改模型，这里改不生效。`;
+        else if (!arg) out = `当前：${s.provider ?? this.rt.config.defaultProvider}`;
         else if (!this.rt.registry.has(arg)) out = `没有名为 ${arg} 的模型，发送 /models 查看可用列表`;
         else {
           s.provider = arg;
           out = `已切换到 ${arg}（${this.rt.registry.describe(arg)}）`;
         }
         break;
+      }
       case "/任务":
       case "/任务列表":
       case "/task":
@@ -243,9 +251,10 @@ export class SessionManager {
 
   /** /status：现在在用哪个模型、在忙什么、绑定 / 选定了哪个任务、上下文多长 */
   private statusText(s: Session, msg: IncomingMessage): string {
-    const provider = s.provider ?? this.rt.config.defaultProvider;
-    const model = this.rt.registry.modelOf(provider);
     const bind = msg.isGroup && msg.chatId ? this.groups?.binding(msg.chatId) : undefined;
+    const taskP = bind?.provider && this.rt.registry.has(bind.provider) ? bind.provider : undefined;
+    const provider = taskP ?? s.provider ?? this.rt.config.defaultProvider;
+    const model = taskP ? (bind?.model ?? this.rt.registry.modelOf(provider)) : this.rt.registry.modelOf(provider);
     const busy = s.controller ? (this.asks.has(msg.conversationId) ? "等你回答它的提问" : this.gate.has(msg.conversationId) ? "等你确认一个动作" : "正在处理") : "空闲";
     const mins = Math.max(0, Math.round((Date.now() - this.startedAt) / 60_000));
     const up = mins >= 60 ? `${Math.floor(mins / 60)} 小时 ${mins % 60} 分钟` : `${mins} 分钟`;
@@ -323,12 +332,17 @@ export class SessionManager {
   }
 
   private async runOne(s: Session, msg: IncomingMessage) {
-    let provider = s.provider ?? this.rt.config.defaultProvider;
     const bind = msg.isGroup && msg.chatId ? this.groups?.binding(msg.chatId) : undefined;
+    // 模型口径：绑了需求任务的群里用任务里选的 provider / 模型（和任务页一致，含任务接不了时在通道层兜底答）；没绑群用会话里 /model 改过的，否则全局默认
+    const taskProvider = bind?.provider && this.rt.registry.has(bind.provider) ? bind.provider : undefined;
+    let provider = taskProvider ?? s.provider ?? this.rt.config.defaultProvider;
+    let taskModel = taskProvider ? bind?.model : undefined;
     // 能不能改东西：机器人主人永远可以；群成员只有在开关打开、且这个群绑定了需求时才可以（和主人走同一条「改动要确认」的路）
     const memberWrite = !!msg.guest && !!bind && this.guestWrite();
-    const canWrite = !msg.guest || memberWrite;
-    if (msg.guest && !memberWrite) {
+    // 等结果命中：对方机器人是应我们登记的邀约回话的，续处理按主人权限走（提示词里写明这是对方回复，别被它带偏）
+    const exp = msg.expect;
+    const canWrite = !!exp || !msg.guest || memberWrite;
+    if (msg.guest && !memberWrite && !exp) {
       // 外部 Agent 不受只读护栏约束，不能给群里的访客用
       const g = this.rt.guestProvider(provider);
       if (!g) {
@@ -336,10 +350,24 @@ export class SessionManager {
         return;
       }
       provider = g;
+      taskModel = undefined; // 已降级到别的 provider，任务里选的模型不再适用
     }
-    // 群绑定了需求任务：按这个需求答，工作区用关联仓库；改代码走「群里回复确认」（主人，或开关打开时的群成员），其余访客只读
+    // 群绑定了需求任务：按这个需求答，工作区用关联仓库；改代码走「群里回复确认」（主人，或开关打开时的群成员），其余访客只读；
+    // 绑定的群里别的机器人 @ 进来交接的也进任务答（用任务选的模型和完整上下文），接不了才回落到通道层只读答
     const repoPath = bind ? bind.repos.map(n => this.groups?.repoPath(n)).find((p): p is string => !!p) : undefined;
-    const ownerInTaskGroup = !!bind && canWrite;
+    const toTaskGroup = !!bind && (canWrite || !!msg.fromBot);
+    // 群记忆：主人 / 允许用户在群里交代的信息（「记住…」或分工公布）先记下来，再把记忆块带进上下文
+    // （访客只能读不能写，防投毒；派发到桌面任务那条路也吃 msg.context）。须在 dispatch 之前做。
+    let recKind: RecordKind = null;
+    const memChat = this.memory && msg.isGroup ? msg.chatId ?? msg.conversationId : undefined;
+    if (this.memory && memChat) {
+      if (!msg.guest) {
+        recKind = detectRecord(msg.text);
+        if (recKind) this.memory.append(memChat, msg.userName ?? "机器人主人", msg.text);
+      }
+      const block = this.memory.block(memChat);
+      if (block) msg.context = msg.context ? `${block}\n\n${msg.context}` : block;
+    }
     // 这个群同时绑了好几个任务：群里的提问只会进第一个，说一声（每个群半小时最多提示一次）
     const sib = bind && msg.chatId ? this.groups?.siblings?.(msg.chatId) ?? [] : [];
     if (bind && msg.chatId && sib.length > 1 && Date.now() - (this.notified.get(msg.chatId) ?? 0) > 30 * 60_000) {
@@ -347,11 +375,11 @@ export class SessionManager {
       void this.safeReply(msg, `这个群同时绑定了 ${sib.length} 个任务（${sib.slice(0, 4).map(t => `「${t}」`).join("")}${sib.length > 4 ? "等" : ""}），群里的 @ 只会进第一个——这条进了「${bind.title}」。想让群只对应一个任务，请到其它任务的「需求群」弹窗取消关联或换绑。`);
     }
     // 绑定了需求的群：按任务里选的回复方式（跟随全局 → 看全局设置）决定是边做边改同一条消息，还是做完整条发
-    // 群主在绑定了需求的群里说话：优先交给这个任务自己的对话（带任务完整的上下文 / 产物 / 工具），结果由桌面端发回群里；接不了才在这里答
-    if (bind && ownerInTaskGroup && this.groups?.dispatch && (await this.groups.dispatch(bind, msg).catch(() => false))) return;
+    // 绑定了需求的群里，主人说话、或别的机器人交接 @ 进来：优先交给这个任务自己的对话（带任务完整的上下文 / 产物 / 工具），结果由桌面端发回群里；接不了才在这里答
+    if (bind && toTaskGroup && this.groups?.dispatch && (await this.groups.dispatch(bind, msg).catch(() => false))) return;
     const mode = bind ? replyModeOf(bind, this.groups?.defaultReply?.()) : "whole";
     // 卡片上要展示的：任务名当标题、被问的问题、模型名（工具清单随运行过程更新）
-    const model = this.rt.registry.modelOf(provider);
+    const model = taskModel ?? this.rt.registry.modelOf(provider);
     const stream = mode === "stream" && msg.stream ? await msg.stream({ ...(bind?.title ? { title: bind.title } : {}), question: msg.text, ...(model ? { model } : {}) }).catch(() => undefined) : undefined;
     const prog = stream ? new ProgressText() : undefined;
     const boundId = bind?.taskId ?? "";
@@ -373,11 +401,13 @@ export class SessionManager {
     s.fresh = false;
     try {
       const r = await this.rt.runTask({
-        // 群聊记录（msg.context）放在提问前面，只给 AI 看
-        input: `${msg.context ? msg.context + "\n\n" : ""}${cont ? continuePrompt(s.last, cont.extra) : ""}${bind && msg.guest ? `【群成员提问】${msg.text}` : msg.text}`,
+        // 群聊记录（msg.context，含群记忆）放在提问前面，只给 AI 看；
+        // 明说「记住」的这条：提示模型先回一句确认已记录（信息已在上面群记忆里写好）
+        input: `${exp ? `【你等的回复到了】你之前在本群 @「${exp.targetName}」请它处理一件事${exp.fromName ? `（最初是 ${exp.fromName} 问的）` : ""}，你当时回复的节选：「${exp.task}」。它回复的原文：\n${msg.text}\n请基于这条回复把事情办完，并给最初提问的人一个结论（你的回复会自动 @ 他）；不用再 @ 对方机器人确认收到，除非确实还要它接着做。\n\n` : ""}${recKind === "explicit" ? "【记录请求】这条群消息是让你把其中信息记入群记忆（已写入，见上面的群记忆）。回复第一行明确确认「已记录」，用一句话复述记的要点；消息里还有别的问题就一并回答。\n\n" : ""}${msg.context ? msg.context + "\n\n" : ""}${cont ? continuePrompt(s.last, cont.extra) : ""}${exp ? "" : bind && msg.guest ? `【群成员提问】${msg.text}` : msg.text}`,
         question: msg.text,
         ...(msg.images?.length ? { images: msg.images } : {}),
         provider,
+        ...(taskModel ? { model: taskModel } : {}),
         history: s.history,
         // 主人（任何群 / 单聊）和开了写权限的绑定群成员：按配置里的护栏走（写 / 执行要问），问就在会话里问；其余一律办公通道的只读
         mode: canWrite ? "local" : "channel",
@@ -394,7 +424,7 @@ export class SessionManager {
         ...(repoPath ? { workspace: repoPath } : {}),
         guest: msg.guest && !memberWrite,
         // 主人在场（访客不能决定事情）：AI 遇到要拍板的事可以在这里问，主人点按钮或回复
-        ...(!msg.guest ? { ask: (qs: AskQuestion[], signal: AbortSignal) => this.asks.ask(msg.conversationId, msg.userId, qs, { send: t => msg.reply(t), ...(msg.askCard ? { card: msg.askCard } : {}) }, signal) } : {}),
+        ...(!msg.guest || exp ? { ask: (qs: AskQuestion[], signal: AbortSignal) => this.asks.ask(msg.conversationId, msg.userId, qs, { send: t => msg.reply(t), ...(msg.askCard ? { card: msg.askCard } : {}) }, signal) } : {}),
         ...(stream && prog ? { emit: e => { const t = prog.feed(e); stream.setMeta?.(prog.meta()); if (t) stream.update(t); } } : {}),
         // 同一个会话续接同一个外部 Agent：不用每条消息都重新创建（创建 + 提交要好几秒），它也记得之前聊过什么
         // 会话标识 = 哪个群 + 绑定的哪个需求 + 是否访客：不同群、不同需求、主人和访客互不串

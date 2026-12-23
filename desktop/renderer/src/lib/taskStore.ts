@@ -45,6 +45,9 @@ export interface Task {
   prdUrl?: string;
   /** 手动关联 / 自动创建的需求群（oc_ 开头）；没有就用飞书项目里这个需求默认的群 */
   groupId?: string;
+  /** 飞书项目里这个需求默认的群（查需求群时顺带记下）：没手动绑定时生效群就是它——界面绿点显示的是它，
+   *  同步给主进程的绑定也认它，不然群里 @ 机器人一直按「未绑定」答、记录也进不了任务对话框 */
+  chatId?: string;
   /** 群里 AI 的回复方式：跟随全局 / 流式 / 整条发送 */
   groupReply?: "global" | "stream" | "whole";
   start?: number;

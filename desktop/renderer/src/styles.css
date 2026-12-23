@@ -809,32 +809,33 @@ pre.mini {
 .turn-rail.collapsed .tr-tick.last {
   margin-top: auto;
 }
-/* 收起后脊上仍按每一问一根刻度排满（照 Flowship 的样子）：--tr-gap（在组件里按问数算）决定刻度间距，
-   首尾淡出免得和首 / 尾问锚点撞；当前位置由 .tr-spine-thumb 的主题色条指示 */
+/* 收起后脊上仍按每一问一根刻度排满（照 Flowship 的样子）：刻度是真实 DOM 小条按比例定位
+   （top = i/(n-1)，容器上沿对齐首问锚点中心、下沿对齐尾问锚点中心），问数多时间距变小但
+   每根高度跟着间距走（--tr-gap 的 35%），不会糊成实心杠；当前那根点亮加长，不再另设滑动指示条 */
 .tr-spine-ticks {
   position: absolute;
-  top: 0;
-  bottom: 0;
+  top: 42px; /* 展开钮 26 + 下边距 8 + 首问锚点半高 8：0% 正对首问中心 */
+  bottom: 8px; /* 尾问锚点半高：100% 正对尾问中心 */
   right: 1px;
   width: 12px;
   pointer-events: none;
-  background: repeating-linear-gradient(to bottom, color-mix(in srgb, var(--text-3) 60%, transparent) 0 3px, transparent 3px var(--tr-gap, 4%));
-  border-radius: 3px;
-  opacity: 0.55;
-  -webkit-mask-image: linear-gradient(to bottom, transparent, black 5%, black 95%, transparent);
-  mask-image: linear-gradient(to bottom, transparent, black 5%, black 95%, transparent);
 }
-.tr-spine-thumb {
+.tr-dot {
   position: absolute;
   right: 0;
-  width: 19px;
-  height: 3px;
-  border-radius: 3px;
-  background: var(--accent);
-  box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 16%, transparent);
+  width: 8px;
+  height: calc(var(--tr-gap, 4%) * 0.35);
+  min-height: 1px;
+  border-radius: 2px;
+  background: color-mix(in srgb, var(--text-3) 65%, transparent);
+  opacity: 0.6;
   transform: translateY(-50%);
-  transition: top 0.18s ease;
-  pointer-events: none;
+}
+.tr-dot.on {
+  width: 19px;
+  background: var(--accent);
+  opacity: 1;
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 16%, transparent);
 }
 .tr-expand {
   flex: none;
@@ -6488,6 +6489,18 @@ span.px-pill {
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+.sub-title.editable {
+  cursor: text;
+}
+.sub-title.editable:hover {
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+.sub-name-input {
+  flex: 1;
+  min-width: 120px;
+  max-width: 420px;
+}
 .sub-parent {
   flex-shrink: 0;
   color: var(--text-3);
@@ -9530,33 +9543,7 @@ button.sb-tool:hover {
 .sf-step:hover .sf-name {
   text-decoration: underline;
 }
-/* 已完成/当前步的重新推进小标：单击节点只看产物，点 ↻ 才打开推进框重跑这一步（停冒泡，不误触覆盖） */
-.sf-rerun {
-  position: absolute;
-  top: 0;
-  right: 8px;
-  z-index: 2;
-  width: 18px;
-  height: 18px;
-  border-radius: 50%;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  font-size: 12px;
-  line-height: 1;
-  color: var(--text-3);
-  background: var(--surface-2);
-  border: 1px solid var(--border-strong);
-  opacity: 0.55;
-  cursor: pointer;
-}
-.sf-step:hover .sf-rerun,
-.sf-rerun:hover,
-.sf-rerun:focus-visible {
-  opacity: 1;
-  color: var(--warn);
-  border-color: var(--warn);
-}
+/* （原已完成步旁的 ↻ 重跑小标已取消：点节点本身就弹推进框，运行中除外——点开看现场） */
 .flow-step {
   display: inline-block;
   margin-right: 6px;

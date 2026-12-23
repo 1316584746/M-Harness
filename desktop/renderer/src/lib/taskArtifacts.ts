@@ -81,7 +81,7 @@ export function questionHoldExtra(stepName?: string): string {
   const where = stepName?.trim() ? `左边「${stepName.trim()}」产物` : "左侧产物";
   return [
     "【先回答】用户这句话里有提问。先像对话一样把问题答清楚，不要只改产物、不回答。一句话里有多个问题时，先自行拆开分析，每个都要回答；这一轮不受简短回复限制。",
-    `如果同一句还要求改产物，先说明准备怎么改，等用户确认后再写入。这一轮不要输出完整产物，不要改${where}。`,
+    `如果同一句还要求改产物：先把问题答清楚并说明准备怎么改，然后用提问工具带选项确认（照这个改 / 先不改），不要只在回复末尾写一句「你确认我就改」；这一轮不要输出完整产物，不要改${where}。`,
   ].join("");
 }
 
@@ -117,7 +117,7 @@ export function productBody(text: string | undefined): string {
 /**
  * 对话里该显示的回答段：回复开头先答后产物的，先答部分。
  * 纯产物正文（标题开头、前面没有回答段）不往对话区贴全文——不管哪家供给方，产物只进左侧，
- * 对话只留过程与已同步提示；问题没答时由自动补答轮去补（needsAnswerFollowUp）。
+ * 对话只留过程与已同步提示；有提问时生成那一轮就按 answerFirstExtra 先答后产物，不再事后补问一轮。
  */
 /** 回复是不是纯产物正文：以非问句标题开头、前面没有回答段（不管哪家供给方，对话区都不整段贴它） */
 export function isPureProductReply(reply: string): boolean {
@@ -179,26 +179,6 @@ export function stepKeyInfo(step: { id?: string; name: string } | undefined, rep
     }
   }
   return out;
-}
-
-export interface AnswerFollowUp {
-  /** 用户原话里拆出的问题（可能为空） */
-  questions: string[];
-  /** 问题在点名的评审/PRD 文档里（原话本身没有问句） */
-  docRef: boolean;
-}
-
-/**
- * 产物轮（步骤轮或同步产物的追问轮）回复后校验：产生了问题（原话多问，或点名评审文档的问题/意见）却没在对话里回答，只甩了产物全文 → 需要自动补问一轮。
- * 回答段以「# 产物标题」之前的正文为准；只有一句「已改好」这类短确认不算回答。
- */
-export function needsAnswerFollowUp(supplement: string, productRound: boolean, reply: string): AnswerFollowUp | undefined {
-  if (!productRound) return undefined;
-  const questions = splitUserQuestions(supplement);
-  const docRef = /(评审意见|评审问题)|(?:按|根据).{0,8}评审|(?:文档|PRD).{0,16}(?:问题|意见|疑问|待答)|逐条(?:回答|回应)/.test(supplement);
-  if (!questions.length && !docRef) return undefined;
-  if (splitReplyProduct(reply).answer.trim().length >= 20) return undefined;
-  return { questions, docRef };
 }
 
 /** 步骤轮里带了提问：先在正文开头逐条回答，再输出完整产物正文（回答用编号列表，不要用 # 标题分段） */

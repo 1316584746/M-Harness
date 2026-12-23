@@ -4,7 +4,9 @@ import path from "node:path";
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import { run } from "../src/core/loop";
 import type { Msg, ModelAdapter } from "../src/core/types";
-import { isImagePath, loadImage, loadImages, MAX_IMAGE_BYTES } from "../src/models/images";
+import { isImagePath, loadImage, loadImages, MAX_IMAGE_BYTES, MAX_IMAGE_DIM } from "../src/models/images";
+import { PNG as PngCodec } from "pngjs";
+import { decode as jpegDecode, encode as jpegEncode } from "jpeg-js";
 import { anthropic } from "../src/models/anthropic";
 import { openaiCompat } from "../src/models/openai-compat";
 
@@ -71,7 +73,7 @@ describe("适配器把图片发给模型", () => {
     await anthropic({ id: "c", apiKey: "k", model: "m" }).chat(mk(), [], new AbortController().signal);
     const body = JSON.parse((f.mock.calls[0] as any)[1].body);
     expect(body.messages[0].content[0]).toEqual({ type: "image", source: { type: "base64", media_type: "image/png", data: PNG.toString("base64") } });
-    expect(body.messages[0].content[1]).toEqual({ type: "text", text: "这是什么" });
+    expect(body.messages[0].content[1]).toMatchObject({ type: "text", text: "这是什么", cache_control: { type: "ephemeral" } });
   });
 });
 
@@ -103,6 +105,42 @@ describe("运行循环带图片", () => {
     await run({ provider: { kind: "agent", id: "a", backend: backend as any }, tools: [], system: "", input: "看图", images: [png], root: dir });
     expect(got?.images).toEqual([png]);
     expect(got?.prompt).toContain(png);
+  });
+});
+
+describe("超大图下采样", () => {
+  const gradientRgba = (w: number, h: number): Uint8ClampedArray => {
+    const d = new Uint8ClampedArray(w * h * 4);
+    for (let i = 0; i < w * h; i++) {
+      d[i * 4] = (i * 7) % 256;
+      d[i * 4 + 1] = (i * 13) % 256;
+      d[i * 4 + 2] = (i * 29) % 256;
+      d[i * 4 + 3] = 255;
+    }
+    return d;
+  };
+
+  it("大 PNG：转成 JPEG 且长边不超过上限、体积更小；小图原样", () => {
+    const big = new PngCodec({ width: 3000, height: 2000 });
+    big.data.set(gradientRgba(3000, 2000));
+    const bigPath = path.join(dir, "big.png");
+    fs.writeFileSync(bigPath, PngCodec.sync.write(big));
+    const img = loadImage(bigPath)!;
+    expect(img.mime).toBe("image/jpeg");
+    const dec = jpegDecode(Buffer.from(img.data, "base64"), { useTArray: true });
+    expect(Math.max(dec.width, dec.height)).toBeLessThanOrEqual(MAX_IMAGE_DIM);
+    expect(Buffer.from(img.data, "base64").length).toBeLessThan(fs.statSync(bigPath).size);
+    // 小图不重编码
+    expect(loadImage(png)).toMatchObject({ mime: "image/png", data: PNG.toString("base64") });
+  });
+
+  it("大 JPEG：下采样后仍是 JPEG、长边不超过上限", () => {
+    const bigPath = path.join(dir, "big.jpg");
+    fs.writeFileSync(bigPath, jpegEncode({ data: gradientRgba(2400, 1800), width: 2400, height: 1800 }, 90).data);
+    const img = loadImage(bigPath)!;
+    expect(img.mime).toBe("image/jpeg");
+    const dec = jpegDecode(Buffer.from(img.data, "base64"), { useTArray: true });
+    expect(Math.max(dec.width, dec.height)).toBeLessThanOrEqual(MAX_IMAGE_DIM);
   });
 });
 

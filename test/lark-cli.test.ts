@@ -118,6 +118,125 @@ describe("飞书 CLI 通道（lark-cli 长连接）", () => {
     expect(got).toEqual(["重复", "帮我查一下 @张三"]);
   });
 
+  describe("正文 @名字 转真 @ 与等结果登记", () => {
+    const capExec = (sent: Array<{ args: string[]; stdin?: string }>) => async (args: string[], stdin?: string) => {
+      if (args.includes("api")) return { code: 0, stdout: JSON.stringify({ data: { open_id: "ou_bot" } }), stderr: "" };
+      sent.push({ args, stdin });
+      return { code: 0, stdout: JSON.stringify({ ok: true, data: { message_id: "om_sent" } }), stderr: "" };
+    };
+    const ownerEv = () =>
+      ev({
+        chat_type: "group",
+        sender_id: "ou_kevin",
+        sender_type: "user",
+        sender_name: "梅国标（Kevin）",
+        content: "@小助手 @娄丽丝梦游仙境 按王建清单处理",
+        mentions: [
+          { id: "ou_bot", key: "@_user_1", name: "小助手" },
+          { id: "cli_lily", key: "@_user_2", name: "娄丽丝梦游仙境" },
+        ],
+      });
+    const botEv = () =>
+      ev({
+        chat_type: "group",
+        sender_id: "cli_lily",
+        sender_type: "app",
+        content: "@小助手 处理完了",
+        mentions: [{ id: "ou_bot", key: "@_user_1", name: "小助手" }],
+      });
+
+    it("回复正文里手打的「@名字」按名册转真 @ 标签", async () => {
+      const sent: Array<{ args: string[]; stdin?: string }> = [];
+      const ch = new LarkCliChannel(cfg({ allowUsers: ["ou_kevin"] }), () => {}, capExec(sent));
+      const got: any[] = [];
+      await ch.handleEvent(ownerEv(), m => got.push(m));
+      expect(got).toHaveLength(1);
+      await got[0].reply("同时将结果告知@娄丽丝梦游仙境，按清单处理");
+      const r = sent.filter(x => x.args.includes("+messages-reply")).at(-1)!;
+      expect(r.stdin).toContain('<at user_id="cli_lily">娄丽丝梦游仙境</at>');
+      expect(r.stdin).not.toContain("告知@娄丽丝梦游仙境");
+    });
+
+    it("登记等结果：对方机器人 @ 回来时命中，回复自动 @ 最初提问人，且只消费一次", async () => {
+      const sent: Array<{ args: string[]; stdin?: string }> = [];
+      const ch = new LarkCliChannel(cfg({ allowUsers: ["ou_kevin"] }), () => {}, capExec(sent));
+      const got: any[] = [];
+      const push = async (e: any) => {
+        got.length = 0;
+        await ch.handleEvent(e, m => got.push(m));
+        return got[0];
+      };
+      const m1 = await push(ownerEv());
+      await m1.reply("请 @娄丽丝梦游仙境 按王建清单处理");
+      const m2 = await push(botEv());
+      expect(m2?.expect?.fromId).toBe("ou_kevin");
+      expect(m2?.expect?.targetName).toBe("娄丽丝梦游仙境");
+      expect(m2?.context).toContain("等的回复到了");
+      await m2.reply("处理完了，13 条结论如下");
+      const last = sent.filter(x => x.args.includes("+messages-reply")).at(-1)!;
+      expect(last.stdin!.startsWith('<at user_id="ou_kevin">')).toBe(true);
+      const m3 = await push(botEv());
+      expect(m3?.expect).toBeUndefined();
+    });
+
+    it("别的机器人 @ 进来：回复开头 @ 回它本身 + 它消息里 @ 的人（归属者）", async () => {
+      const sent: Array<{ args: string[]; stdin?: string }> = [];
+      const ch = new LarkCliChannel(cfg({ allowUsers: ["ou_kevin"] }), () => {}, capExec(sent));
+      const got: any[] = [];
+      await ch.handleEvent(
+        ev({
+          chat_type: "group",
+          sender_id: "cli_lily",
+          sender_type: "app",
+          content: "@小助手 @梅国标（Kevin）前端方案有 5 个契约想确认",
+          mentions: [
+            { id: "ou_bot", key: "@_user_1", name: "小助手" },
+            { id: "ou_kevin", key: "@_user_2", name: "梅国标（Kevin）" },
+          ],
+        }),
+        m => got.push(m),
+      );
+      expect(got).toHaveLength(1);
+      await got[0].reply("5 个契约逐条答复如下");
+      const r = sent.filter(x => x.args.includes("+messages-reply")).at(-1)!;
+      expect(r.stdin!.startsWith('<at user_id="cli_lily"></at> <at user_id="ou_kevin"></at> ')).toBe(true);
+    });
+
+    it("卡片收尾：正文开头依次 @ 多个 id（机器人 + 其他人），进行中不 @", async () => {
+      const { progressCard } = await import("../src/channels/cards");
+      const done = progressCard("答完了", true, false, { ats: ["cli_lily", "ou_kevin"] });
+      expect(done).toContain("<at id=cli_lily></at> <at id=ou_kevin></at> 答完了");
+      const doing = progressCard("处理中", false, false, { ats: ["cli_lily"] });
+      expect(doing).not.toContain("<at id=cli_lily>");
+    });
+
+    it("会话层：expect 命中按主人权限续处理，不走访客只读通道", async () => {
+      const llm = await startEchoLlm();
+      try {
+        const rt = new Runtime(parseConfig({ traceDir: path.join(dir, "traces-expect"), defaultProvider: "echo", providers: { echo: llm.provider } }));
+        const sessions = new SessionManager(rt, () => {});
+        let replied = "";
+        await sessions.handle({
+          channel: "feishu-cli",
+          conversationId: "feishu:oc_exp",
+          userId: "cli_lily",
+          text: "处理完了，结论是字段对齐了",
+          guest: true,
+          expect: { task: "@娄丽丝梦游仙境 按清单处理", targetName: "娄丽丝梦游仙境", fromId: "ou_kevin", fromName: "梅国标（Kevin）" },
+          reply: async (t: string) => {
+            replied += t;
+          },
+        } as any);
+        await wait(() => replied.length > 0);
+        expect(replied).toContain("你等的回复到了");
+        expect(replied).toContain("结论是字段对齐了");
+        expect(replied).not.toContain("模型」类的 provider");
+      } finally {
+        await llm.close();
+      }
+    });
+  });
+
   describe("群里其他人 @ 机器人提问（访客）", () => {
     const botExec = async (args: string[]) => ({ code: 0, stdout: args.includes("api") ? JSON.stringify({ data: { open_id: "ou_bot" } }) : "", stderr: "" });
     const atBot = (over: any = {}) =>

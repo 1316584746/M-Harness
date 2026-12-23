@@ -54,7 +54,7 @@ export function Workbench({
     if (!t.projectKey || !c.nodeKey) return "缺少任务的定位信息，请先点「刷新」再试";
     const r = await api.workbenchSubtaskUpdate({ projectKey: t.projectKey, wid: t.id, nodeKey: c.nodeKey, subId: c.id, ...change });
     // 飞书读回来的值（读不到就按我们写的）
-    const now = r.child ?? (r.ok ? { ...(change.done !== undefined ? { done: change.done } : {}), ...(change.start !== undefined ? { start: change.start, end: change.end } : {}), ...(change.days !== undefined ? { days: change.days } : {}) } : undefined);
+    const now = r.child ?? (r.ok ? { ...(change.done !== undefined ? { done: change.done } : {}), ...(change.start !== undefined ? { start: change.start, end: change.end } : {}), ...(change.days !== undefined ? { days: change.days } : {}), ...(change.name !== undefined ? { title: change.name } : {}) } : undefined);
     if (now) {
       setTodos(prev =>
         prev && { ...prev, feishu: { ...prev.feishu, items: patchChild(prev.feishu.items, t.id, c.id, now) }, items: patchChild(prev.items, t.id, c.id, now) },

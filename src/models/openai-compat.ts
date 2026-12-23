@@ -39,19 +39,58 @@ export function openaiCompat(o: OpenAICompatOptions): ModelAdapter {
     id: o.id,
     async chat(messages, tools, signal, onProgress): Promise<ModelReply> {
       const headers = { authorization: `Bearer ${o.apiKey}`, ...ocHeaders, ...o.extraHeaders };
-      const body = buildBody(o, messages, tools, profile);
+      // 提示缓存：OpenAI / DeepSeek 等是服务端自动前缀缓存（不用标记）；需要显式 cache_control 的是 OpenRouter。
+      // 只对 OpenRouter 试带缓存，被拒（400）就去掉重试并记住该端点；其余共用层优化（去重/步数预算/上下文裁剪）对所有模型通道一致生效
+      const cacheKey = `${o.baseURL}|${o.model}`;
+      const useCache = profile.thinkingFormat === "openrouter" && !NO_CACHE.has(cacheKey);
+      const attempt = async (cache: boolean): Promise<ModelReply> => {
+        const body = buildBody(o, messages, tools, profile);
+        if (cache) applyOpenRouterCache(body);
+        try {
+          return await chatStream(url, headers, body, signal, onProgress);
+        } catch (e: any) {
+          if (signal.aborted) throw e;
+          // 网关把 stream 请求直接答成整包 JSON：当场用，不再打第二次
+          if (e?.nonStreamJson) return replyFromCompletion(e.nonStreamJson);
+          if (!streamNotSupported(e)) throw e;
+          const { stream: _s, ...once } = body;
+          return chatOnce(url, headers, once, signal);
+        }
+      };
       try {
-        return await chatStream(url, headers, body, signal, onProgress);
+        return await attempt(useCache);
       } catch (e: any) {
-        if (signal.aborted) throw e;
-        // 网关把 stream 请求直接答成整包 JSON：当场用，不再打第二次
-        if (e?.nonStreamJson) return replyFromCompletion(e.nonStreamJson);
-        if (!streamNotSupported(e)) throw e;
-        const { stream: _s, ...once } = body;
-        return chatOnce(url, headers, once, signal);
+        if (!useCache || signal.aborted || !is400(e)) throw e;
+        try {
+          const r = await attempt(false);
+          NO_CACHE.add(cacheKey);
+          return r;
+        } catch {
+          throw e;
+        }
       }
     },
   };
+}
+
+/** 试过提示缓存被拒（400）的端点+模型：以后不再带 cache_control（进程内记忆，重启后重新试） */
+const NO_CACHE = new Set<string>();
+
+function is400(e: any): boolean {
+  return e?.status === 400 || /\b400\b/.test(String(e?.message ?? ""));
+}
+
+/** OpenRouter 的提示缓存：在 system 与最后一条消息的文本上打 cache_control（命中部分按缓存价计费） */
+function applyOpenRouterCache(body: Record<string, unknown>): void {
+  const cc = { type: "ephemeral" };
+  const msgs = body.messages as Array<Record<string, unknown>>;
+  const mark = (m: Record<string, unknown>) => {
+    if (typeof m.content === "string" && m.content) m.content = [{ type: "text", text: m.content, cache_control: cc }];
+  };
+  const sys = msgs.find(m => m.role === "system");
+  if (sys) mark(sys);
+  const last = msgs.at(-1);
+  if (last && last.role !== "system") mark(last);
 }
 
 function buildBody(
@@ -120,7 +159,8 @@ async function chatOnce(
   body: Record<string, unknown>,
   signal: AbortSignal,
 ): Promise<ModelReply> {
-  return replyFromCompletion(await postJson(url, headers, body, signal));
+  // retries: 0——失败重试由上层 loop 统一做，适配器内不再叠一层（避免整份上下文被重复发送）
+  return replyFromCompletion(await postJson(url, headers, body, signal, 0));
 }
 
 function replyFromCompletion(json: any): ModelReply {

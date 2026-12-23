@@ -83,13 +83,24 @@ export function readSkillBody(s: Skill): string {
   return parseFrontmatter(fs.readFileSync(s.file, "utf8")).body.trim();
 }
 
+/** 技能清单总量上限：说明再短，技能多了也会把每一步的 system 撑大；超限只列靠前的（扫描顺序即优先级），其余让模型按需查 */
+const MAX_PROMPT_CHARS = 6000;
+
 /** 写进 system prompt 的技能目录：只放名字和说明，正文由模型按需用 use_skill 读取 */
 export function skillsPrompt(skills: Skill[]): string {
   if (!skills.length) return "";
-  return (
-    "## 可用技能\n任务与下列某个技能匹配时，先调用 use_skill 读取它的完整说明，再按说明执行。\n" +
-    skills.map(s => `- ${s.name}：${s.description || "（无说明）"}`).join("\n")
-  );
+  const head = "## 可用技能\n任务与下列某个技能匹配时，先调用 use_skill 读取它的完整说明，再按说明执行。\n";
+  const lines: string[] = [];
+  let size = head.length;
+  for (const s of skills) {
+    const line = `- ${s.name}：${s.description || "（无说明）"}`;
+    if (size + line.length + 1 > MAX_PROMPT_CHARS) break;
+    lines.push(line);
+    size += line.length + 1;
+  }
+  const omitted = skills.length - lines.length;
+  if (omitted > 0) lines.push(`- 其余 ${omitted} 个技能未列出：用 find_resources 查看全部技能`);
+  return head + lines.join("\n");
 }
 
 export function skillTool(skills: Skill[]): Tool {

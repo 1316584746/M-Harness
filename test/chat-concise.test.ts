@@ -34,6 +34,9 @@ describe("对话回复要简短：不要「待确认 / 还没确定 / 假设」�
     expect(g).toContain("确认前不要写");
     expect(g).toContain("没问过，不能当成用户已经跳过");
     expect(g).not.toContain("并在最终回复里写明");
+    expect(g).toContain("已经拍板了，直接做完再报告");
+    expect(g).toContain("不要只在回复正文末尾写一句");
+    expect(ASK_USER_DESCRIPTION).toContain("不要用本工具再问一遍确认");
     expect(ASK_USER_DESCRIPTION).toContain("不用在回复里列假设");
     expect(ASK_USER_DESCRIPTION).toContain("不要在回复里列假设清单");
     expect(ASK_USER_DESCRIPTION).not.toContain("请自己做合理假设并在最终回复里说明");

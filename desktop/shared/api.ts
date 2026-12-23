@@ -286,10 +286,12 @@ export interface SubtaskUpdateReq {
   subId: string;
   /** true = 完成，false = 回滚成未完成 */
   done?: boolean;
-  /** 排期起止（毫秒）和人天 */
+  /** 排期起止（毫秒）、人天 */
   start?: number;
   end?: number;
   days?: number;
+  /** 改名称（同步到飞书项目） */
+  name?: string;
 }
 export interface SubtaskCreateReq {
   projectKey: string;
@@ -366,6 +368,9 @@ export interface TaskGroupBindingDTO {
   reply?: "global" | "stream" | "whole";
   /** 任务最近更新时间（毫秒）：飞书里发 /任务 列表时按它从新到旧排 */
   updated?: number;
+  /** 任务对话里选的 provider / 模型：群里回答（含通道层兜底）与任务页用同一个模型 */
+  provider?: string;
+  model?: string;
 }
 
 export interface FeishuSetupResult {
@@ -444,6 +449,8 @@ export interface GroupInboundDTO {
   text: string;
   /** 发言的是群成员（不是机器人的主人）：只有主人开了「允许群成员改动」才会派到这里 */
   guest?: boolean;
+  /** 发言的是另一个机器人（交接 @ 进来的）：在绑定的群里也派进任务答 */
+  fromBot?: boolean;
   /** 群成员的显示名 */
   from?: string;
   /** 这条提问之前的群聊记录（给 AI 看的一段数据，不显示在对话记录里） */
@@ -691,10 +698,10 @@ export interface HarnessApi {
   workbenchTodos(): Promise<WorkbenchTodosDTO>;
   /** 上一次读成功的待办（立即返回、不联网），用来先显示；at 是读取时间 */
   workbenchTodosCached(): Promise<(WorkbenchTodosDTO & { at: number }) | null>;
-  /** 在飞书项目里完成 / 回滚子任务，或改子任务的排期和人天；成功后返回从飞书重新读到的这个子任务 */
   /** 在飞书项目的某个节点下新增一个子任务（负责人是当前登录账号）；成功后返回从飞书读到的新子任务 */
   workbenchSubtaskCreate(req: SubtaskCreateReq): Promise<{ ok: boolean; error?: string; child?: TodoChildDTO }>;
-  workbenchSubtaskUpdate(req: SubtaskUpdateReq): Promise<{ ok: boolean; error?: string; child?: { done?: boolean; start?: number; end?: number; days?: number } }>;
+  /** 在飞书项目里完成 / 回滚子任务，或改子任务的名称、排期和人天；成功后返回从飞书重新读到的这个子任务 */
+  workbenchSubtaskUpdate(req: SubtaskUpdateReq): Promise<{ ok: boolean; error?: string; child?: { done?: boolean; start?: number; end?: number; days?: number; title?: string } }>;
   /** 读需求（飞书项目工作项）对应的飞书群：群 id、群名、状态、打开链接；没拉群就 none */
   workItemChat(req: { projectKey?: string; wid: string; url?: string; title?: string; chatId?: string }): Promise<WorkChatDTO>;
   /** 新建一个飞书群（以 lark-cli 登录的用户身份）；返回新群的 id / 名称 / 打开链接 */

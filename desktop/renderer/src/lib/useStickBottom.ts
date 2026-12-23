@@ -16,18 +16,27 @@ export interface StickOptions {
  * - 用户往上翻看历史：不再把人拽回底部（以前每来一个事件就往下跳，根本没法看上面）；
  * - 切换对话 / 任务、用户自己发新消息：回到底部。进入时内容可能还没长到最终高度
  *   （图片 / Markdown 晚到），孩子的高度一变就继续贴底，直到最终停在最新消息处。
- * 往上滚的判断不等 scroll 事件：滚轮向上、触摸拖动、PageUp / Home / 方向键向上，一发生就松开「贴底」，避免内容刚好在两次滚动之间变长又被拽回去。
+ * 「贴底」是用户意图，只由手势解除（滚轮上滚、触摸下拉、PageUp/Home、拖滚动条），
+ * 绝不从 scroll 事件反推位置：程序化滚动的 scroll 事件会延迟到内容又长一截之后才派发，
+ * 按位置反推曾把刚贴好的底误判成「已离开」，导致重进页面后停在最上面、再也不跟随（2026-12-23 实测复现）。
+ * 元素晚挂载（数据后到、切任务重挂）时在 layout effect 里把真实节点记进 state，出现就补挂监听并贴底。
  */
 export function useStickBottom(ref: RefObject<HTMLElement | null>, opts: StickOptions = {}): void {
   const stuck = useRef(true);
   const follow = opts.follow ?? [];
+  const force = opts.force;
+  // 元素后到才拿得到：每帧布局后核对一次节点身份，变了就记下来（effect 依赖它重跑）
+  const [el, setEl] = useState<HTMLElement | null>(null);
+  useLayoutEffect(() => {
+    if (ref.current !== el) setEl(ref.current);
+  });
 
   useEffect(() => {
-    const el = ref.current;
     if (!el) return;
     const near = () => el.scrollHeight - el.scrollTop - el.clientHeight < NEAR_PX;
+    // 只许 scroll 事件把「贴底」重新打开（用户自己滚回底部附近），不许它关掉——关只能由手势关（下面）
     const onScroll = () => {
-      stuck.current = near();
+      if (near()) stuck.current = true;
     };
     const release = () => {
       stuck.current = false;
@@ -45,7 +54,17 @@ export function useStickBottom(ref: RefObject<HTMLElement | null>, opts: StickOp
       touchY = y;
     };
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === "PageUp" || e.key === "Home" || e.key === "ArrowUp") release();
+      if (!el.clientHeight) return; // 页面藏着（hidden）时不处理，免得把别的页面的按键误当成翻历史
+      if (e.key === "PageUp" || e.key === "Home") release();
+      else if (e.key === "ArrowUp") {
+        const t = e.target as HTMLElement | null;
+        // 输入框里按上键是改字，不是翻历史，别误松开贴底
+        if (!(t instanceof HTMLInputElement || t instanceof HTMLTextAreaElement || t?.isContentEditable)) release();
+      }
+    };
+    // 抓住滚动条拖动 = 在翻历史（命中滚动条时 pointerdown 的 target 就是容器本身，且横坐标在客户区之外）
+    const onPointerDown = (e: PointerEvent) => {
+      if (e.target === el && e.offsetX >= el.clientWidth) release();
     };
     // 内容晚到长高（图片加载、Markdown 排完）、窗口变矮 / 输入框被拖高导致列表变短：
     // 停在底部的继续贴着底部。盯的是列表孩子（每一轮）的高度，不只是容器本身——
@@ -80,7 +99,8 @@ export function useStickBottom(ref: RefObject<HTMLElement | null>, opts: StickOp
     el.addEventListener("wheel", onWheel, { passive: true });
     el.addEventListener("touchstart", onTouchStart, { passive: true });
     el.addEventListener("touchmove", onTouchMove, { passive: true });
-    el.addEventListener("keydown", onKey);
+    el.addEventListener("pointerdown", onPointerDown, { passive: true });
+    window.addEventListener("keydown", onKey);
     // 进入时 force 的布局 effect 已经贴了一次底：这里只许把「贴底」补上，不许因为首帧内容没长完就解开
     if (near()) stuck.current = true;
     pinSoon();
@@ -89,17 +109,17 @@ export function useStickBottom(ref: RefObject<HTMLElement | null>, opts: StickOp
       el.removeEventListener("wheel", onWheel);
       el.removeEventListener("touchstart", onTouchStart);
       el.removeEventListener("touchmove", onTouchMove);
-      el.removeEventListener("keydown", onKey);
+      el.removeEventListener("pointerdown", onPointerDown);
+      window.removeEventListener("keydown", onKey);
       ro?.disconnect();
       mo?.disconnect();
       if (raf) cancelAnimationFrame(raf);
     };
-  }, [ref]);
+  }, [el]);
 
-  // 切换 / 用户发新消息：回到底部并重新贴底（布局后立刻滚，不闪一下）；
+  // 切换 / 用户发新消息 / 元素刚出现：回到底部并重新贴底（布局后立刻滚，不闪一下）；
   // 内容还要继续长（晚到的图片 / Markdown）时布局后两帧再补滚到最终高度
   useLayoutEffect(() => {
-    const el = ref.current;
     stuck.current = true;
     if (!el) return;
     el.scrollTop = el.scrollHeight;
@@ -113,14 +133,13 @@ export function useStickBottom(ref: RefObject<HTMLElement | null>, opts: StickOp
       cancelAnimationFrame(raf1);
       if (raf2) cancelAnimationFrame(raf2);
     };
-  }, [ref, opts.force]);
+  }, [el, force]);
 
   // 内容变多：只有停在底部才跟着滚
   useLayoutEffect(() => {
-    const el = ref.current;
     if (el && stuck.current) el.scrollTop = el.scrollHeight;
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [ref, ...follow]);
+  }, [el, ...follow]);
 }
 
 /** 当前是否在底部附近（给「跳到最新消息」按钮用）：内容变多时靠 deps 重新判断，滚动时随时更新 */

@@ -30,7 +30,7 @@ describe("群消息标记", () => {
 });
 
 describe("从群聊记录里拿提问人的名字", () => {
-  it("当前这条不进上下文，但名字能拿到；机器人的名字不算", () => {
+  it("当前这条不进上下文，但名字能拿到；机器人的名字也拿（群名册要靠它认机器人）", () => {
     const raw = JSON.stringify({
       data: {
         messages: [
@@ -40,7 +40,7 @@ describe("从群聊记录里拿提问人的名字", () => {
       },
     });
     const r = formatChatContext(raw, { limit: 10, excludeId: "om_now" });
-    expect(r.names).toEqual({ ou_a: "张三" });
+    expect(r.names).toEqual({ ou_a: "张三", cli_x: "M-码上到" });
     expect(r.block).not.toContain("退款怎么走");
   });
 });
@@ -92,6 +92,88 @@ describe("群成员在群里问的，主进程里答完要记到任务的事件�
       await a.close();
       await b.close();
       await c.close();
+    }
+  });
+});
+
+describe("绑定的群里别的机器人 @ 进来：也派发进任务答", () => {
+  const setup2 = async () => {
+    const llm = await startEchoLlm();
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "mh-bot-"));
+    const rt = new Runtime(parseConfig({ traceDir: path.join(dir, "t"), defaultProvider: "echo", providers: { echo: llm.provider } }));
+    let dispatched = 0;
+    const sm = new SessionManager(rt, () => {}, {
+      binding: id => (id === "oc_req" ? bind : undefined),
+      repoPath: () => dir,
+      dispatch: async () => {
+        dispatched++;
+        return true;
+      },
+      tasks: () => [],
+    });
+    const out: string[] = [];
+    const handle = (over: Partial<IncomingMessage>) =>
+      sm.handle({ channel: "feishu-cli", conversationId: "feishu:oc_req", userId: "cli_other", userName: "江耳的机器人", text: "@机器人 确认契约", reply: async t => void out.push(t), chatId: "oc_req", isGroup: true, guest: true, ...over });
+    return { handle, out, dispatched: () => dispatched, close: () => llm.close() };
+  };
+
+  it("机器人发送者（fromBot）派发进任务、不在通道层答；普通群成员访客不派发", async () => {
+    const t = await setup2();
+    try {
+      await t.handle({ fromBot: true });
+      expect(t.dispatched()).toBe(1);
+      expect(t.out).toEqual([]);
+      await t.handle({});
+      expect(t.dispatched()).toBe(1);
+      expect(t.out.length).toBeGreaterThan(0);
+    } finally {
+      await t.close();
+    }
+  });
+});
+
+describe("群里回答用绑定任务选的模型；没绑群用全局", () => {
+  const setup3 = async (binding: TaskGroupBinding | undefined) => {
+    const llm = await startEchoLlm();
+    const llm2 = await startEchoLlm();
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "mh-model-"));
+    const rt = new Runtime(parseConfig({ traceDir: path.join(dir, "t"), defaultProvider: "echo", providers: { echo: llm.provider, echo2: llm2.provider } }));
+    const calls: Array<{ provider?: string; model?: string }> = [];
+    const orig = rt.runTask.bind(rt);
+    (rt as any).runTask = async (req: any) => {
+      calls.push({ provider: req.provider, model: req.model });
+      return orig(req);
+    };
+    const sm = new SessionManager(rt, () => {}, {
+      binding: id => (binding && id === "oc_req" ? binding : undefined),
+      repoPath: () => dir,
+    });
+    const handle = (over: Partial<IncomingMessage>) =>
+      sm.handle({ channel: "feishu-cli", conversationId: "feishu:oc_req", userId: "ou_me", userName: "我", text: "你好", reply: async () => {}, chatId: "oc_req", isGroup: true, ...over });
+    return { handle, calls, close: async () => { await llm.close(); await llm2.close(); } };
+  };
+
+  it("绑了任务的群：通道层回答用任务选的 provider / 模型", async () => {
+    const t = await setup3({ ...bind, provider: "echo2", model: "m2" });
+    try {
+      await t.handle({});
+      expect(t.calls).toEqual([{ provider: "echo2", model: "m2" }]);
+    } finally {
+      await t.close();
+    }
+  });
+
+  it("绑定里没带模型信息、或根本没绑群：用全局默认", async () => {
+    const a = await setup3(bind);
+    const b = await setup3(undefined);
+    try {
+      await a.handle({});
+      expect(a.calls).toEqual([{ provider: "echo", model: undefined }]);
+      await b.handle({ conversationId: "feishu:ou_me", chatId: undefined, isGroup: false });
+      expect(b.calls).toEqual([{ provider: "echo", model: undefined }]);
+    } finally {
+      await a.close();
+      await b.close();
     }
   });
 });

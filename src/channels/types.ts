@@ -17,6 +17,10 @@ export interface IncomingMessage {
   isGroup?: boolean;
   /** 访客：不在「允许的用户」里、但在群里 @ 了机器人的人。只能只读提问，不能写 / 执行 / 联网，也不能用管理类指令 */
   guest?: boolean;
+  /** 等结果命中：之前机器人在群里 @ 过发这条消息的机器人请它处理事，现在它的回复到了——按续处理走（带任务节选），不是普通访客提问 */
+  expect?: { task: string; targetName: string; fromId?: string; fromName?: string };
+  /** 发送者是别的机器人（交接/@ 进来的）：群绑了任务时也派发进任务答（用任务模型/上下文），接不了才在通道层答 */
+  fromBot?: boolean;
   /** 群里发来的图片（已下载到本机的绝对路径），发给能看图的模型 / Agent */
   images?: string[];
   /** 群里这条提问之前的聊天记录（已整理成给 AI 的一段数据）；只给 AI 看，不显示在卡片 / 对话记录里。没读到或没开就没有 */

@@ -136,6 +136,58 @@ describe("agent loop", () => {
     expect((await go(loop, { maxSteps: 0 })).result.reason).toBe("final");
   });
 
+  it("同轮内相同参数的只读调用不重复执行：第二次只回已读提示", async () => {
+    const root = tmp();
+    fs.writeFileSync(path.join(root, "big.txt"), "x".repeat(600));
+    const { result } = await go(
+      [call("read_file", { path: "big.txt" }, "a"), call("read_file", { path: "big.txt" }, "b"), say("done")],
+      { root, guard: new Guardrails({ policy: { read: "allow" } }) },
+    );
+    const tools = result.messages.filter(m => m.role === "tool").map(m => m.content);
+    expect(tools[0]).toContain("xxxx");
+    expect(tools[0]!.length).toBeGreaterThan(400);
+    expect(tools[1]).toContain("已按相同参数读取过");
+    expect(tools[1]!.length).toBeLessThan(400);
+    expect(result.reason).toBe("final");
+  });
+
+  it("写过文件后再次读同一文件不去重（内容可能已变）", async () => {
+    const root = tmp();
+    fs.writeFileSync(path.join(root, "big.txt"), "x".repeat(600));
+    const { result } = await go(
+      [
+        call("read_file", { path: "big.txt" }, "a"),
+        call("write_file", { path: "big.txt", content: "y".repeat(600) }, "b"),
+        call("read_file", { path: "big.txt" }, "c"),
+        say("done"),
+      ],
+      { root, guard: new Guardrails({ policy: { read: "allow" } }), approve: approveAll },
+    );
+    const tools = result.messages.filter(m => m.role === "tool").map(m => m.content);
+    expect(tools[2]).toContain("yyyy");
+    expect(tools[2]).not.toContain("已按相同参数读取过");
+  });
+
+  it("不限步数到 30 步会给收尾软提醒：模型调用里能看到，不进历史", async () => {
+    const loop = [...Array.from({ length: 32 }, (_, i) => call("list_dir", { path: `d${i}` }, `c${i}`)), say("收尾了")];
+    const { result, events } = await go(loop, { maxSteps: 0 });
+    expect(result.reason).toBe("final");
+    const calls = events.filter(e => e.type === "model_call").map(e => JSON.stringify((e as any).messages));
+    expect(calls.some(s => s.includes("步数提醒"))).toBe(true);
+    expect(events.some(e => e.type === "agent_progress")).toBe(true);
+    expect(result.messages.some(m => typeof m.content === "string" && m.content.includes("步数提醒"))).toBe(false);
+  });
+
+  it("第 2 步起不再重发图片（首步带图、之后只留路径提示），历史里仍保留图片路径", async () => {
+    const { result, events } = await go([call("list_dir", { path: "." }, "a"), say("done")], { images: ["C:/shots/a.png", "C:/shots/b.png"] });
+    const calls = events.filter(e => e.type === "model_call").map(e => (e as any).messages as any[]);
+    expect(calls[0]!.some(m => m.images?.length)).toBe(true);
+    expect(calls[1]!.some(m => m.images?.length)).toBe(false);
+    expect(JSON.stringify(calls[1])).toContain("已在首步提供");
+    expect(result.messages.some(m => m.images?.length)).toBe(true);
+    expect(result.reason).toBe("final");
+  });
+
   it("可中断", async () => {
     const ac = new AbortController();
     ac.abort();

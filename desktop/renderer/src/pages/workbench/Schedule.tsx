@@ -182,7 +182,7 @@ function SelfSched({ t }: { t: TodoItemDTO }) {
 }
 
 /** 改子任务（完成 / 回滚 / 排期）。返回错误文字，成功返回 undefined */
-export type ChildEdit = (t: TodoItemDTO, c: TodoChildDTO, change: { done?: boolean; start?: number; end?: number; days?: number }) => Promise<string | undefined>;
+export type ChildEdit = (t: TodoItemDTO, c: TodoChildDTO, change: { done?: boolean; start?: number; end?: number; days?: number; name?: string }) => Promise<string | undefined>;
 
 /** 新增子任务（节点 key + 名称）。返回错误文字，成功返回 undefined */
 export type ChildCreate = (t: TodoItemDTO, nodeKey: string, name: string) => Promise<string | undefined>;
@@ -269,6 +269,11 @@ function Children({ t, onEdit }: { t: TodoItemDTO; onEdit: ChildEdit }) {
   /** 正在写飞书的子任务：点下去马上按新状态显示，失败了再改回来 */
   const [pending, setPending] = useState<Record<string, boolean>>({});
   const [errs, setErrs] = useState<Record<string, string>>({});
+  /** 正在改名的子任务：输入框打开着哪个 + 草稿；ref 同步记一份，Esc 先取消时让紧跟着的 blur 别再提交 */
+  const [nameEdit, setNameEdit] = useState<string | null>(null);
+  const [nameDraft, setNameDraft] = useState("");
+  const nameEditRef = useRef<string | null>(null);
+  const nameSaving = useRef(false);
   const subs = (t.children ?? []).filter(c => c.kind === "subtask");
   if (!subs.length) return null;
   const toggle = async (c: TodoChildDTO) => {
@@ -285,6 +290,38 @@ function Children({ t, onEdit }: { t: TodoItemDTO; onEdit: ChildEdit }) {
       return rest;
     });
     if (bad) setErrs(e => ({ ...e, [c.id]: bad }));
+  };
+  /** 点名字开始改名 */
+  const startNameEdit = (c: TodoChildDTO) => {
+    nameEditRef.current = c.id;
+    setNameDraft(c.title);
+    setNameEdit(c.id);
+  };
+  const cancelNameEdit = () => {
+    nameEditRef.current = null;
+    setNameEdit(null);
+  };
+  /** 回车 / 失焦提交名称：写到飞书项目，成功才收起输入框（失败留着输入框看原因） */
+  const commitName = async (c: TodoChildDTO) => {
+    if (nameEditRef.current !== c.id || nameSaving.current) return;
+    const v = nameDraft.trim();
+    if (!v) {
+      setErrs(e => ({ ...e, [c.id]: "任务名称不能为空" }));
+      return;
+    }
+    if (v === c.title) {
+      cancelNameEdit();
+      return;
+    }
+    nameSaving.current = true;
+    setErrs(e => {
+      const { [c.id]: _x, ...rest } = e;
+      return rest;
+    });
+    const bad = await onEdit(t, c, { name: v });
+    nameSaving.current = false;
+    if (bad) setErrs(e => ({ ...e, [c.id]: bad }));
+    else cancelNameEdit();
   };
   return (
     <div className="sub-list" data-testid="sub-list">
@@ -303,7 +340,31 @@ function Children({ t, onEdit }: { t: TodoItemDTO; onEdit: ChildEdit }) {
               >
                 {done && <Icon name="check" size={11} strokeWidth={3} />}
               </button>
-              <span className="sub-title">{c.title}</span>
+              {nameEdit === c.id ? (
+                <input
+                  autoFocus
+                  className="input sm sub-name-input"
+                  data-testid="sub-name-input"
+                  value={nameDraft}
+                  onChange={ev => setNameDraft(ev.target.value)}
+                  onFocus={ev => ev.target.select()}
+                  onClick={ev => ev.stopPropagation()}
+                  onBlur={() => void commitName(c)}
+                  onKeyDown={ev => {
+                    if (ev.key === "Enter" && !ev.nativeEvent.isComposing) void commitName(c);
+                    if (ev.key === "Escape") cancelNameEdit();
+                  }}
+                />
+              ) : (
+                <span
+                  className={`sub-title${canEdit ? " editable" : ""}`}
+                  data-testid="wb-child-title"
+                  title={canEdit ? "点一下修改名称（同步到飞书项目）" : undefined}
+                  onClick={() => canEdit && startNameEdit(c)}
+                >
+                  {c.title}
+                </span>
+              )}
               {c.parent && <span className="sub-parent">{c.parent}</span>}
               {c.active && <em className="sub-act">进行中</em>}
               {c.owner && (

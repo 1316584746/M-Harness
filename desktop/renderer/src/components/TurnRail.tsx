@@ -11,7 +11,7 @@ import { Icon } from "./Icon";
  *
  * 问数超过 24 时短线会糊成一段、悬停点不准，改收成一条脊（飞书文档 / Notion 大纲点那套）：
  * 展开按钮在脊的最上面，脊上仍按每一问一根刻度排满（照 Flowship 的样子，一眼能看出问答的密度和当前在哪），
- * 首问 / 尾问是可点的锚点，当前位置用主题色短条在脊上滑动指示；
+ * 首问 / 尾问是可点的锚点，当前那根刻度用主题色点亮加长；
  * 悬停或点开弹出全量列表（编号 + 问 / 答摘要，当前问高亮），点任意一项跳转。
  */
 export const TurnRail = memo(function TurnRail({ scroller, turns, onReveal }: { scroller: RefObject<HTMLElement | null>; turns: Turn[]; onReveal?: (id: string) => void }) {
@@ -132,8 +132,13 @@ export const TurnRail = memo(function TurnRail({ scroller, turns, onReveal }: { 
             <span className="tr-line" />
             {tickCard(items[0]!, 0)}
           </button>
-          <span className="tr-spine-ticks" aria-hidden="true" />
-          <span className="tr-spine-thumb" style={{ top: `${(cur / (n - 1)) * 100}%` }} aria-hidden="true" />
+          <span className="tr-spine-ticks" aria-hidden="true">
+            {items.map((it, i) =>
+              i === 0 || i === n - 1 ? null : (
+                <span key={it.id} className={`tr-dot${i === cur ? " on" : ""}`} style={{ top: `${(i / (n - 1)) * 100}%` }} />
+              ),
+            )}
+          </span>
           <button
             type="button"
             className={`tr-tick last${cur === n - 1 ? " on" : ""}`}

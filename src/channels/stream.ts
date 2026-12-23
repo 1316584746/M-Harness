@@ -11,6 +11,8 @@ export interface CardMeta {
   model?: string;
   /** 提问人的 open_id：做完 / 失败时在卡片正文开头 @ 他 */
   at?: string;
+  /** 回复开头要 @ 的多个 id（对方机器人 cli_ + 它消息里 @ 的人）：做完 / 失败时依次渲染在正文开头 */
+  ats?: string[];
   /** 已发生的工具调用（每次一行，只保留最近的） */
   tools?: string[];
   /** 工具调用总次数 */

@@ -62,7 +62,7 @@ export function slimMessagesForHistory(msgs: Msg[], maxReasoning = 1500): Msg[] 
  * 工作过程里系统注入的「控制指令」（步数用完 / 重复调用时的收尾提示）：只用于当时那一轮，不属于对话内容。
  * 绝不能进会话历史——一旦存进去，后面每轮模型都会看到「这次不能再调用任何工具了」，以为自己没工具、动不了手（2026-12-16 实际踩到）。
  */
-const CONTROL_HINT = /^【(?:探索预算已用完|步数已用完|这一轮先停在这里|你在重复同样的调用)/;
+const CONTROL_HINT = /^【(?:探索预算已用完|步数已用完|这一轮先停在这里|你在重复同样的调用|步数提醒)/;
 
 export function dropControlHints(msgs: Msg[] | undefined): Msg[] {
   if (!msgs?.length) return msgs ?? [];

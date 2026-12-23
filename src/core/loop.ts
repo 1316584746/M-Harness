@@ -120,6 +120,18 @@ export async function run(opts: RunOptions): Promise<RunResult> {
 
 const userMsg = (o: { input: string; images?: string[] }): Msg => ({ role: "user", content: o.input, ...(o.images?.length ? { images: o.images } : {}) });
 
+/** 一轮内后续步不再重发图片：首步已给模型看过，之后每步整段重发纯烧 token（无缓存的通道尤其贵）。
+ *  只改发给模型的视图（留路径提示），历史本身不变，下一轮首步还能带上图 */
+function stripStepImages(msgs: Msg[]): Msg[] {
+  if (!msgs.some(m => m.images?.length)) return msgs;
+  return msgs.map(m => {
+    if (!m.images?.length) return m;
+    const { images: _drop, ...rest } = m;
+    const note = `（附带图片已在首步提供，路径：${m.images!.join("、")}）`;
+    return { ...rest, content: m.content ? `${m.content}\n${note}` : note };
+  });
+}
+
 function withTimeout(signal: AbortSignal | undefined, ms: number | undefined, deadline?: PausableDeadline): AbortSignal {
   const sigs: AbortSignal[] = [];
   if (signal) sigs.push(signal);
@@ -143,6 +155,11 @@ export async function runAgent(
   const maxSteps = opts.maxSteps ?? 20;
   /** 0（或负数）= 不限步数：靠超时、中断和下面的「重复调用」检测收尾 */
   const unlimited = maxSteps <= 0;
+  /** 不限步数时的兜底硬顶：正常任务到不了，防失控循环烧满额度（整轮超时是分钟级）；到顶走收尾总结，用户说「继续」可接着做 */
+  const STEP_SAFETY_CAP = 300;
+  const stepCap = unlimited ? STEP_SAFETY_CAP : maxSteps;
+  /** 同一轮里相同参数的只读调用直接复用上次结果：重复读同一文件全文是最常见的 token 浪费；任一写操作执行后整体失效 */
+  const readCache = new Map<string, { step: number; head: string }>();
   const callCounts = new Map<string, number>();
   let looping: { name: string; n: number } | undefined;
   const byName = new Map(tools.map(t => [t.name, t]));
@@ -169,12 +186,14 @@ export async function runAgent(
     return { reason, text, steps, tokens, error, ...(retries ? { retries } : {}), messages: dropControlHints(slimMessagesForHistory(messages.slice(1))) };
   };
 
-  for (let step = 1; unlimited || step <= maxSteps; step++) {
+  for (let step = 1; step <= stepCap; step++) {
     if (signal.aborted) return finish("aborted", "", abortReason(signal));
     steps = step;
 
     messages = context.fit(messages);
-    emit({ type: "model_call", step, messages });
+    // 第 2 步起不再重发图片：首步已给模型看过，之后每步整段重发纯烧 token（无缓存的通道尤其贵）；历史仍保留路径
+    const wire = step > 1 ? stripStepImages(messages) : messages;
+    emit({ type: "model_call", step, messages: wire });
 
     const t0 = Date.now();
     let reply;
@@ -184,7 +203,7 @@ export async function runAgent(
       // 这一步还没执行任何工具，重试用同一份 messages，不会重复做事
       const r = await withRetry(
         () =>
-          model.chat(messages, tools, signal, (line, kind) => {
+          model.chat(wire, tools, signal, (line, kind) => {
             if (!signal.aborted) prog.push(line, kind);
           }),
         {
@@ -221,8 +240,12 @@ export async function runAgent(
 
     type Planned =
       | { id: string; kind: "immediate"; output: string }
-      | { id: string; kind: "run"; tool: Tool; args: any };
+      | { id: string; kind: "run"; tool: Tool; args: any; key: string };
     const planned: Planned[] = [];
+    // 只读去重：已执行过的相同调用直接复用结果（precomputed 里），同一批里重复出现的第二次也不再执行
+    const precomputed = new Map<string, string>();
+    const batchReads = new Set<string>();
+    let mutatedInBatch = false;
     for (const call of toolCalls!) {
       // 同一个工具、同样的参数反复调：多半是卡在循环里（不限步数时尤其要防着，不然要空转到超时）
       let key = call.name;
@@ -255,8 +278,17 @@ export async function runAgent(
         planned.push({ id: call.id, kind: "immediate", output: `被护栏拒绝：${verdict.reason}` });
         continue;
       }
+      // 只读重复调用去重：本轮已读过相同参数、且这一批里前面没有写操作时，不重复执行（只回开头，全文上文已有）
+      const dedupable = tool.risk === "read" && tool.name !== "ask_user" && tool.name !== "read_tool_output";
+      if (dedupable && !mutatedInBatch) {
+        const hit = readCache.get(key);
+        if (hit) precomputed.set(call.id, `（第 ${hit.step} 步已按相同参数读取过，为节省上下文不重复贴全文；开头部分：\n${hit.head}\n……全文见上文那次结果，需要的话可用 read_tool_output 取回被截断的部分）`);
+        else if (batchReads.has(key)) precomputed.set(call.id, "（同一次回复里已按相同参数读取过，见本批上一条同名调用的结果）");
+        else batchReads.add(key);
+      }
+      if (tool.risk !== "read") mutatedInBatch = true;
       emit({ type: "tool_call", step, name: tool.name, args: parsed.data, id: call.id });
-      planned.push({ id: call.id, kind: "run", tool, args: parsed.data });
+      planned.push({ id: call.id, kind: "run", tool, args: parsed.data, key });
     }
 
     // 同一次回复里的多个「只读」工具并行执行（Flowship / pi-agent-core 的默认做法）：
@@ -267,16 +299,26 @@ export async function runAgent(
     const elapsed = new Map<string, number>();
     if (canParallel) {
       const t0 = Date.now();
-      const results = await Promise.all(runnable.map(p => p.tool.run(p.args, { signal, root, ask: opts.ask, addTools }).catch(e => `工具异常：${e?.message ?? e}`)));
+      const results = await Promise.all(runnable.map(p => precomputed.get(p.id) ?? p.tool.run(p.args, { signal, root, ask: opts.ask, addTools }).catch(e => `工具异常：${e?.message ?? e}`)));
       runnable.forEach((p, i) => {
         outputs.set(p.id, results[i]!);
-        elapsed.set(p.id, Date.now() - t0);
+        elapsed.set(p.id, precomputed.has(p.id) ? 0 : Date.now() - t0);
+        const out = results[i]!;
+        if (!precomputed.has(p.id) && out.length > DEDUP_MIN_CHARS) readCache.set(p.key, { step, head: out.slice(0, 200) });
       });
     } else {
       for (const p of runnable) {
+        if (precomputed.has(p.id)) {
+          outputs.set(p.id, precomputed.get(p.id)!);
+          elapsed.set(p.id, 0);
+          continue;
+        }
         const t1 = Date.now();
-        outputs.set(p.id, await p.tool.run(p.args, { signal, root, ask: opts.ask, addTools }).catch(e => `工具异常：${e?.message ?? e}`));
+        const out = await p.tool.run(p.args, { signal, root, ask: opts.ask, addTools }).catch(e => `工具异常：${e?.message ?? e}`);
+        outputs.set(p.id, out);
         elapsed.set(p.id, Date.now() - t1);
+        if (p.tool.risk !== "read") readCache.clear(); // 写操作后先前的读取结果作废
+        else if (out.length > DEDUP_MIN_CHARS) readCache.set(p.key, { step, head: out.slice(0, 200) });
       }
     }
 
@@ -296,6 +338,12 @@ export async function runAgent(
       }
       messages.push({ role: "tool", toolCallId: p.id, content: output.length > context.maxToolOutput + 400 ? truncate(output, context.maxToolOutput) : output });
     }
+    // 步数软预算：到阈值提醒模型收尾（不硬切断；重复调用检测、步数上限与超时仍在）。提示以「步数提醒」开头，结束时会被滤出历史
+    const budgetHint = BUDGET_HINTS.find(h => h.at === step);
+    if (budgetHint && !looping) {
+      messages.push({ role: "user", content: budgetHint.text });
+      emit({ type: "agent_progress", line: `本轮已连续执行 ${step} 步，已提示模型收尾`, kind: "status" });
+    }
     if (looping) break;
   }
   // 步数用完，或卡在重复调用：再让模型（不算一步、不许再调工具）用几句话收尾
@@ -308,13 +356,14 @@ export async function runAgent(
     messages.push(hint);
     try {
       messages = context.fit(messages);
-      emit({ type: "model_call", step: steps + 1, messages });
+      const wireMsgs = stripStepImages(messages);
+      emit({ type: "model_call", step: steps + 1, messages: wireMsgs });
       const t0 = Date.now();
       const prog = coalesceProgress(emit);
       let reply;
       try {
         // 收尾不许再调工具，避免「总结」又变成下一轮探索
-        reply = await model.chat(messages, [], signal, (line, kind) => {
+        reply = await model.chat(wireMsgs, [], signal, (line, kind) => {
           if (!signal.aborted) prog.push(line, kind);
         });
       } finally {
@@ -339,12 +388,47 @@ export async function runAgent(
   return finish(
     "max_steps",
     summary,
-    looping ? `同一个调用（${looping.name}，参数相同）已重复 ${looping.n} 次，像是卡在循环里，已停止` : `超过最大步数 ${maxSteps}`,
+    looping
+      ? `同一个调用（${looping.name}，参数相同）已重复 ${looping.n} 次，像是卡在循环里，已停止`
+      : unlimited
+        ? `本轮已连续执行 ${steps} 步，已自动收尾（点「继续」可接着做）`
+        : `超过最大步数 ${maxSteps}`,
   );
 }
 
 /** 同一个工具 + 同样参数累计调这么多次，就当卡在循环里 */
 const REPEAT_LIMIT = 15;
+
+/** 只读结果超过这么多字符才值得缓存去重（太短的复用收益抵不过提示本身） */
+const DEDUP_MIN_CHARS = 200;
+
+/** 步数软预算：到点提醒模型收尾而不是硬切断，越往后措辞越强；250 步后系统兜底硬顶收尾 */
+const BUDGET_HINTS: Array<{ at: number; text: string }> = [
+  {
+    at: 30,
+    text: "【步数提醒】这一轮已连续执行约 30 步。后续优先把已确认的部分收尾，不要再开启全新方向的探索或全仓搜索；确实还差关键一步的可以做完再收口；剩余工作不是几步能完的，先回复说明进度与下一步，用户说「继续」你再接着做。",
+  },
+  {
+    at: 60,
+    text: "【步数提醒】这一轮已连续执行约 60 步，消耗很高。请停止开启新的探索：只做完当前正在做的这一步，然后直接回复收尾（做了什么 / 还差什么）；不要再调用新的搜索、读取或命令来扩大范围。",
+  },
+  {
+    at: 100,
+    text: "【步数提醒】这一轮已连续执行约 100 步。请在完成当前这一个小步后立刻收尾回复，不要再调用任何新工具去查新的东西；没做完的在回复里写清还差哪一步即可。",
+  },
+  {
+    at: 150,
+    text: "【步数提醒】这一轮已连续执行约 150 步，额度消耗严重。请立即收尾：不要再调用任何工具，直接用几句话说明已完成什么、还差什么。",
+  },
+  {
+    at: 200,
+    text: "【步数提醒】这一轮已连续执行约 200 步。请立即收尾，不要再调用任何工具；用几句话说明进度，下一步等用户说「继续」。",
+  },
+  {
+    at: 250,
+    text: "【步数提醒】这一轮已连续执行约 250 步，系统即将自动收尾。请立即停止调用工具并直接回复总结。",
+  },
+];
 const WRAP_UP = "【这一轮先停在这里】不要再调用任何工具，直接用几句话说明：已完成什么 / 结果是什么，没做完的写还差哪一步（没有就不写）；不要贴大段代码或复盘过程。用户回复「继续」你再接着做。";
 
 /** 委托给自带 loop 的外部 Agent。工具由外部 Agent 自己管，harness 提供观测、超时与中断 */

@@ -2,7 +2,7 @@ import { describe, it, expect, afterEach } from "vitest";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { isRetryable, sessionDel, sessionGet, sessionSet, sessionsResetMemory, RECONNECT_DELAYS } from "../src/models/cursor-sdk";
+import { isRetryable, sessionDel, sessionGet, sessionInfo, sessionSet, sessionsResetMemory, RECONNECT_DELAYS } from "../src/models/cursor-sdk";
 
 const dirs: string[] = [];
 function tmpFile(): string {
@@ -79,5 +79,17 @@ describe("会话存档：软件重启后还能接回", () => {
     sessionSet("k", "agent-4", f);
     sessionsResetMemory();
     expect(sessionGet("k", f)).toBe("agent-4");
+  });
+  it("续接计数：同 id 反复记录递增，换 id 归零（会话轮换靠它判断）", () => {
+    const f = tmpFile();
+    sessionSet("rk", "ag-1", f);
+    expect(sessionInfo("rk", f)).toMatchObject({ id: "ag-1", n: 0 });
+    sessionSet("rk", "ag-1", f);
+    sessionSet("rk", "ag-1", f);
+    expect(sessionInfo("rk", f)).toMatchObject({ id: "ag-1", n: 2 });
+    sessionsResetMemory();
+    expect(sessionInfo("rk", f)).toMatchObject({ id: "ag-1", n: 2 });
+    sessionSet("rk", "ag-2", f);
+    expect(sessionInfo("rk", f)).toMatchObject({ id: "ag-2", n: 0 });
   });
 });

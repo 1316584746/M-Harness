@@ -472,13 +472,15 @@ export interface SubtaskUpdate {
   start?: number;
   end?: number;
   days?: number;
+  /** 改名称（trim 后非空），同步到飞书项目 */
+  name?: string;
 }
 
 export interface SubtaskResult {
   ok: boolean;
   error?: string;
   /** 写完后从飞书重新读到的这个子任务（界面直接用它刷新，读不到就没有） */
-  child?: { done?: boolean; start?: number; end?: number; days?: number };
+  child?: { done?: boolean; start?: number; end?: number; days?: number; title?: string };
 }
 
 const SAFE_ID = /^[\w.-]+$/;
@@ -493,12 +495,15 @@ function cliFailure(text: string): string | undefined {
 }
 
 /**
- * 完成 / 回滚子任务、改子任务的排期和人天，写到飞书项目里。
+ * 完成 / 回滚子任务、改子任务的名称 / 排期 / 人天，写到飞书项目里。
  * 写完立刻把这个需求的子任务重新读一遍：和我们要写的对得上才算成功，对不上就报错（不会假装成功）。
  */
 export async function updateFeishuSubtask(cfg: FeishuProjectConfig, req: SubtaskUpdate): Promise<SubtaskResult> {
   for (const v of [req.projectKey, req.wid, req.nodeKey, req.subId]) if (!v || !SAFE_ID.test(v)) return { ok: false, error: "缺少任务的定位信息（空间 / 需求 / 节点），请先刷新工作台再试" };
   for (const n of [req.start, req.end, req.days]) if (n !== undefined && (typeof n !== "number" || !Number.isFinite(n))) return { ok: false, error: "日期或人天的格式不对" };
+  const name = req.name === undefined ? undefined : String(req.name).trim();
+  if (name !== undefined && !name) return { ok: false, error: "任务名称不能为空" };
+  if (name !== undefined && name.length > 200) return { ok: false, error: "任务名称太长了" };
   const c = { ...cfg, timeoutSec: 30 };
   const base = [`--node-id=${req.nodeKey}`, `--project-key=${req.projectKey}`, `--work-item-id=${req.wid}`, `--task-id=${req.subId}`, "--format=json"];
   let argv: string[];
@@ -511,8 +516,16 @@ export async function updateFeishuSubtask(cfg: FeishuProjectConfig, req: Subtask
       schedule.estimate_end_date = dayOf(req.end)! + 86_400_000 - 1; // 结束日期按当天最后一刻
     }
     if (req.days !== undefined && Number.isFinite(req.days) && req.days >= 0) schedule.points = req.days;
-    if (!Object.keys(schedule).length) return { ok: false, error: "没有要改的内容" };
-    argv = ["subtask", "update", "--action=update", `--schedule=${JSON.stringify(schedule)}`, ...base];
+    const hasSched = Object.keys(schedule).length > 0;
+    if (!hasSched && name === undefined) return { ok: false, error: "没有要改的内容" };
+    argv = [
+      "subtask",
+      "update",
+      "--action=update",
+      ...(hasSched ? [`--schedule=${JSON.stringify(schedule)}`] : []),
+      ...(name !== undefined ? [`--fields=${JSON.stringify([{ field_key: "name", field_value: name }])}`] : []),
+      ...base,
+    ];
   }
   const text = await runMeegle(c, argv, sig());
   const bad = cliFailure(text);
@@ -521,18 +534,20 @@ export async function updateFeishuSubtask(cfg: FeishuProjectConfig, req: Subtask
     // 已经是想要的状态就当成功（比如「回滚」时飞书说任务本来就没完成）；否则报错，同时把真实状态交给界面刷新
     const real = (await fetchSubs(c, req.wid, req.projectKey, true).catch(() => new Map<string, SubInfo>())).get(req.subId);
     if (!real) return { ok: false, error: bad };
-    const child = { done: real.done, start: real.start, end: real.end, days: real.days };
+    const child = { done: real.done, start: real.start, end: real.end, days: real.days, title: real.name };
     if (req.done !== undefined && (real.done === true) === req.done) return { ok: true, child };
+    if (name !== undefined && real.name === name) return { ok: true, child };
     return { ok: false, error: bad, child };
   }
 
   const subs = await fetchSubs(c, req.wid, req.projectKey, true).catch(() => new Map<string, SubInfo>());
   const now = subs.get(req.subId);
   if (!now) return { ok: true };
-  const child = { done: now.done, start: now.start, end: now.end, days: now.days };
+  const child = { done: now.done, start: now.start, end: now.end, days: now.days, title: now.name };
   if (req.done !== undefined && (now.done === true) !== req.done) return { ok: false, error: `飞书没有接受这次操作（任务仍是${now.done ? "已完成" : "未完成"}）。可能要先完成它前面的节点，或者你没有权限`, child };
   if (req.start !== undefined && req.end !== undefined && (dayOf(now.start) !== dayOf(req.start) || dayOf(now.end) !== dayOf(req.end))) return { ok: false, error: "飞书没有接受这次排期修改，请到飞书项目里确认", child };
   if (req.done === undefined && req.days !== undefined && now.days !== req.days) return { ok: false, error: "飞书没有接受这次人天修改，请到飞书项目里确认", child };
+  if (name !== undefined && now.name !== name) return { ok: false, error: "飞书没有接受这次名称修改，请到飞书项目里确认", child };
   return { ok: true, child };
 }
 

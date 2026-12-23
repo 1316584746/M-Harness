@@ -15,6 +15,9 @@ export interface AnthropicOptions {
 
 export { assistantFromAnthropicBlocks } from "./reply-text";
 
+/** 试过 prompt caching 被对方拒绝（400）的端点+模型：以后不再带 cache_control（进程内记忆，重启后重新试一次） */
+const NO_CACHE = new Set<string>();
+
 /** Anthropic Messages API 适配器（也适用于兼容 Anthropic 协议的中转 / 部分国产模型的 Anthropic 端点） */
 export function anthropic(o: AnthropicOptions): ModelAdapter {
   const base = (o.baseURL ?? "https://api.anthropic.com").replace(/\/+$/, "");
@@ -28,23 +31,42 @@ export function anthropic(o: AnthropicOptions): ModelAdapter {
         .filter(m => m.role === "system")
         .map(m => m.content)
         .join("\n\n");
-      const body: Record<string, unknown> = {
-        model: o.model,
-        max_tokens: o.maxTokens ?? 4096,
-        messages: toWireMessages(messages.filter(m => m.role !== "system")),
-        ...(system ? { system } : {}),
-        ...(o.temperature !== undefined ? { temperature: o.temperature } : {}),
+      // 官方只认 x-api-key；Anthropic 兼容地址有的认 x-api-key，有的认 Bearer，两个都带
+      const headers = { "x-api-key": o.apiKey, "anthropic-version": "2023-06-01", ...(official ? {} : { authorization: `Bearer ${o.apiKey}` }), ...ocHeaders };
+      // prompt caching：system 与工具定义每步重发且基本不变，打上 cache_control 后命中部分按缓存价计费。
+      // 所有 Anthropic 协议端点都试（官方 + 中转）；对方明确拒绝（400）就去掉缓存重试一次，并记住该端点以后不再带——
+      // 切换任何模型都自动享受缓存，又不会因为某个中转不认字段而整段不可用
+      const cacheKey = `${base}|${o.model}`;
+      const useCache = !NO_CACHE.has(cacheKey);
+      const build = (cache: boolean): Record<string, unknown> => {
+        const cc = { type: "ephemeral" };
+        const body: Record<string, unknown> = {
+          model: o.model,
+          max_tokens: o.maxTokens ?? 4096,
+          messages: toWireMessages(messages.filter(m => m.role !== "system"), cache),
+        };
+        if (system) body.system = cache ? [{ type: "text", text: system, cache_control: cc }] : system;
+        if (o.temperature !== undefined) body.temperature = o.temperature;
+        if (tools.length) {
+          body.tools = tools.map(t => ({ name: t.name, description: t.description, input_schema: toJsonSchema(t) }));
+          if (cache) (body.tools as Array<Record<string, unknown>>).at(-1)!.cache_control = cc;
+        }
+        return body;
       };
-      if (tools.length) {
-        body.tools = tools.map(t => ({ name: t.name, description: t.description, input_schema: toJsonSchema(t) }));
+      let json: any;
+      try {
+        // retries: 0——失败重试由上层 loop 的 withRetry 统一做（已有退避），适配器内再叠一层只会把整份上下文重复发好几遍
+        json = await postJson(url, headers, build(useCache), signal, 0);
+      } catch (e: any) {
+        // 带缓存的请求被拒绝（400）：去掉缓存再试一次；这次通了就记住该端点不认缓存，后面不再带
+        if (!useCache || signal.aborted || !/\b400\b/.test(String(e?.message ?? ""))) throw e;
+        try {
+          json = await postJson(url, headers, build(false), signal, 0);
+          NO_CACHE.add(cacheKey);
+        } catch {
+          throw e;
+        }
       }
-      const json = await postJson(
-        url,
-        // 官方只认 x-api-key；各家的 Anthropic 兼容地址（智谱、Kimi、MiniMax…）有的认 x-api-key，有的认 Bearer，两个都带
-        { "x-api-key": o.apiKey, "anthropic-version": "2023-06-01", ...(official ? {} : { authorization: `Bearer ${o.apiKey}` }), ...ocHeaders },
-        body,
-        signal,
-      );
       const blocks: any[] = json?.content ?? [];
       const message = assistantFromAnthropicBlocks(blocks);
       const toolCalls: ToolCall[] = blocks
@@ -67,8 +89,8 @@ export function anthropic(o: AnthropicOptions): ModelAdapter {
   };
 }
 
-/** Anthropic 要求 user/assistant 交替；连续的 tool 结果合并进同一条 user 消息 */
-function toWireMessages(msgs: Msg[]): Array<{ role: "user" | "assistant"; content: any }> {
+/** Anthropic 要求 user/assistant 交替；连续的 tool 结果合并进同一条 user 消息。cacheTail 时给最后一个块打缓存标记（官方端点才传） */
+function toWireMessages(msgs: Msg[], cacheTail = false): Array<{ role: "user" | "assistant"; content: any }> {
   const out: Array<{ role: "user" | "assistant"; content: any }> = [];
   const push = (role: "user" | "assistant", blocks: any[]) => {
     const last = out[out.length - 1];
@@ -92,6 +114,12 @@ function toWireMessages(msgs: Msg[]): Array<{ role: "user" | "assistant"; conten
     } else if (m.role === "tool") {
       push("user", [{ type: "tool_result", tool_use_id: m.toolCallId, content: m.content }]);
     }
+  }
+  // 最后一个块打缓存标记：本轮后续步骤都带着这段相同前缀，命中后只付缓存读取价（不足下限时服务端自动跳过）
+  if (cacheTail && out.length) {
+    const last = out[out.length - 1]!;
+    const block = last.content.at(-1);
+    if (block && typeof block === "object") last.content[last.content.length - 1] = { ...block, cache_control: { type: "ephemeral" } };
   }
   return out;
 }

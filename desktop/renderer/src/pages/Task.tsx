@@ -32,7 +32,7 @@ import { useAtBottom, useStickBottom } from "../lib/useStickBottom";
 import { parseGroupTag } from "../../../../src/channels/group-task";
 import { isRunning, type ChatStore, type StepRef, type Turn } from "../lib/chatStore";
 import { blockedSteps, branchNote, composeStep, flowSteps, landingStepName, visibleSteps } from "../lib/actionSteps";
-import { answerFirstExtra, approvalWaitExtra, asksQuestion, chatAnswer, hasProductEditIntent, isApprovalToApply, isPlainQuestion, isProductRevision, isPureProductReply, latestProductsFromTurns, needsAnswerFollowUp, productBody, productDisplayRound, productRevisionExtra, questionHoldExtra, resolveMentionedProduct, resolveProductRevision, stepKeyInfo, waitsForApproval } from "../lib/taskArtifacts";
+import { answerFirstExtra, approvalWaitExtra, asksQuestion, chatAnswer, hasProductEditIntent, isApprovalToApply, isPlainQuestion, isProductRevision, isPureProductReply, latestProductsFromTurns, productBody, productDisplayRound, productRevisionExtra, questionHoldExtra, resolveMentionedProduct, resolveProductRevision, stepKeyInfo, waitsForApproval } from "../lib/taskArtifacts";
 import { isAutoTurnText } from "../lib/turnRail";
 import { parseContinue } from "../../../../src/prompt/continue";
 import { verifyAdvance } from "../lib/advance";
@@ -111,9 +111,10 @@ export function preamble(t: Task, repos: Array<{ name: string; path: string; sta
         .join("\n")}`,
     );
   }
-  // 绑定了飞书需求群：给现成的群操作命令（走 M-Harness 自己的机器人），Agent 不用先摸索 --help
-  if (larkBound && t.groupId && /^oc_[\w-]+$/.test(t.groupId)) {
-    const g = t.groupId;
+  // 绑定了飞书需求群（手动绑定的 groupId 优先，没有就用项目默认群 chatId）：给现成的群操作命令（走 M-Harness 自己的机器人），Agent 不用先摸索 --help
+  const gid = t.groupId ?? t.chatId;
+  if (larkBound && gid && /^oc_[\w-]+$/.test(gid)) {
+    const g = gid;
     const L = "lark-cli --profile m-harness";
     lines.push(
       `飞书需求群（群 ID ${g}）：群主在群里 @ 机器人说的话会进这个对话，你这一轮的回复会自动发回群里，不用再手动发。只有用户明确要你「通知 / @某人 / 查群里聊了什么」时，才用下面的命令（都用 M-Harness 自己的机器人，别换 profile；直接用，不要先跑 --help）：\n- 往群里发消息：先把内容写进**系统临时目录**下的文件（Windows 如 $env:TEMP\\mh-msg.txt，不要写进仓库 / .mhtmp），再 ${L} im +messages-send --chat-id ${g} --as bot --text @$env:TEMP\\mh-msg.txt（或该文件的绝对路径），发完删掉。@人在文件里写成 <at user_id="ou_xxx">名字</at>（open_id 用下面两条命令查）。不要把带 @ 的内容直接写在命令行 --text "..." 里：命令行会吞掉标签里的双引号，群里就会显示成一串 <at user_id=ou_xxx> 的原文、也不会真的 @ 到人；发完看群里是不是真 @ 了，不对就改用文件方式重发\n- 群里最近的消息 / 群里出现过的人（发过言的 + 被 @ 过的，带姓名和 open_id）：${L} im +chat-messages-list --chat-id ${g} --as user --order desc --page-size 50 --no-reactions --format json\n- 需求工作项的测试人员（姓名 + 邮箱）：meegle url decode --url <PRD 链接> 拿 simple_name / work_item_id，再 meegle workitem get --project-key <simple_name> --work-item-id <work_item_id> --format json 看 work_item_attribute.role_members 里 name 是 QA / 测试 / 测试人员的成员\n- 查部门 / 认测试（姓名 → open_id + department）：${L} contact +search-user --queries "张三,李四" --as user（department 含「质量保障 / 测试 / QA」的就是测试人员；重名会返回多条，要核对）\n- 只有邮箱、换不出 open_id 时发卡片：{"elements":[{"tag":"div","text":{"tag":"lark_md","content":"<at email=xxx@wukongsch.com></at> …"}}]} 写进临时文件 card.json，再 ${L} im +messages-send --chat-id ${g} --as bot --msg-type interactive --content @card.json\n- ❗机器人身份没有 im:chat.members:read 权限，别用 ${L} im +chat-members-list --as bot（一定报 99991672）`,
@@ -122,7 +123,7 @@ export function preamble(t: Task, repos: Array<{ name: string; path: string; sta
   lines.push("回复里提到需求、文档、网页时，请用 Markdown 链接写成 [标题](完整网址)，界面里才能直接点开；只有标题没有网址的，请在后面补上网址。");
   return lines.join("\n");
 }
-export const sigOf = (t: Task) => JSON.stringify([t.repos, t.groupId ?? "", t.reqId ?? "", t.context.trim(), (t.docs ?? []).map(d => [d.title, d.content]), ...(t.prdUrl?.trim() ? [t.prdUrl.trim()] : []), ...(Object.keys(taskDirs(t)).length ? [taskDirs(t)] : [])]);
+export const sigOf = (t: Task) => JSON.stringify([t.repos, t.groupId ?? "", t.chatId ?? "", t.reqId ?? "", t.context.trim(), (t.docs ?? []).map(d => [d.title, d.content]), ...(t.prdUrl?.trim() ? [t.prdUrl.trim()] : []), ...(Object.keys(taskDirs(t)).length ? [taskDirs(t)] : [])]);
 
 /** 只读步骤（分析 / 方案 / CR / 上线检查）：直接用原仓读，不提前铺隔离工作区（懒建） */
 const READ_ONLY_STEPS = new Set(["analysis", "plan", "review", "release"]);
@@ -356,24 +357,43 @@ export function TaskPage({
   // 页眉流程条每步的状态：最新一轮为准——运行中黄转圈、完成绿✓、失败/中断红✕、没跑过灰序号；
   // 没在跑时，最近执行的那一步（且已完成）亮黄●表示流程走到这儿（失败那步保持红、不另亮黄）
   const stepFlowItems = useMemo<StepFlowItem[]>(() => {
+    const slots = flowSteps(parseCfg(state.configText));
     const latestById = new Map<string, (typeof rounds)[number]>();
     const countById = new Map<string, number>();
     const lastIdxById = new Map<string, number>();
+    // 在对话框输入框里打字续跑的那轮不带 step 标记（只有推进框 / 「继续」/ 重试按钮才带）：
+    // 一步失败后、下一轮带步运行之前出现的无标记轮次，算作在续这一步——它跑完/跑起来，
+    // 这步节点就不再是红的。系统补答、群记录轮、只给建议的 pendingStep 轮不算续跑。
+    const attrBySlot = new Map<number, { round: (typeof rounds)[number]; idx: number; count: number }>();
+    let attrSlot = -1;
+    let attrFailed = false;
     let runningId: string | undefined;
     let lastExecutedId: string | undefined;
     for (let i = 0; i < rounds.length; i++) {
       const r = rounds[i];
       const sid = r.user.step?.id;
-      if (!sid) continue;
-      latestById.set(sid, r);
-      countById.set(sid, (countById.get(sid) ?? 0) + 1);
-      lastIdxById.set(sid, i);
-      lastExecutedId = sid;
-      if (r.ai?.status === "running") runningId = sid;
+      if (sid) {
+        latestById.set(sid, r);
+        countById.set(sid, (countById.get(sid) ?? 0) + 1);
+        lastIdxById.set(sid, i);
+        lastExecutedId = sid;
+        if (r.ai?.status === "running") runningId = sid;
+        attrSlot = slots.findIndex(s => s.ids.includes(sid));
+        attrFailed = r.ai?.status === "error" || r.ai?.status === "aborted";
+        continue;
+      }
+      if (attrSlot < 0 || !attrFailed) continue;
+      const attrSt = r.ai?.status;
+      if (attrSt !== "done" && attrSt !== "running") continue;
+      if (r.user.auto || isAutoTurnText(r.user.text) || r.user.pendingStep || parseGroupTag(r.user.text)) continue;
+      const prev = attrBySlot.get(attrSlot);
+      attrBySlot.set(attrSlot, { round: r, idx: i, count: (prev?.count ?? 0) + 1 });
+      lastExecutedId = slots[attrSlot]!.id;
+      if (attrSt === "running") runningId = slots[attrSlot]!.id;
     }
     // 一步一槽（flowSteps）：开了替换的自定义顶位只算自己的；对应同一步的其它跑法（含老配置同名自定义）
     // 合进那一步槽位，状态/次数按槽里最后一轮合算，不在末尾另起同名步骤
-    const items: StepFlowItem[] = flowSteps(parseCfg(state.configText)).map(d => {
+    const items: StepFlowItem[] = slots.map((d, slotIdx) => {
       let latest: (typeof rounds)[number] | undefined;
       let latestIdx = -1;
       let count = 0;
@@ -385,7 +405,11 @@ export function TaskPage({
           latest = latestById.get(id);
         }
       }
-      const st = latest?.ai?.status;
+      // 输入框续跑的轮比带步的最新轮更晚且成功/运行中：节点按它算（失败不再一直红）
+      const attr = attrBySlot.get(slotIdx);
+      if (attr) count += attr.count;
+      const eff = attr && attr.idx > latestIdx ? attr.round : latest;
+      const st = eff?.ai?.status;
       const state: StepFlowItem["state"] = !latest ? "todo" : st === "running" ? "running" : st === "done" ? (runningId || !d.ids.includes(lastExecutedId ?? "") ? "done" : "current") : "failed";
       return { id: d.id, name: d.name, state, count, on: d.names.includes(activeKey), blockedReason: blocked[d.id], pickName: latest?.user.step?.name ?? d.name };
     });
@@ -401,10 +425,13 @@ export function TaskPage({
       const id = chatId === undefined ? task.groupId : chatId ?? undefined;
       const r = await api.workItemChat({ projectKey: task.projectKey, wid: task.itemId, url: task.url, title: task.title, chatId: id }).catch((e): WorkChatDTO => ({ ok: false, error: e instanceof Error ? e.message : String(e) }));
       setGrp(r);
+      // 项目默认群查到了就记在任务上（chatId）：同步给主进程的绑定认「手动 groupId 优先、没有就用默认群」——
+      // 不落任务的话，界面上「需求群」绿点亮着、主进程却一直按未绑定答，群消息也进不了任务对话框
+      if (r.ok && r.groupId && r.groupId !== task.chatId) tasks.update(task.id, { chatId: r.groupId });
       setGrpBusy(false);
       return r;
     },
-    [task.projectKey, task.itemId, task.url, task.title, task.groupId],
+    [task.projectKey, task.itemId, task.url, task.title, task.groupId, task.id, task.chatId],
   );
   useEffect(() => {
     if (task.source === "feishu" || task.groupId) void loadGroup();
@@ -662,7 +689,7 @@ export function TaskPage({
       tasks.update(task.id, { ctxSent: sigOf(task) });
       return;
     }
-    const sendNow = (input: string, ws?: string) => {
+    const sendNow = (input: string, ws?: string, wt?: Record<string, { path: string; branch?: string }>) => {
       if (running) chat.enqueue(text, onChanged, input, imgs, sendOpts.step, pst, task.sessionId, !!sendOpts.revise, !!sendOpts.rework, sendOpts.pendingStep);
       else
         void chat.send(text, onChanged, input, {
@@ -672,7 +699,8 @@ export function TaskPage({
           ...(imgs.length ? { images: imgs } : {}),
           ...(pst.length ? { pastes: pst } : {}),
         });
-      tasks.update(task.id, { ctxSent: sigOf(task) });
+      // 盖章要把刚懒建好的工作区算进去（和 preamble 用的是同一个 taskForPreamble）：否则下一轮签名突然多了工作区目录，会误判成任务说明变了、把整份说明重发一遍
+      tasks.update(task.id, { ctxSent: sigOf(taskForPreamble(task, wt)) });
     };
     // 先（可能懒建工作区、校回任务分支 / 原仓取当前分支），再拼 preamble（隔记工作区的路径/分支要在里面）再发
     void (async () => {
@@ -690,7 +718,7 @@ export function TaskPage({
       // extra：只发给 AI、不存进对话记录的附加内容（比如这一步已有的产物）
       const runInput = runExtra ? `${base ?? text}\n\n${runExtra}` : base;
       const withNote = prep.note ? `${runInput ?? text}\n\n${prep.note}` : (runInput ?? text);
-      sendNow(withNote, prep.ws);
+      sendNow(withNote, prep.ws, prep.wt);
     })();
   };
   // 联调 / 提测开始前：「先把未提交的改动提交掉」——工作区有改动时弹框确认，应用自己 commit，不靠 AI 弹卡片
@@ -802,9 +830,6 @@ export function TaskPage({
   // 运行方式在任务创建时定（isolated 默认 / 设置「新任务默认使用 worktree」关了是 in-repo），任务页不再给切换按钮
   // ───── 自动推进：用户说了「做完直接提测」这类话，Agent 用 advance_next 登记，本轮正常结束后按原话核对再自动开下一步 ─────
   const advRef = useRef<AdvanceRequestDTO | null>(null);
-  // 回复后校验只看本页打开后新完成的一轮：挂载时已有的最后一轮不补问（切回来不冷不丁追问）
-  const answerFollowUpSeenRef = useRef(rounds.at(-1)?.user.id);
-  const advanceHandledAtRef = useRef(0);
   const turnsRef = useRef(turns);
   turnsRef.current = turns;
   const [advNote, setAdvNote] = useState("");
@@ -832,35 +857,8 @@ export function TaskPage({
     }
     setAdvNote("");
     chainRef.current += 1;
-    advanceHandledAtRef.current = Date.now();
     void advance(composeStep(step, m.instruction, stepVars), { fresh: false, stepId: step.id, instruction: m.instruction });
   }, [running]);
-  // 回复后校验：产物轮有问题却没在对话里回答（只甩了产物全文）→ 自动追问一轮，只在对话里逐条补答（不改产物）。只看最新一轮、每轮只触发一次，补答本身是自由对话不会再触发。
-  useEffect(() => {
-    if (running) return;
-    const round = [...rounds].reverse().find(r => r.ai?.status === "done" && r.ai.text?.trim());
-    if (!round?.ai) return;
-    // 自动推进刚接管时让行：它的发送还没进运行状态，补答抢发会把它吞掉；推进那轮完成后再按它自己的回复判断
-    if (Date.now() - advanceHandledAtRef.current < 3000) return;
-    if (answerFollowUpSeenRef.current === round.user.id) return;
-    answerFollowUpSeenRef.current = round.user.id;
-    const supplement = round.user.question ?? (round.user.step ? "" : round.user.text);
-    const need = needsAnswerFollowUp(supplement, !!(round.user.step || round.user.revise || round.user.pendingStep), round.ai.text ?? "");
-    if (!need) return;
-    // 显示文本是给人看的说明（标「系统」，不能看着像用户自己打的）；body 是给模型的指令，分开写
-    const askText = "系统补答：上一条只同步了产物，还没回答你的问题，这条在对话里补上。";
-    const instruction = "上一条回复只同步了产物、没有在对话里逐条回答问题。请只在对话里逐条回答，不要输出完整产物正文。";
-    const body = [
-      instruction,
-      need.docRef ? "要回答的问题在用户引用/点名的文档（评审文档、PRD、需求文档）里：逐条列出每个问题/意见，写清现状、是否已改、为什么。结合上一条回复已经改好的产物回答，缺的依据顺手查证。" : "",
-      need.questions.length ? `要回答的问题：\n${need.questions.map((q, i) => `${i + 1}. ${q}`).join("\n")}` : "",
-      supplement ? `用户原话：${supplement}` : "",
-    ]
-      .filter(Boolean)
-      .join("\n\n");
-    void chat.send(askText, onChanged, body, { sid: task.sessionId, auto: true });
-    tasks.update(task.id, { ctxSent: sigOf(task) });
-  }, [rounds, running]);
   /** 失败 / 超时 / 中断后「继续」：沿用刚才的问题（同一步骤），并把上次已经读过、搜过、做过的事带上，新开的 Agent 接着做 */
   const lastRound = rounds.at(-1);
   const retry = (r: (typeof rounds)[number]) => {
@@ -1012,7 +1010,7 @@ export function TaskPage({
                     </div>
                   )}
                   {/* 自由对话（无 step）：事件流若仍没有主文，用落盘 text 兜底。追问同步产物走 brief，正文在左侧，这里不重复贴。
-                      先确认/带问句拦下的轮（记了 pendingStep）若模型照样吐纯产物全文，也不整段贴进对话（由自动补答在对话里补答） */}
+                      先确认/带问句拦下的轮（记了 pendingStep）若模型照样吐纯产物全文，也不整段贴进对话（回答应在同一条回复开头先答，见 answerFirstExtra） */}
                   {!r.user.step && st === "done" && r.ai.text?.trim() && !flowHasSay(r.ai.events) && !(r.user.pendingStep && isPureProductReply(r.ai.text)) && (
                     <div className="ft-say" data-testid="flow-say-fallback">
                       <Markdown text={tidyReply(r.ai.text)} />

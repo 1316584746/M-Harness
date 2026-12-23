@@ -30,7 +30,7 @@ if (a[0] === "subtask") {
     const cur = st[g("task-id")] || {};
     if (g("action") === "confirm") cur.is_finished = true;
     if (g("action") === "rollback") cur.is_finished = false;
-    if (g("action") === "update") { const s = JSON.parse(g("schedule")); if (s.estimate_start_date) { cur.estimate_start_date = String(s.estimate_start_date); cur.estimate_end_date = String(s.estimate_end_date); } if (s.points !== undefined) cur.points = s.points; }
+    if (g("action") === "update") { const s = g("schedule") ? JSON.parse(g("schedule")) : {}; if (s.estimate_start_date) { cur.estimate_start_date = String(s.estimate_start_date); cur.estimate_end_date = String(s.estimate_end_date); } if (s.points !== undefined) cur.points = s.points; const fl = g("fields") ? JSON.parse(g("fields")) : []; for (const f of fl) if (f.field_key === "name") cur.sub_task_name = f.field_value; }
     st[g("task-id")] = cur;
     fs.writeFileSync(f, JSON.stringify(st));
   }
@@ -89,6 +89,34 @@ describe("updateFeishuSubtask 写飞书项目", () => {
     expect(r).toMatchObject({ ok: true, child: { days: 3 } });
     const sch = JSON.parse(calls().find(c => c[0] === "subtask")!.find(x => x.startsWith("--schedule="))!.slice(11));
     expect(sch).toEqual({ points: 3 });
+  });
+
+  it("只改名称：用 --fields 写 name（两边 trim），读回来对得上，不带排期", async () => {
+    set("ok");
+    reset();
+    const r = await updateFeishuSubtask(cfg(), { ...req, name: "  后端开发  " });
+    expect(r).toMatchObject({ ok: true, child: { title: "后端开发" } });
+    const w = calls().find(c => c[0] === "subtask")!;
+    const fl = JSON.parse(w.find(x => x.startsWith("--fields="))!.slice(9));
+    expect(fl).toEqual([{ field_key: "name", field_value: "后端开发" }]);
+    expect(w.some(x => x.startsWith("--schedule="))).toBe(false);
+  });
+
+  it("名称为空或太长：不执行任何命令", async () => {
+    set("ok");
+    reset();
+    expect((await updateFeishuSubtask(cfg(), { ...req, name: "   " })).error).toContain("不能为空");
+    expect((await updateFeishuSubtask(cfg(), { ...req, name: "x".repeat(201) })).error).toContain("太长");
+    expect(calls()).toEqual([]);
+  });
+
+  it("命令说成功但名称没变：读回来对不上就报错，并给出真实名称", async () => {
+    set("ignore");
+    reset();
+    const r = await updateFeishuSubtask(cfg(), { ...req, name: "新名字" });
+    expect(r.ok).toBe(false);
+    expect(r.error).toContain("飞书没有接受这次名称修改");
+    expect(r.child?.title).toBe("后端");
   });
 
   it("命令失败：原样告诉用户原因，不假装成功", async () => {

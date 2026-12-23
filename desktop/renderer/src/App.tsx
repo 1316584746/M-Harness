@@ -98,17 +98,21 @@ function Shell({ state, refresh }: { state: AppState; refresh: () => void }) {
       .filter(t => !t.done)
       .map(t => {
         // 任务里已经做出来的产物（业务分析、方案设计……）也交给群里的 AI：群成员问需求时据此回答，不用再从头猜
-        const turns = taskChat.sessions.find(s => s.id === t.sessionId)?.turns ?? [];
+        const sess = taskChat.sessions.find(s => s.id === t.sessionId);
+        const turns = sess?.turns ?? [];
         const artifacts = artifactBlock(turns);
         return {
-          // 没关联需求群的任务 groupId 为空：不参与「群 → 任务」的绑定，只用于飞书里发 /任务 时列出来供选
-          groupId: t.groupId ?? "",
+          // 生效群 = 手动绑定的 groupId 优先，没有就用项目默认群 chatId（查需求群时记下的）；
+          // 两者都没有才为空：不参与「群 → 任务」绑定，只用于飞书里发 /任务 时列出来供选
+          groupId: t.groupId ?? t.chatId ?? "",
           updated: t.updated,
           taskId: t.id,
           title: t.title,
           briefing: [preamble(t, t.repos.filter(n => repoCfg[n]?.path).map(n => ({ name: n, path: t.worktrees?.[n]?.path ?? String(repoCfg[n].path) })), state.larkBound), artifacts].filter(Boolean).join("\n\n"),
           repos: t.repos.filter(n => repoCfg[n]?.path),
           reply: t.groupReply ?? "global",
+          ...(sess?.provider ? { provider: sess.provider } : {}),
+          ...(sess?.model ? { model: sess.model } : {}),
         };
       });
     // AI 输出时对话每个事件都会变，但产物只在一轮做完才变：内容没变就不再同步给主进程
@@ -179,7 +183,7 @@ function Shell({ state, refresh }: { state: AppState; refresh: () => void }) {
       if (!rev && approvalPending) rev = products.find(p => p.name === approvalPending.name) ?? { id: approvalPending.id, name: approvalPending.name, text: "" };
       const holdPending = !rev && (waitsForApproval(m.text) || (asksQuestion(m.text) && !!mentionedProd)) && mentionedProd ? { id: mentionedProd.id, name: mentionedProd.name } : undefined;
       const revExtra = rev ? productRevisionExtra(rev.name, rev.text) : "";
-      const hint = `（这条消息来自飞书（需求群，或你和机器人的单聊里选定了这个任务）：你的回复会原样发回群里，不要向用户提问等待；写文件 / 执行命令会先在群里问发这条消息的人确认。${m.guest ? `（发消息的是群成员「${m.from || "群成员"}」，不是机器人的主人；主人已允许群成员指挥你改动，只做和这个需求有关的事。）` : ""}${rev ? `\n这一轮要更新任务页左边的「${rev.name}」产物：最后一条回复必须是完整正文，会覆盖原来的产物栏（不要只回「已改好」）。` : ""}\n${GROUP_ANSWER_GUIDE}）`;
+      const hint = `（这条消息来自飞书（需求群，或你和机器人的单聊里选定了这个任务）：你的回复会原样发回群里，不要向用户提问等待；写文件 / 执行命令会先在群里问发这条消息的人确认。${m.fromBot ? `（这条是另一个机器人「${m.from || "别的机器人"}」@ 进来的交接消息：按交接内容处理并回复到群里；需要写文件 / 执行命令时先在群里确认，不要擅自扩大范围。）` : m.guest ? `（发消息的是群成员「${m.from || "群成员"}」，不是机器人的主人；主人已允许群成员指挥你改动，只做和这个需求有关的事。）` : ""}${rev ? `\n这一轮要更新任务页左边的「${rev.name}」产物：最后一条回复必须是完整正文，会覆盖原来的产物栏（不要只回「已改好」）。` : ""}\n${GROUP_ANSWER_GUIDE}）`;
       const runInput = [need ? preamble(t, repos, live.current.lark) : "", m.context, m.text, hint, revExtra].filter(Boolean).join("\n\n");
       void live.current.send(`${groupTag(m.from, !!m.guest)} ${m.text}`, undefined, runInput, {
         sid: s.id,

@@ -1,7 +1,7 @@
 import type { TodoChildDTO, TodoItemDTO } from "./api";
 
 /** 子任务在飞书项目里改过之后，界面和本地缓存里要跟着变的字段 */
-export type ChildChange = Partial<Pick<TodoChildDTO, "done" | "start" | "end" | "days">>;
+export type ChildChange = Partial<Pick<TodoChildDTO, "done" | "start" | "end" | "days" | "title">>;
 
 /**
  * 把一个子任务的改动套到待办列表上：只换这一个子任务，需求的起止日期按所有带日期的子项重新算

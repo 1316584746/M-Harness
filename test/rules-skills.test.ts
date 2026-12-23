@@ -4,7 +4,7 @@ import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { parseConfig } from "../src/config";
 import { buildRulesSection, loadProjectRules } from "../src/prompt/rules";
-import { readSkillBody, scanSkills, skillsPrompt, skillTool } from "../src/prompt/skills";
+import { readSkillBody, scanSkills, skillsPrompt, skillTool, type Skill } from "../src/prompt/skills";
 
 let dir: string;
 const w = (rel: string, text: string) => {
@@ -42,6 +42,13 @@ describe("规则", () => {
     w("AGENTS.md", "x");
     expect(buildRulesSection(parseConfig({ rules: { useProjectFiles: false } }).rules, dir)).toBe("");
   });
+
+  it("规则总量封顶：拼出来的系统提示不超过上限，截断处有说明", () => {
+    const cfg = parseConfig({ rules: { items: [{ id: "1", content: "x".repeat(30000) }] } }).rules;
+    const text = buildRulesSection(cfg, dir);
+    expect(text.length).toBeLessThan(25000);
+    expect(text).toContain("已截断");
+  });
 });
 
 describe("技能", () => {
@@ -66,5 +73,13 @@ describe("技能", () => {
     expect(out).toContain("先看改动范围");
     expect(out).toContain("checklist.md");
     expect(await tool.run({ name: "nope" }, { signal: new AbortController().signal, root: dir })).toContain("没有名为 nope");
+  });
+
+  it("技能清单总量封顶：超限时只列前面的并提示用 find_resources 看全部", () => {
+    const many: Skill[] = Array.from({ length: 40 }, (_, i) => ({ name: `s${i}`, description: "x".repeat(300), dir: "", file: "", source: "user" }));
+    const text = skillsPrompt(many);
+    expect(text.length).toBeLessThan(7000);
+    expect(text).toContain("未列出");
+    expect(text).toContain("find_resources");
   });
 });

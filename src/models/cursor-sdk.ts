@@ -11,6 +11,8 @@ export interface CursorSdkOptions {
   apiKey: string;
   /** 会话存档文件（任务 → Agent id）。不给就取环境变量 HARNESS_SESSIONS_FILE；都没有则只在本次运行内记住 */
   sessionFile?: string;
+  /** 同一个会话最多连用多少轮用户消息，超过自动新开一个（防服务端上下文随任务无限膨胀）；0 = 不轮换；不填默认 20 */
+  sessionMaxRuns?: number;
   /** Cursor 模型 id，如 composer-2.5 */
   model?: string;
   /** 思考强度：越低想得越少、回得越快（模型支持才生效；不填用模型自己的默认档，通常是 high） */
@@ -89,12 +91,14 @@ async function resolvePick(mod: any, o: CursorSdkOptions, id: string): Promise<M
  * 大任务让主 Agent 拆开，交给只读的调研子代理并行去查，自己只汇总、写产物。
  * 子代理各自有独立上下文，查完只回精简结论，主 Agent 的上下文不会被几十个文件撑爆，也不会一个人串行跑到超时。
  */
-/** 会话 → Cursor Agent id：内存里一份，另外落盘一份（有 sessionFile 时），软件重启后也能 resume 接回同一个 Agent */
-const SESSIONS = new Map<string, string>();
+/** 会话 → Cursor Agent id + 已连用轮数：内存里一份，另外落盘一份（有 sessionFile 时），软件重启后也能 resume 接回同一个 Agent */
+const SESSIONS = new Map<string, { id: string; n: number }>();
 /** 落盘的会话超过这么久没用就不再接回（Cursor 那边的存档也会过期） */
 const SESSION_TTL_MS = 7 * 24 * 3600 * 1000;
+/** 默认每个会话最多连用多少轮：超了就新开，避免服务端上下文随任务无限膨胀、每轮发送成本一直涨 */
+const DEFAULT_SESSION_MAX_RUNS = 20;
 
-type Stored = Record<string, { id: string; at: number }>;
+type Stored = Record<string, { id: string; at: number; n?: number }>;
 
 function readStore(file: string): Stored {
   try {
@@ -116,21 +120,27 @@ function writeStore(file: string, s: Stored): void {
   }
 }
 
-/** 取会话对应的 Agent id：先看内存，再看落盘的（过期的忽略） */
-export function sessionGet(key: string, file?: string): string | undefined {
+/** 取会话信息：先看内存，再看落盘的（过期的忽略）；n = 这个 Agent 已连用的轮数（新开为 0，每续接一轮 +1） */
+export function sessionInfo(key: string, file?: string): { id: string; n: number } | undefined {
   const m = SESSIONS.get(key);
   if (m) return m;
   const e = file ? readStore(file)[key] : undefined;
-  return e && typeof e.id === "string" && Date.now() - e.at < SESSION_TTL_MS ? e.id : undefined;
+  return e && typeof e.id === "string" && Date.now() - e.at < SESSION_TTL_MS ? { id: e.id, n: e.n ?? 0 } : undefined;
+}
+
+export function sessionGet(key: string, file?: string): string | undefined {
+  return sessionInfo(key, file)?.id;
 }
 
 export function sessionSet(key: string, id: string, file?: string): void {
-  SESSIONS.set(key, id);
+  const prev = SESSIONS.get(key) ?? (file ? readStore(file)[key] : undefined);
+  const n = prev && prev.id === id ? (prev.n ?? 0) + 1 : 0;
+  SESSIONS.set(key, { id, n });
   if (!file) return;
   const s = readStore(file);
   const now = Date.now();
   for (const k of Object.keys(s)) if (now - (s[k]?.at ?? 0) >= SESSION_TTL_MS) delete s[k]; // 顺手清掉过期的
-  s[key] = { id, at: now };
+  s[key] = { id, at: now, n };
   writeStore(file, s);
 }
 
@@ -221,7 +231,14 @@ export function cursorSdk(o: CursorSdkOptions): AgentBackend {
       const keyId = sessionKey ? `${sessionKey}|${o.model ?? ""}|${cwd}` : undefined;
       const file = o.sessionFile ?? (process.env["HARNESS_SESSIONS_FILE"] || undefined);
       if (keyId && freshSession) sessionDel(keyId, file);
-      const known = keyId ? sessionGet(keyId, file) : undefined;
+      const sess = keyId ? sessionInfo(keyId, file) : undefined;
+      const maxRuns = o.sessionMaxRuns ?? DEFAULT_SESSION_MAX_RUNS;
+      const known = sess && (maxRuns <= 0 || sess.n < maxRuns) ? sess.id : undefined;
+      if (sess && !known) {
+        // 续接太多次：服务端上下文随每轮变长，不新开则每轮发送成本一直涨；丢掉旧会话、新开一个（完整提示词照常发送，任务交接不丢）
+        onProgress?.(`这个 Cursor 会话已连用 ${sess.n} 轮，自动新开会话以控制上下文…`, "status");
+        sessionDel(keyId!, file);
+      }
       let agent: any;
       let resumed = false;
       if (known) {

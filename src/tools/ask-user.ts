@@ -10,7 +10,8 @@ import type { AskQuestion, Asker, Tool } from "../core/types";
 export const ASK_USER_DESCRIPTION =
   "向操作人提问并等他回答。不确定的时候就用：需求有多种理解、多种做法各有取舍、业务口径或数据怎么处理需求没写清、用户要求先确认再写入、缺关键信息、要确认影响范围、做错了不好撤销；自己看代码 / 文档 / 日志能查到的、事后好改的小细节不要问（自己按合理默认做完，不用在回复里列假设）。" +
   "一次把要问的问题都放进 questions（最多 6 个）；每个问题尽量给 2~5 个互斥的选项（把你推荐的放第一个），操作人也可以自己写回答。" +
-  "返回操作人的回答；他选择跳过时返回 answered=false，这时直接按合理默认做完，不要在回复里列假设清单。";
+  "返回操作人的回答；他选择跳过时返回 answered=false，这时直接按合理默认做完，不要在回复里列假设清单。" +
+  "用户已经明确交代要改、要处理的事不要用本工具再问一遍确认（已经拍板，直接做完）；本工具留给关键改动和多方案取舍。";
 
 type RawQuestion = { question: string; options?: string[]; multiple?: boolean; allow_text?: boolean };
 

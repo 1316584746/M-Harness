@@ -5,6 +5,7 @@ import { PausableDeadline } from "./core/deadline";
 import { Guardrails, approveAll, denyAll, type Approver } from "./core/guardrails";
 import { run } from "./core/loop";
 import { createJsonlTrace, fanout, newRunId } from "./core/trace";
+import { contextWindowFor } from "./models/context-windows";
 import { providerCaps, type Asker, type Emit, type HostTool, type Msg, type RunResult, type Tool } from "./core/types";
 import { askUserTool } from "./tools/ask-user";
 import { toHostTools } from "./tools/host-tools";
@@ -168,7 +169,7 @@ export class Runtime {
 
   /**
    * 群里访客该用哪个模型。外部 Agent（Cursor / CLI）用它自己的文件和终端工具，不受本软件「只读」护栏约束，
-   * 所以访客只能用「模型」类 provider（工具走本软件护栏）：首选的是就用它，否则退到第一个可用的模型类 provider；一个都没有返回 undefined。
+   * 所以访客只能用「模型」类 provider（工具走本软件护栏）：首选的是就用它，否则依次退到全局默认（若是模型类）、第一个可用的模型类 provider；都没有返回 undefined。
    */
   guestProvider(preferred: string): string | undefined {
     // 只能由软件驱动的（driven）供给方：工具全走本软件护栏，外部 Agent 用不了这条约束
@@ -180,6 +181,9 @@ export class Runtime {
       }
     };
     if (isModel(preferred)) return preferred;
+    // 首选不可用（外部 Agent）时先退到全局默认里的模型类，实在没有才用第一个可用的模型类
+    const def = this.config.defaultProvider;
+    if (def && def !== preferred && isModel(def)) return def;
     return this.registry.names().find(isModel);
   }
 
@@ -239,7 +243,9 @@ export class Runtime {
 
     // 工具定义每一步都要重发（不经过上下文裁剪）：MCP / 插件按整组受 token 预算封顶。
     // 实测工具定义能到 3 万 token 以上（长文本把十几个插件全触发 + 每个插件几十个工具），首步就要 40~60 秒。
-    const contextTokens = this.config.limits.contextTokens;
+    // 每模型上下文预算：窗口已知就按窗口的 8 折（留输出和工具结果余量，上限 60 万），认不出来的用配置值（默认 48000）
+    const modelWin = contextWindowFor(req.model ?? this.registry.modelOf(providerName) ?? providerName);
+    const contextTokens = modelWin ? Math.max(4000, Math.min(Math.floor(modelWin * 0.8), 600_000)) : this.config.limits.contextTokens;
     // 工具定义总量封顶：随预算放大，但不超 14k token（再多就会被模型白白阅读、还挤掉消息）
     const toolSchemaBudget = Math.max(3000, Math.min(14000, Math.floor(contextTokens * 0.35)));
     const capMcp = capToolGroups(mcpScope?.keep ?? [], toolSchemaBudget);

@@ -18,6 +18,9 @@ export interface TaskGroupBinding {
   repos: string[];
   /** 群里 AI 的回复方式：global = 跟随全局设置 */
   reply?: "global" | "stream" | "whole";
+  /** 任务里选的 provider / 模型：群里回答与任务页用同一个模型（任务接不了时在通道层兜底答也用它） */
+  provider?: string;
+  model?: string;
 }
 
 export interface GroupResolver {

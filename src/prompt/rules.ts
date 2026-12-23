@@ -62,6 +62,9 @@ export function loadProjectRules(root: string): RuleFile[] {
   return out;
 }
 
+/** 规则部分总量上限：单文件已封顶 20k 字，但文件多了叠加起来会撑爆每一步的 system（每步都要重发） */
+const MAX_TOTAL_CHARS = 24_000;
+
 /** 拼出追加到 system prompt 里的「规则」部分；没有任何规则时返回空串 */
 export function buildRulesSection(cfg: HarnessConfig["rules"], root: string): string {
   const parts: string[] = [];
@@ -78,5 +81,6 @@ export function buildRulesSection(cfg: HarnessConfig["rules"], root: string): st
       parts.push("## 可选项目规则（与当前任务相关时，用 read_file 读取后遵守）\n" + optional.map(f => `- ${f.file}${f.description ? `：${f.description}` : ""}`).join("\n"));
     }
   }
-  return parts.join("\n\n");
+  const joined = parts.join("\n\n");
+  return joined.length > MAX_TOTAL_CHARS ? joined.slice(0, MAX_TOTAL_CHARS) + "\n…（规则过长已截断，只带了前面一部分；细节用 read_file 按路径读）" : joined;
 }

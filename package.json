@@ -1,6 +1,6 @@
 {
   "name": "m-harness",
-  "version": "0.2.78",
+  "version": "0.2.79",
   "private": true,
   "type": "module",
   "description": "多模型、可接入办公 OA 的 Agent Harness（引擎 + CLI + 桌面端 + 飞书/钉钉通道）",
@@ -35,10 +35,12 @@
     "@modelcontextprotocol/sdk": "^1.32.2",
     "@statsig/js-client": "3.31.0",
     "electron-updater": "^6.8.11",
+    "jpeg-js": "^0.4.4",
     "lunar-javascript": "^1.7.8",
     "mysql2": "^3.24.6",
     "pg": "^8.23.1",
     "pg-cursor": "^2.22.1",
+    "pngjs": "^7.0.0",
     "yaml": "^2.9.1",
     "zod": "^4.6.7"
   },
@@ -89,6 +91,10 @@
       {
         "from": "build/cli",
         "to": "cli"
+      },
+      {
+        "from": "build/icon.png",
+        "to": "icon.png"
       }
     ],
     "win": {

@@ -65,7 +65,8 @@ export function progressCard(text: string, done = false, failed = false, meta: C
   }
 
   // 做完 / 失败：开头 @ 提问人（卡片是「改」出来的，编辑不会推送；默认也不再另发提醒，想要手机提醒就在配置里写 doneNotice: true）
-  const at = finished && meta.at && /^ou_[A-Za-z0-9]+$/.test(meta.at) ? `<at id=${meta.at}></at> ` : "";
+  const atIds = [...(meta.ats ?? []), ...(meta.at ? [meta.at] : [])].filter((v, i, a) => /^(ou|cli)_[A-Za-z0-9]+$/.test(v) && a.indexOf(v) === i);
+  const at = finished && atIds.length ? atIds.map(v => `<at id=${v}></at>`).join(" ") + " " : "";
   elements.push(md(at + (clip(text) || "…")));
 
   // 没做完（失败 / 中断 / 步数用完）：给一个「重试 / 继续」按钮，不用再打字重发

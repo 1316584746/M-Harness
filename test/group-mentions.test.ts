@@ -1,0 +1,111 @@
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { describe, expect, it } from "vitest";
+import { MentionBook, convertMentions, extractAtIds } from "../src/channels/group-mentions";
+
+const cand = [
+  { name: "娄丽丝梦游仙境", id: "cli_lily" },
+  { name: "梅国标（Kevin）", id: "ou_kevin" },
+  { name: "王建", id: "ou_wang" },
+  { name: "张三", id: "ou_zhang" },
+  { name: "李四", id: "ou_li" },
+];
+
+describe("convertMentions：正文里手打的 @名字 转真 @", () => {
+  it("纯文字 @名字 转成 text 样式标签并给出目标 id", () => {
+    const r = convertMentions("同时将结果告知@娄丽丝梦游仙境，按王建清单处理", cand, "text");
+    expect(r.text).toBe('同时将结果告知<at user_id="cli_lily">娄丽丝梦游仙境</at>，按王建清单处理');
+    expect(r.targets).toEqual(["cli_lily"]);
+  });
+
+  it("card 样式用 <at id=...>（和卡片 meta.at 的写法一致）", () => {
+    const r = convertMentions("@娄丽丝梦游仙境 处理完了", cand, "card");
+    expect(r.text).toBe("<at id=cli_lily></at> 处理完了");
+    expect(r.targets).toEqual(["cli_lily"]);
+  });
+
+  it("已有的 @ 标签不动，只转手打的那个", () => {
+    const r = convertMentions('<at user_id="ou_zhang">张三</at> 和 @李四 都看下', cand, "text");
+    expect(r.text).toBe('<at user_id="ou_zhang">张三</at> 和 <at user_id="ou_li">李四</at> 都看下');
+    expect(r.targets).toEqual(["ou_li"]);
+  });
+
+  it("代码块/行内代码里的 @名字 不转", () => {
+    const r = convertMentions("命令是 `@张三`，真正要 @ 的是@李四", cand, "text");
+    expect(r.text).toContain("`@张三`");
+    expect(r.text).toContain('<at user_id="ou_li">李四</at>');
+  });
+
+  it("名字只对上一半不转：@王建国 不误匹配成 @王建，但真写的 @王建 照转", () => {
+    const r = convertMentions("@王建国 负责，@王建 评审", cand, "text");
+    expect(r.text).toBe('@王建国 负责，<at user_id="ou_wang">王建</at> 评审');
+    expect(r.targets).toEqual(["ou_wang"]);
+  });
+
+  it("邮箱一样的不转、查不到名字的不转、重复 @ 只登记一次", () => {
+    expect(convertMentions("发到 abc@张三.com", cand, "text").text).toBe("发到 abc@张三.com");
+    expect(convertMentions("@不存在的人 在吗", cand, "text").targets).toEqual([]);
+    const r = convertMentions("@张三 @张三 都来", cand, "text");
+    expect(r.targets).toEqual(["ou_zhang"]);
+    expect(r.text).toBe('<at user_id="ou_zhang">张三</at> <at user_id="ou_zhang">张三</at> 都来');
+  });
+});
+
+describe("extractAtIds：从带标签文本里摘 id", () => {
+  it("两种样式都认、去重", () => {
+    expect(extractAtIds('<at user_id="ou_a"></at> x <at id=cli_b></at> <at user_id="ou_a">甲</at>')).toEqual(["ou_a", "cli_b"]);
+  });
+});
+
+describe("MentionBook：名册", () => {
+  it("学过的名字能查到，同名多人查不到（防 @ 错）、候选里排除同名和自己", () => {
+    const b = new MentionBook();
+    b.learn("oc_1", "ou_a", "张三");
+    b.learn("oc_1", "ou_b", "李四");
+    expect(b.lookup("oc_1", "张三")).toBe("ou_a");
+    expect(b.candidates("oc_1", "ou_a")).toEqual([{ name: "李四", id: "ou_b" }]);
+    b.learn("oc_1", "ou_c", "张三");
+    expect(b.lookup("oc_1", "张三")).toBeUndefined();
+    expect(b.candidates("oc_1")).toEqual([{ name: "李四", id: "ou_b" }]);
+    expect(b.lookup("oc_2", "李四")).toBeUndefined();
+  });
+
+  it("落盘后重启还认得", () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "mentions-"));
+    const file = path.join(dir, "group-mentions.json");
+    const a = new MentionBook(file);
+    a.learn("oc_1", "cli_lily", "娄丽丝梦游仙境");
+    a.registerExpect({ chatId: "oc_1", targetId: "cli_lily", targetName: "娄丽丝梦游仙境", fromId: "ou_kevin", task: "按清单处理" });
+    const b = new MentionBook(file);
+    expect(b.lookup("oc_1", "娄丽丝梦游仙境")).toBe("cli_lily");
+    expect(b.takeExpect("oc_1", "cli_lily")?.fromId).toBe("ou_kevin");
+    fs.rmSync(dir, { recursive: true, force: true });
+  });
+});
+
+describe("MentionBook：等结果登记", () => {
+  it("命中即消费（第二次拿不到），别的群/别人不命中", () => {
+    const b = new MentionBook();
+    b.registerExpect({ chatId: "oc_1", targetId: "cli_lily", targetName: "娄丽丝梦游仙境", task: "办掉它" });
+    expect(b.takeExpect("oc_1", "cli_other")).toBeUndefined();
+    expect(b.takeExpect("oc_2", "cli_lily")).toBeUndefined();
+    expect(b.takeExpect("oc_1", "cli_lily")?.task).toBe("办掉它");
+    expect(b.takeExpect("oc_1", "cli_lily")).toBeUndefined();
+  });
+
+  it("过期不命中", () => {
+    let now = 1000;
+    const b = new MentionBook(undefined, () => now);
+    b.registerExpect({ chatId: "oc_1", targetId: "cli_lily", targetName: "娄丽丝梦游仙境", task: "过期的" }, 100);
+    now = 2000;
+    expect(b.takeExpect("oc_1", "cli_lily")).toBeUndefined();
+  });
+
+  it("同群同目标重复登记只留最新", () => {
+    const b = new MentionBook();
+    b.registerExpect({ chatId: "oc_1", targetId: "cli_lily", targetName: "娄丽丝梦游仙境", task: "旧的" });
+    b.registerExpect({ chatId: "oc_1", targetId: "cli_lily", targetName: "娄丽丝梦游仙境", task: "新的" });
+    expect(b.takeExpect("oc_1", "cli_lily")?.task).toBe("新的");
+  });
+});
