@@ -11,6 +11,12 @@ describe("外部 Agent 的 MCP 工具", () => {
     expect(mentionsServer("随便聊聊", "wk-create-data-mcp")).toBe(false);
   });
 
+  it("查库类说法也算点名数据库服务：数据清洗 / 备份 / 表结构 → dbx（封顶时先保它）", () => {
+    expect(mentionsServer("数据清洗的逻辑是什么，这两张表先备份一下", "dbx")).toBe(true);
+    expect(mentionsServer("看下 crm_track_ext 的表结构和行数", "dbx")).toBe(true);
+    expect(mentionsServer("今天天气不错", "dbx")).toBe(false);
+  });
+
   it("中文叫法也算点名：飞书 / 云文档 → feishu-mcp，造数 → wk-create-data-mcp", () => {
     expect(mentionsServer("帮我看下这个飞书文档", "feishu-mcp")).toBe(true);
     expect(mentionsServer("把结论写进云文档", "feishu-mcp")).toBe(true);

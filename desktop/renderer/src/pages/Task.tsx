@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
-import type { AdvanceRequestDTO, AppState, McpServerDTO, RepoInfo, RepoSyncDTO, StartBranchDTO, WorkChatDTO, WorktreeDTO } from "../../../shared/api";
+import type { AdvanceRequestDTO, AppState, GroupInboundDTO, McpServerDTO, RepoInfo, RepoSyncDTO, StartBranchDTO, WorkChatDTO, WorktreeDTO } from "../../../shared/api";
 import { md, startOfDay } from "../../../shared/schedule";
 import { api } from "../api";
 import { BranchPicker } from "../components/BranchPicker";
@@ -155,6 +155,7 @@ export function TaskPage({
   tasks,
   onBack,
   onChanged,
+  groupWaiting = [],
 }: {
   state: AppState;
   task: Task;
@@ -163,6 +164,8 @@ export function TaskPage({
   tasks: TaskStore;
   onBack: () => void;
   onChanged: () => void;
+  /** 群里来的消息、这个任务还忙着没来得及处理的那几条（App 的群消息队列；只展示不能改，开始处理后自动消失） */
+  groupWaiting?: GroupInboundDTO[];
 }) {
   const session = chat.sessions.find(s => s.id === task.sessionId) ?? null;
   const turns = session?.turns ?? [];
@@ -1414,6 +1417,19 @@ export function TaskPage({
           <div className="flow-composer">
             {info?.problem && <div className="inline-warn">{info.problem}</div>}
             {advNote && <div className="inline-warn" data-testid="adv-note">{advNote}</div>}
+            {groupWaiting.length > 0 && (
+              <div className="queued-list" data-testid="group-queued-list">
+                {groupWaiting.map(m => (
+                  <div className="queued-item" key={m.reqId} data-testid="group-queued-item">
+                    <span className="queued-tag">群消息排队中</span>
+                    <span className="queued-text" title={m.text}>
+                      {m.text}
+                    </span>
+                    {!!m.images?.length && <span className="queued-tag">{m.images.length} 张图</span>}
+                  </div>
+                ))}
+              </div>
+            )}
             <QueuedList items={chat.queued} onCancel={chat.dequeue} onEdit={chat.editQueued} />
             <div className="composer" data-testid="task-composer">
               <div className="composer-grip" data-testid="task-input-grip" title="拖动调整输入框高度" onMouseDown={startInputResize} />

@@ -82,6 +82,31 @@ describe("MentionBook：名册", () => {
     expect(b.takeExpect("oc_1", "cli_lily")?.fromId).toBe("ou_kevin");
     fs.rmSync(dir, { recursive: true, force: true });
   });
+
+  it("同一个机器人两种 id 形式（cli_ / ou_）不算同名多人，该转照转", () => {
+    const b = new MentionBook();
+    b.learn("oc_1", "cli_bot", "江耳的Flowship");
+    b.learn("oc_1", "ou_bot", "江耳的Flowship");
+    expect(b.lookup("oc_1", "江耳的Flowship")).toBe("cli_bot");
+    expect(b.candidates("oc_1")).toEqual([{ name: "江耳的Flowship", id: "cli_bot" }]);
+    const b2 = new MentionBook();
+    b2.learn("oc_1", "ou_bot", "江耳的Flowship");
+    b2.learn("oc_1", "cli_bot", "江耳的Flowship");
+    expect(b2.lookup("oc_1", "江耳的Flowship")).toBe("ou_bot");
+    expect(b2.candidates("oc_1")).toEqual([{ name: "江耳的Flowship", id: "ou_bot" }]);
+  });
+
+  it("同名被判过冲突（同种 id 两个不同值）的，落盘重启后还跳过转换", () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "mentions-"));
+    const file = path.join(dir, "group-mentions.json");
+    const a = new MentionBook(file);
+    a.learn("oc_1", "ou_a", "张三");
+    a.learn("oc_1", "ou_c", "张三");
+    const b = new MentionBook(file);
+    expect(b.lookup("oc_1", "张三")).toBeUndefined();
+    expect(b.candidates("oc_1")).toEqual([]);
+    fs.rmSync(dir, { recursive: true, force: true });
+  });
 });
 
 describe("MentionBook：等结果登记", () => {
@@ -107,5 +132,14 @@ describe("MentionBook：等结果登记", () => {
     b.registerExpect({ chatId: "oc_1", targetId: "cli_lily", targetName: "娄丽丝梦游仙境", task: "旧的" });
     b.registerExpect({ chatId: "oc_1", targetId: "cli_lily", targetName: "娄丽丝梦游仙境", task: "新的" });
     expect(b.takeExpect("oc_1", "cli_lily")?.task).toBe("新的");
+  });
+
+  it("登记时存的 id 和对方回话的 id 形式不同（cli_ / ou_）也能按名字命中", () => {
+    const b = new MentionBook();
+    b.learn("oc_1", "cli_bot", "江耳的Flowship");
+    b.registerExpect({ chatId: "oc_1", targetId: "cli_bot", targetName: "江耳的Flowship", task: "复测" });
+    b.learn("oc_1", "ou_bot", "江耳的Flowship");
+    expect(b.takeExpect("oc_1", "ou_bot")?.task).toBe("复测");
+    expect(b.takeExpect("oc_1", "ou_bot")).toBeUndefined();
   });
 });

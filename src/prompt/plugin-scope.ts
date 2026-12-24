@@ -20,7 +20,7 @@ const TRIGGERS: Array<[RegExp, string]> = [
   [/modsearch/i, "模块|module|依赖|调用关系|哪个服务|哪个仓|入口"],
   [/context-?insight/i, "上下文|token|context|洞察"],
   [/todo/i, "待办|todo|任务清单|提醒"],
-  [/mysql|postgres|database|(^|_)sql(_|$)/i, "数据库|sql|表结构|查询|mysql|postgres|select |建表|索引|慢查询|数据量"],
+  [/mysql|postgres|database|(^|_)sql(_|$)/i, "数据库|sql|表结构|查询|mysql|postgres|select |建表|索引|慢查询|数据量|数据清洗|清洗|备份|导出|行数|样本"],
 ];
 
 /** 插件段名里没有区分度的词，不拿来当触发词 */

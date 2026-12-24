@@ -2036,6 +2036,12 @@ export class Backend {
     });
   }
 
+  /** 还没回答的提问清单：界面重挂载（切页回来 / 重启）时补拉，卡片不能因为界面重订阅而消失——
+   *  卡片没了、后端还在等，就成了「任务像在跑、其实永远等不到回答」的假死 */
+  listAsks(): Array<{ id: string; runKey: string; questions: AskQuestion[] }> {
+    return [...this.asks.entries()].map(([id, p]) => ({ id, runKey: p.runKey, questions: p.questions }));
+  }
+
   /** 界面交回操作人的回答（null = 跳过）；只认问过的问题和选项里的内容，长度做限制 */
   respondAsk(id: string, answers: Array<{ id?: unknown; picked?: unknown; text?: unknown }> | null): void {
     const p = this.asks.get(id);

@@ -168,8 +168,10 @@ export function sessionsResetMemory(): void {
   SESSIONS.clear();
 }
 
-/** 给 Cursor Agent 的 ask_user 自定义工具：把它的提问转给操作人，等回答后返回（和自带 loop 的 ask_user 同一个通道、同一份回答格式） */
-export function cursorAskTool(ask: Asker, signal: AbortSignal) {
+/** 给 Cursor Agent 的 ask_user 自定义工具：把它的提问转给操作人，等回答后返回（和自带 loop 的 ask_user 同一个通道、同一份回答格式）。
+ *  waiting 计数在「等操作人回答」期间 >0：流停滞判定据此暂停——等回答时没有流事件是正常的，
+ *  不暂停的话 60 秒停滞会把这一轮误判成断线取消，提问被关掉、Agent 按「跳过」往下走。 */
+export function cursorAskTool(ask: Asker, signal: AbortSignal, waiting?: { n: number }) {
   return {
     description: ASK_USER_DESCRIPTION,
     inputSchema: ASK_USER_JSON_SCHEMA as unknown as Record<string, unknown>,
@@ -184,7 +186,12 @@ export function cursorAskTool(ask: Asker, signal: AbortSignal) {
           ...(q["allow_text"] === false ? { allow_text: false } : {}),
         }));
       if (!questions.length) return JSON.stringify({ answered: false, note: "questions 为空或格式不对，没有向操作人提问。请带上至少一个问题再调用。" });
-      return askOperator(questions, ask, signal);
+      if (waiting) waiting.n++;
+      try {
+        return await askOperator(questions, ask, signal);
+      } finally {
+        if (waiting) waiting.n--;
+      }
     },
   };
 }
@@ -263,7 +270,20 @@ export function cursorSdk(o: CursorSdkOptions): AgentBackend {
       // 有人可以回答（桌面端的对话）时，给 Agent 挂 ask_user（SDK 的 customTools，在本进程里执行、不需要它再申请批准）：
       // 遇到要用户拍板的事让它先问，而不是自己挑一个做；飞书群、命令行这类没人在电脑前的场景不挂
       const pick = await resolvePick(mod, o, o.model ?? "composer-2.5");
-      const agentOpts = { apiKey: o.apiKey, model: pick, local: { cwd, settingSources: [], ...(ask || hostTools ? { customTools: { ...(ask ? { ask_user: cursorAskTool(ask, signal) } : {}), ...(hostTools ?? {}) } } : {}) }, agents: SUBAGENTS };
+      // 本进程工具（提问 / 宿主工具）的执行（含等操作人回答、等批准）期间流是静默的：计数给停滞判定暂停用
+      const waiting = { n: 0 };
+      const wrapTool = (t: any) => ({
+        ...t,
+        execute: async (a: any) => {
+          waiting.n++;
+          try {
+            return await t.execute(a);
+          } finally {
+            waiting.n--;
+          }
+        },
+      });
+      const agentOpts = { apiKey: o.apiKey, model: pick, local: { cwd, settingSources: [], ...(ask || hostTools ? { customTools: { ...(ask ? { ask_user: cursorAskTool(ask, signal, waiting) } : {}), ...Object.fromEntries(Object.entries(hostTools ?? {}).map(([k, t]) => [k, wrapTool(t)])) } } : {}) }, agents: SUBAGENTS };
       // 同一个任务的后续步骤续接同一个 Agent：它记得读过的文件和做过的事，不用每一步从头探索
       const keyId = sessionKey ? `${sessionKey}|${o.model ?? ""}|${cwd}` : undefined;
       const file = o.sessionFile ?? (process.env["HARNESS_SESSIONS_FILE"] || undefined);
@@ -342,11 +362,18 @@ export function cursorSdk(o: CursorSdkOptions): AgentBackend {
           const consume = async (cur: any) => {
             // 长时间没有任何流事件（连接假死 / SDK 内部干等密钥交换）：取消这一轮，按连接超时走自动重连（界面能看到重连进度），不再无声干等到 SDK 自己超时
             const it = cur.stream()[Symbol.asyncIterator]();
+            let pendingNext: Promise<IteratorResult<any>> | undefined;
             for (;;) {
               let nxt: IteratorResult<any>;
+              const nextP = pendingNext ?? it.next();
+              pendingNext = nextP;
               try {
-                nxt = await withTimeout(it.next(), STALL_MS, "等待 Cursor 回复");
+                nxt = await withTimeout(nextP, STALL_MS, "等待 Cursor 回复");
+                pendingNext = undefined;
               } catch (e) {
+                // 本进程工具正等操作人（答题 / 批准）：没有流事件是正常的，不算断线——继续等同一个事件，
+                // 等到操作人答完为止（没回答完绝不取消本轮、绝不按「跳过」往下执行；要停由用户点停止）
+                if (waiting.n > 0 && e instanceof Error && e.message.startsWith("connect timeout")) continue;
                 try {
                   await cur.cancel?.();
                 } catch {

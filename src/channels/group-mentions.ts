@@ -33,6 +33,8 @@ const NAME_CHAR = /[A-Za-z0-9_·.\-一-鿿]/;
 
 interface MentionFile {
   roster: Record<string, Record<string, string>>;
+  /** 同名多人的名字（落盘，重启后继续跳过转换，防 @ 错人） */
+  ambig?: Record<string, string[]>;
   expects: ExpectEntry[];
 }
 
@@ -63,8 +65,12 @@ export class MentionBook {
     const amb = this.ambig.get(chatId) ?? new Set<string>();
     this.ambig.set(chatId, amb);
     const prev = m.get(n);
-    if (prev && prev !== id) amb.add(n);
-    else if (!amb.has(n)) m.set(n, id);
+    if (prev && prev !== id) {
+      // 同一个机器人可能以两种 id 出现：它发言 / 群聊记录里学到的是 cli_（app_id），被真 @ 时学到的是 ou_（open_id）。
+      // 只是 id 形式不同、其实是同一个对象，不算「同名多人」——保持先学到的、不要跳过转换（否则正文 @ 它永远转不成真 @）。
+      const crossForm = (prev.startsWith("cli_") && id.startsWith("ou_")) || (prev.startsWith("ou_") && id.startsWith("cli_"));
+      if (!crossForm) amb.add(n);
+    } else if (!amb.has(n)) m.set(n, id);
     let rev = this.byId.get(chatId);
     if (!rev) this.byId.set(chatId, (rev = new Map()));
     rev.set(id, n);
@@ -110,7 +116,12 @@ export class MentionBook {
   /** 对方的回复到了：命中就摘下来（消费即焚），过期或没有就返回 undefined */
   takeExpect(chatId: string, senderId: string): ExpectEntry | undefined {
     const now = this.now();
-    const i = this.expects.findIndex(x => x.chatId === chatId && x.targetId === senderId);
+    let i = this.expects.findIndex(x => x.chatId === chatId && x.targetId === senderId);
+    if (i < 0) {
+      // 对方机器人两种 id 形式可能对不上（登记时存的 cli_、它回话时来的是 ou_，或反过来）：按学到的名字兜底命中
+      const nm = this.byId.get(chatId)?.get(senderId);
+      if (nm) i = this.expects.findIndex(x => x.chatId === chatId && x.targetName === nm);
+    }
     if (i < 0) return undefined;
     const [hit] = this.expects.splice(i, 1);
     this.save();
@@ -127,6 +138,7 @@ export class MentionBook {
         for (const [name, id] of Object.entries(names)) rev.set(id, name);
         this.byId.set(chatId, rev);
       }
+      for (const [chatId, names] of Object.entries(j.ambig ?? {})) this.ambig.set(chatId, new Set(names));
       const now = this.now();
       this.expects = (j.expects ?? []).filter(x => x && x.exp > now);
     } catch {
@@ -139,8 +151,10 @@ export class MentionBook {
     try {
       const roster: Record<string, Record<string, string>> = {};
       for (const [chatId, m] of this.roster) roster[chatId] = Object.fromEntries(m);
+      const amb: Record<string, string[]> = {};
+      for (const [chatId, names] of this.ambig) if (names.size) amb[chatId] = [...names];
       fs.mkdirSync(path.dirname(this.file), { recursive: true });
-      fs.writeFileSync(this.file, JSON.stringify({ roster, expects: this.expects } satisfies MentionFile));
+      fs.writeFileSync(this.file, JSON.stringify({ roster, ambig: amb, expects: this.expects } satisfies MentionFile));
     } catch (e) {
       this.onError?.(e);
     }

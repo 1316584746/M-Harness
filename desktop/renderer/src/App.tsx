@@ -18,7 +18,8 @@ import { PHASE_TEXT, TIME_GROUPS, splitTaskNav, taskPhase, timeGroup, useTaskSto
 import { Automations } from "./pages/Automations";
 import { Defects } from "./pages/Defects";
 import { useDefects } from "./lib/defects";
-import { artifactBlock, asksQuestion, isApprovalToApply, latestProductsFromTurns, productRevisionExtra, resolveMentionedProduct, resolveProductRevision, waitsForApproval } from "./lib/taskArtifacts";
+import { artifactBlock, asksQuestion, groupStepIntent, isApprovalToApply, latestProductsFromTurns, productRevisionExtra, resolveMentionedProduct, resolveProductRevision, waitsForApproval } from "./lib/taskArtifacts";
+import { composeStep, visibleSteps } from "./lib/actionSteps";
 import { GROUP_ANSWER_GUIDE } from "../../../src/prompt/group";
 import { groupTag } from "../../../src/channels/group-task";
 import { ENTRY_NAME } from "../../shared/defects";
@@ -166,11 +167,13 @@ function Shell({ state, refresh }: { state: AppState; refresh: () => void }) {
       const s = t && live.current.sessions.find(x => x.id === t.sessionId);
       if (!t || !s) {
         groupQ.current = groupQ.current.filter(q => q !== m);
+        setGroupTick(n => n + 1);
         void api.groupDrop(m.reqId, "这个任务已经不在了，这条消息没能处理。");
         continue;
       }
       if (isRunning(s)) continue;
       groupQ.current = groupQ.current.filter(q => q !== m);
+      setGroupTick(n => n + 1);
       const repoCfg = (parseCfg(live.current.cfg)?.repos ?? {}) as Record<string, { path?: string }>;
       const repos = t.repos.filter(n => repoCfg[n]?.path).map(n => ({ name: n, path: (t.workspaceMode === "in-repo" ? undefined : t.worktrees?.[n]?.path) ?? String(repoCfg[n].path) }));
       const need = s.turns.length === 0 || t.ctxSent !== sigOf(t);
@@ -183,12 +186,19 @@ function Shell({ state, refresh }: { state: AppState; refresh: () => void }) {
       if (!rev && approvalPending) rev = products.find(p => p.name === approvalPending.name) ?? { id: approvalPending.id, name: approvalPending.name, text: "" };
       const holdPending = !rev && (waitsForApproval(m.text) || (asksQuestion(m.text) && !!mentionedProd)) && mentionedProd ? { id: mentionedProd.id, name: mentionedProd.name } : undefined;
       const revExtra = rev ? productRevisionExtra(rev.name, rev.text) : "";
-      const hint = `（这条消息来自飞书（需求群，或你和机器人的单聊里选定了这个任务）：你的回复会原样发回群里，不要向用户提问等待；写文件 / 执行命令会先在群里问发这条消息的人确认。${m.fromBot ? `（这条是另一个机器人「${m.from || "别的机器人"}」@ 进来的交接消息：按交接内容处理并回复到群里；需要写文件 / 执行命令时先在群里确认，不要擅自扩大范围。）` : m.guest ? `（发消息的是群成员「${m.from || "群成员"}」，不是机器人的主人；主人已允许群成员指挥你改动，只做和这个需求有关的事。）` : ""}${rev ? `\n这一轮要更新任务页左边的「${rev.name}」产物：最后一条回复必须是完整正文，会覆盖原来的产物栏（不要只回「已改好」）。` : ""}\n${GROUP_ANSWER_GUIDE}）`;
-      const runInput = [need ? preamble(t, repos, live.current.lark) : "", m.context, m.text, hint, revExtra].filter(Boolean).join("\n\n");
+      // 群里点名「联调 / 部署到开发环境 / 提测 / 部署到测试环境」：按对应步骤模板跑（保证建 MR、结果带 MR 链接发回群里），不是让 Agent 临场自己拼流程
+      const intent = !rev && repos.length ? groupStepIntent(m.text) : undefined;
+      const vs = intent ? visibleSteps(parseCfg(live.current.cfg)) : undefined;
+      const stepDef = intent ? (vs!.builtins.find(b => b.id === intent) ?? vs!.custom.find(c => c.replaces === intent && c.replacing)) : undefined;
+      const stepText = stepDef
+        ? composeStep(stepDef, m.text, { taskTitle: t.title, taskId: t.id, repoPath: repos[0]?.path ?? "未关联仓库", crReportPath: "", crReportUrl: "" })
+        : m.text;
+      const hint = `（这条消息来自飞书（需求群，或你和机器人的单聊里选定了这个任务）：你的回复会原样发回群里，不要向用户提问等待；写文件 / 执行命令会先在群里问发这条消息的人确认。${m.fromBot ? `（这条是另一个机器人「${m.from || "别的机器人"}」@ 进来的交接消息：按交接内容处理并回复到群里；需要写文件 / 执行命令时先在群里确认，不要擅自扩大范围。）` : m.guest ? `（发消息的是群成员「${m.from || "群成员"}」，不是机器人的主人；主人已允许群成员指挥你改动，只做和这个需求有关的事。）` : ""}${rev ? `\n这一轮要更新任务页左边的「${rev.name}」产物：最后一条回复必须是完整正文，会覆盖原来的产物栏（不要只回「已改好」）。` : ""}${stepDef ? `\n这一轮是按「${stepDef.name}」步骤模板执行的：最后一条回复必须是完整正文（含 MR 链接汇总表），会原样发回群里；模板里的确认环节在群里用文字向发消息的人问一句、等他回复，不要用提问工具（群里没有）。` : ""}\n${GROUP_ANSWER_GUIDE}）`;
+      const runInput = [need ? preamble(t, repos, live.current.lark) : "", m.context, stepText, hint, revExtra].filter(Boolean).join("\n\n");
       void live.current.send(`${groupTag(m.from, !!m.guest)} ${m.text}`, undefined, runInput, {
         sid: s.id,
         groupReq: m.reqId,
-        ...(rev ? { step: { id: rev.id, name: rev.name }, revise: true, rework: true } : {}),
+        ...(rev ? { step: { id: rev.id, name: rev.name }, revise: true, rework: true } : stepDef ? { step: { id: stepDef.id, name: stepDef.name } } : {}),
         ...(holdPending ? { pendingStep: holdPending } : {}),
         ...(m.images?.length ? { images: m.images } : {}),
       });
@@ -862,7 +872,7 @@ function Shell({ state, refresh }: { state: AppState; refresh: () => void }) {
           {tab === "plugins" && <Plugins state={state} onChanged={refresh} onOpenSettings={() => (setSettingsSec("skills"), setTab("settings"))} />}
           {curTask && (
             <div className="page-host" hidden={tab !== "task"}>
-              <TaskPage key={curTask.id} state={state} task={curTask} chat={taskChat} tasks={tasks} onChanged={refresh} onBack={() => setTab("workbench")} />
+              <TaskPage key={curTask.id} state={state} task={curTask} chat={taskChat} tasks={tasks} onChanged={refresh} onBack={() => setTab("workbench")} groupWaiting={groupQ.current.filter(q => q.taskId === curTask.id)} />
             </div>
           )}
           <div className="page-host" hidden={tab !== "chat"}>

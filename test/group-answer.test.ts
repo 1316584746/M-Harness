@@ -1,9 +1,24 @@
 import { describe, expect, it } from "vitest";
-import { approvalWaitExtra, asksQuestion, artifactBlock, chatAnswer, isApprovalToApply, isPlainQuestion, isProductRevision, isPureProductReply, latestProductsFromTurns, productBody, productDisplayRound, productRevisionExtra, questionHoldExtra, resolveMentionedProduct, resolveProductRevision, stepKeyInfo, waitsForApproval } from "../desktop/renderer/src/lib/taskArtifacts";
+import { approvalWaitExtra, asksQuestion, artifactBlock, chatAnswer, groupStepIntent, isApprovalToApply, isPlainQuestion, isProductRevision, isPureProductReply, latestProductsFromTurns, productBody, productDisplayRound, productRevisionExtra, questionHoldExtra, resolveMentionedProduct, resolveProductRevision, stepKeyInfo, waitsForApproval } from "../desktop/renderer/src/lib/taskArtifacts";
 import { groupSystem, type TaskGroupBinding } from "../src/channels/group-task";
 import { GROUP_ANSWER_GUIDE, unboundGroupRules } from "../src/prompt/group";
 
 const bind: TaskGroupBinding = { groupId: "oc_g", taskId: "t1", title: "订单退款优化", briefing: "【任务】订单退款优化\n关联仓库：\n- ms-order：D:/repo/ms-order", repos: ["ms-order"] };
+
+describe("群里点名联调 / 提测：认成对应步骤", () => {
+  it("部署到开发环境 / 联调 → dev；提测 / 部署到测试环境 → ship", () => {
+    expect(groupStepIntent("修改了提交，部署到开发环境")).toBe("dev");
+    expect(groupStepIntent("执行联调操作")).toBe("dev");
+    expect(groupStepIntent("部署到测试环境")).toBe("ship");
+    expect(groupStepIntent("执行提测操作")).toBe("ship");
+    expect(groupStepIntent("能不能提测一下")).toBe("ship");
+  });
+  it("两类都沾边按提测（更靠后的动作）；光说部署不猜", () => {
+    expect(groupStepIntent("先联调再提测，一起做了")).toBe("ship");
+    expect(groupStepIntent("部署一下")).toBeUndefined();
+    expect(groupStepIntent("这个接口逻辑讲一下")).toBeUndefined();
+  });
+});
 
 describe("群里回答：对照绑定的需求", () => {
   it("绑定了需求的群：系统提示里有需求说明、回答要求（对照需求 / 查证 / 结论 + 依据 / 自检）", () => {

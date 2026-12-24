@@ -1,62 +1,11 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512">
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024" width="1024" height="1024">
   <defs>
-    <radialGradient id="bg" cx="50%" cy="46%" r="72%">
-      <stop offset="0%" stop-color="#1c2f55"/>
-      <stop offset="55%" stop-color="#0b1428"/>
-      <stop offset="100%" stop-color="#04060d"/>
-    </radialGradient>
-    <linearGradient id="mgrad" x1="0%" y1="0%" x2="100%" y2="0%">
-      <stop offset="0%" stop-color="#17dcff"/>
-      <stop offset="38%" stop-color="#2b9bff"/>
-      <stop offset="72%" stop-color="#4f6bff"/>
-      <stop offset="100%" stop-color="#a259ff"/>
+    <linearGradient id="g" gradientUnits="userSpaceOnUse" x1="268" y1="0" x2="756" y2="0">
+      <stop offset="0" stop-color="#22D3EE"/>
+      <stop offset="0.45" stop-color="#3B82F6"/>
+      <stop offset="1" stop-color="#A855F7"/>
     </linearGradient>
-    <linearGradient id="hexgrad" x1="0%" y1="0%" x2="100%" y2="100%">
-      <stop offset="0%" stop-color="#1fb9e8"/>
-      <stop offset="55%" stop-color="#2f6bff"/>
-      <stop offset="100%" stop-color="#8a5cff"/>
-    </linearGradient>
-    <linearGradient id="tickl" x1="0" y1="0" x2="0" y2="1">
-      <stop offset="0%" stop-color="#22b8e6"/>
-      <stop offset="100%" stop-color="#14608f"/>
-    </linearGradient>
-    <linearGradient id="tickr" x1="0" y1="0" x2="0" y2="1">
-      <stop offset="0%" stop-color="#6f5cff"/>
-      <stop offset="100%" stop-color="#3f46c8"/>
-    </linearGradient>
-    <radialGradient id="glow" cx="50%" cy="50%" r="50%">
-      <stop offset="0%" stop-color="#35c8ff" stop-opacity="0.22"/>
-      <stop offset="100%" stop-color="#35c8ff" stop-opacity="0"/>
-    </radialGradient>
-    <filter id="soft" x="-60%" y="-60%" width="220%" height="220%">
-      <feGaussianBlur stdDeviation="7"/>
-    </filter>
   </defs>
-
-  <!-- 深色圆角方形底 -->
-  <rect x="6" y="6" width="500" height="500" rx="112" fill="url(#bg)"/>
-  <ellipse cx="256" cy="262" rx="200" ry="185" fill="url(#glow)"/>
-
-  <!-- 六边形轮廓（在 M 后面） -->
-  <polygon points="256,86 408,174 408,350 256,438 104,350 104,174" fill="none" stroke="url(#hexgrad)" stroke-width="5" stroke-linejoin="round" opacity="0.9"/>
-
-  <!-- 两侧刻度 -->
-  <rect x="78" y="198" width="9" height="128" rx="4.5" fill="url(#tickl)"/>
-  <rect x="425" y="198" width="9" height="128" rx="4.5" fill="url(#tickr)"/>
-
-  <!-- M 主体：粗立柱 + 粗斜臂，尖角顶部，横向青→蓝→紫渐变 -->
-  <path d="M110 372 L110 150 L140 128 L256 342 L372 128 L402 150 L402 372 L330 372 L330 242 L256 286 L182 242 L182 372 Z" fill="url(#mgrad)"/>
-
-  <!-- 左斜光晕（画在 M 上面：先糊一层，再叠亮芯；沿左斜臂中线） -->
-  <line x1="162" y1="190" x2="250" y2="316" stroke="#7ceeff" stroke-width="13" stroke-linecap="round" opacity="0.5" filter="url(#soft)"/>
-  <line x1="162" y1="190" x2="250" y2="316" stroke="#c9fbff" stroke-width="6" stroke-linecap="round" opacity="0.95"/>
-
-  <!-- 底部两端节点 -->
-  <circle cx="146" cy="340" r="19" fill="none" stroke="#1fb6d9" stroke-width="4" opacity="0.75"/>
-  <circle cx="146" cy="340" r="11" fill="#2ee6ff"/>
-  <circle cx="366" cy="340" r="9" fill="#c9a7ff"/>
-
-  <!-- 中心节点：落在 V 尖点上，亮点 + 外环 -->
-  <circle cx="256" cy="330" r="21" fill="none" stroke="#35d5ff" stroke-width="4" opacity="0.9"/>
-  <circle cx="256" cy="330" r="12" fill="#eafcff"/>
+  <rect x="8" y="8" width="1008" height="1008" rx="230" fill="#0B0B11"/>
+  <path fill="url(#g)" d="M268 724 V300 H376 L512 492 L648 300 H756 V724 H616 V520 L512 656 L408 520 V724 Z"/>
 </svg>

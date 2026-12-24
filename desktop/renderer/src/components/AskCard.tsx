@@ -85,14 +85,23 @@ export function AskForm({ req, onSubmit }: { req: AskRequest; onSubmit: (answers
             </div>
             {showText && (
               <div className="ask-opts">
+                {/* 非受控输入：agent 流式输出会不停重渲染渲染父组件，受控 value 会在中文组词中途
+                    把 DOM 值重置回旧 state——删掉的字复活、组词标记卡住不散（黄底残留）。组词期间不进 state，
+                    组词结束（选词上屏）和失焦时再从 DOM 同步进来即可提交。 */}
                 <input
                   className="input ask-text"
                   data-testid="ask-text"
                   autoFocus={hasOpts}
                   disabled={busy}
-                  value={text[q.id] ?? ""}
+                  defaultValue=""
+                  spellCheck={false}
                   placeholder={hasOpts ? "写下你自己的回答…" : "写下你的回答…"}
-                  onChange={e => setText(t => ({ ...t, [q.id]: e.target.value }))}
+                  onChange={e => {
+                    if ((e.nativeEvent as InputEvent).isComposing) return;
+                    setText(t => ({ ...t, [q.id]: e.target.value }));
+                  }}
+                  onCompositionEnd={e => setText(t => ({ ...t, [q.id]: e.currentTarget.value }))}
+                  onBlur={e => setText(t => ({ ...t, [q.id]: e.currentTarget.value }))}
                   onKeyDown={e => e.key === "Enter" && !e.nativeEvent.isComposing && ready && submit(false)}
                 />
               </div>

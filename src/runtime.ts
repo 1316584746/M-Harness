@@ -20,7 +20,7 @@ import { feishuProjectTools } from "./tools/feishu-project";
 import { McpManager } from "./mcp/manager";
 import { findToolHostTool, mcpNote, mcpSeg, MCP_MOUNT_MODEL_LIMIT, scopeMcpTools } from "./prompt/mcp-scope";
 import { buildLoadToolsTool } from "./prompt/load-tools";
-import { buildFindResourcesTool } from "./prompt/resources";
+import { buildFindResourcesTool, KIND_LABEL } from "./prompt/resources";
 import { customOfficePrompt } from "./prompt/office";
 import { buildRulesSection } from "./prompt/rules";
 import { scanSkills, skillTool, skillsPrompt, type Skill } from "./prompt/skills";
@@ -379,6 +379,12 @@ export class Runtime {
     const pluginNote = mountedPlugins.length
       ? `【插件工具】你可以直接调用名字以 plugin__ 开头的工具，它们是用户在「插件中心」里允许你用的插件能力（${[...new Set(mountedPlugins.map(t => t.name.split("__")[1]))].join("、")}）。用户让你操作这些插件对应的东西（查数据库、发 HTTP 请求、连服务器等）时，优先用它们，不要自己去装客户端或另找办法；写操作会弹窗让用户批准。`
       : undefined;
+    // 已配连接直接写进提示（只有名字/类型/环境、不含密钥）：agent 不用先调工具就知道查库/连服务器该找谁，
+    // 也不会在没查过连接的情况下说「看不到」或反过来问用户要连接信息。访客运行不给。
+    const connBriefs = req.guest ? [] : (this.extra?.connections?.() ?? []).filter(c => c.enabled !== false);
+    const connectionsNote = connBriefs.length
+      ? `【软件里已配的连接】设置 → 连接里已经配好了这些（密码等密钥不在这里、由连接工具自己持有）：${connBriefs.slice(0, 30).map(c => `${KIND_LABEL[c.kind] ?? c.kind}·${c.name}${c.env || c.machine ? `（${[c.env, c.machine].filter(Boolean).join(" / ")}）` : ""}`).join("、")}。需要查库 / 连服务器 / 查日志等外界能力时先看这份清单：清单里有的直接用对应插件 / MCP 工具（连接名照上面填，先列清单 → 看结构 → 只读查询），不要在没查过这份清单之前就说看不到、找不到，或反过来问用户要连接信息；清单里确实没有，才告诉用户缺什么、去哪配（设置 → 连接）。`
+      : undefined;
     const system = [
       req.system ?? this.config.system,
       buildRulesSection(this.config.rules, root),
@@ -389,6 +395,7 @@ export class Runtime {
       req.ask ? askGuidePrompt() : undefined,
       pluginNote,
       mcpPrompt,
+      connectionsNote,
       mode === "local" && looksLikeIncident(req.input, ...(req.pluginTexts ?? [])) ? incidentPrompt() : undefined,
     ]
       .filter(Boolean)

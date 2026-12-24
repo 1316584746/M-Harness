@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { activeIndex, isAutoTurnText, plainSnippet, railItems, shouldCollapseRail, type RailTurn } from "../desktop/renderer/src/lib/turnRail";
+import { activeIndex, isAutoTurnText, plainSnippet, railItems, type RailTurn } from "../desktop/renderer/src/lib/turnRail";
 
 const u = (id: string, text: string): RailTurn => ({ id, role: "user", text });
 const a = (id: string, text: string, status: string = "done"): RailTurn => ({ id, role: "assistant", text, status });
@@ -28,13 +28,6 @@ describe("提问导航", () => {
     expect(isAutoTurnText("真问题？")).toBe(false);
     const legacy = railItems([u("1", "真问题"), a("2", "答"), u("3", "刚才那条光同步产物了，你的问题还没在对话里回答，这条补上——"), a("4", "补答")]);
     expect(legacy.map(i => i.ask)).toEqual(["真问题"]);
-  });
-
-  it("问数超过 24 才折叠：以内保持一问一根（再多刻度就糊成虚线），超过收成脊 + 展开列表", () => {
-    expect(shouldCollapseRail(2)).toBe(false);
-    expect(shouldCollapseRail(24)).toBe(false);
-    expect(shouldCollapseRail(25)).toBe(true);
-    expect(shouldCollapseRail(200)).toBe(true);
   });
 
   it("当前所在：最后一个顶部已滚过视口顶部的提问", () => {

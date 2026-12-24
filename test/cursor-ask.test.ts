@@ -33,6 +33,18 @@ describe("给 Cursor Agent 的 ask_user 自定义工具", () => {
     expect(JSON.parse(await tool.execute({ questions: [{ question: "  " }, 3, null] })).answered).toBe(false);
     expect(asked).toBe(false);
   });
+  it("等待回答期间 waiting 计数 >0（停滞判定据此暂停，答完归零）", async () => {
+    const waiting = { n: 0 };
+    let answer!: (a: AskAnswer[] | null) => void;
+    const tool = cursorAskTool(() => new Promise<AskAnswer[] | null>(r => (answer = r)), signal, waiting);
+    const running = tool.execute({ questions: [{ question: "选哪个？" }] });
+    await Promise.resolve();
+    expect(waiting.n).toBe(1);
+    answer([{ id: "q1", question: "选哪个？", picked: [], text: "我自己填的" }]);
+    const out = JSON.parse(await running);
+    expect(out.answers[0].answer).toBe("我自己填的");
+    expect(waiting.n).toBe(0);
+  });
   it("工具带描述和 JSON Schema（Agent 才知道怎么调）", () => {
     const tool = cursorAskTool(async () => null, signal);
     expect(tool.description).toContain("向操作人提问");

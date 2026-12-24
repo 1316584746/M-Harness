@@ -492,7 +492,17 @@ export function useChatStore(state: AppState, storageKey = KEY) {
 
   // AI 运行中向操作人提的问题：等回答，回答 / 跳过 / 运行结束后移走
   const [asks, setAsks] = useState<AskRequest[]>([]);
-  useEffect(() => api.onAsk(r => setAsks(a => [...a, r])), []);
+  useEffect(() => {
+    const off = api.onAsk(r => setAsks(a => (a.some(x => x.id === r.id) ? a : [...a, r])));
+    // 订阅之前就已经发出的提问（切页 / 重启后重挂载）补拉回来，否则卡片消失、Agent 却还在等
+    void api
+      .askList()
+      .then(list => {
+        if (list?.length) setAsks(a => [...a, ...list.filter(r => !a.some(x => x.id === r.id))]);
+      })
+      .catch(() => {});
+    return off;
+  }, []);
   const answerAsk = useCallback((id: string, answers: Array<{ id: string; picked: string[]; text?: string }> | null) => {
     setAsks(a => a.filter(x => x.id !== id));
     return api.respondAsk(id, answers);

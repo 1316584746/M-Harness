@@ -314,6 +314,19 @@ export function resolveMentionedProduct(text: string, products: ProductArtifact[
   return undefined;
 }
 
+/**
+ * 群消息里点名执行联调 / 提测：命中就按对应步骤模板在任务对话里跑（模板保证建 MR、产物含 MR 汇总，
+ * 回复发回群里就带 MR 链接），不命中走普通对话轮。
+ * 「部署到开发环境」= 联调（合联调分支触发 dev 部署）；「部署到测试环境 / 提测」= 合测试分支。
+ * 两类都命中时按提测算（更靠后的动作）；只说「部署」不带环境的不猜。
+ */
+export function groupStepIntent(text: string): "dev" | "ship" | undefined {
+  const t = text.replace(/\s+/g, " ");
+  if (/提测|部署到测试|测试环境|上测试|发测试/.test(t)) return "ship";
+  if (/联调|部署到开发|开发环境|上开发|dev ?环境/i.test(t)) return "dev";
+  return undefined;
+}
+
 export function resolveProductRevision(text: string, products: ProductArtifact[]): ProductArtifact | undefined {
   if (!products.length || !isProductRevision(text)) return undefined;
   const t = text.replace(/\s+/g, " ");

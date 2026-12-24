@@ -815,6 +815,8 @@ export interface HarnessApi {
   respondApproval(id: string, approved: boolean, remember: boolean): Promise<void>;
   /** 回答 AI 的提问；answers 传 null = 跳过 */
   respondAsk(id: string, answers: Array<{ id: string; picked: string[]; text?: string }> | null): Promise<void>;
+  /** 还没回答的提问（界面重挂载时补拉，防卡片消失、Agent 干等） */
+  askList(): Promise<AskRequest[]>;
 
   listTraces(): Promise<TraceInfo[]>;
   readTrace(file: string): Promise<TraceLineDTO[]>;

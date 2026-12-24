@@ -460,6 +460,7 @@ function registerIpc() {
   ipcMain.handle("run:change-patch", (_e, runId: string, file: string) => backend.runChangePatch(String(runId), String(file)));
   ipcMain.handle("run:change-root", (_e, runId: string) => backend.runChangeRoot(String(runId)));
   ipcMain.handle("ask:respond", (_e, id: string, answers: unknown) => backend.respondAsk(String(id), Array.isArray(answers) ? (answers as never) : null));
+  ipcMain.handle("ask:list", () => backend.listAsks());
   ipcMain.handle("approval:respond", (_e, id: string, ok: boolean, remember: boolean) =>
     backend.respondApproval(id, !!ok, !!remember),
   );

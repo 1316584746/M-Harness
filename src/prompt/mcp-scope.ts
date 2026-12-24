@@ -28,6 +28,8 @@ const safe = (s: string) => s.replace(/[^a-zA-Z0-9_-]/g, "_");
 const SERVER_ALIASES: Array<[RegExp, RegExp]> = [
   [/feishu|lark/i, /飞书|云文档|多维表格|妙记|bitable|lark|feishu/i],
   [/create[-_]?data|wukong|造数/i, /造数|wk[-_]?create|factory|wukong/i],
+  // 查库类（DBX 等）：用户说「数据清洗 / 备份 / 导出 / 看下表结构」就是要用数据库服务，按点名保护挂载，免得被工具总量封顶挤掉后 Agent 只能绕去 SSH 猜配置
+  [/dbx|database|mysql|postgres/i, /数据库|查库|表结构|建表|数据清洗|清洗|备份|导出|行数|样本|慢查询|查一下表|看看表|表里|sql|mysql|postgres/i],
 ];
 
 /** 这段话有没有点名这个 MCP 服务（服务名、去掉 -mcp 后缀的名字、中文别名，忽略大小写和 - _ 空格的差别） */

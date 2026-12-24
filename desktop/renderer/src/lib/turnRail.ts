@@ -51,17 +51,6 @@ export function railItems(turns: RailTurn[]): RailItem[] {
   return out;
 }
 
-/**
- * 问数超过多少就把导航收起来：一问一根铺满整高，超过这个数每根只剩几像素高
- * （悬停点不准、短线糊成一段），改成只留首尾锚点 + 展开按钮，点开是全量列表——
- * 和飞书文档 / Notion 右侧大纲点一个路子：平时收成几个点，悬停 / 点击展开成目录。
- */
-export const RAIL_COLLAPSE_AT = 24;
-
-export function shouldCollapseRail(n: number): boolean {
-  return n > RAIL_COLLAPSE_AT;
-}
-
 /** 当前看到哪一问：最后一个顶部已经滚过（或贴近）视口顶部的提问 */
 export function activeIndex(tops: number[], viewTop: number, slack = 80): number {
   let idx = 0;
