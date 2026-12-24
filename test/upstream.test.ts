@@ -38,6 +38,23 @@ describe("upstreamBlock：后面的步骤带上前面步骤的完整产物", () 
     expect(b.length).toBeLessThan(UPSTREAM_TOTAL + 1000);
   });
 
+  it("提测带 CR 结论：只有三行时提示去读 HTML 报告文件", () => {
+    const cr = "CR 完成：有问题需要先改。\n- 报告：[打开 CR 报告](file:///C:/data/cr-reports/cr-t1.html)\n- ca-studio：🔴严重 1 · 🟠重要 2 · 🟢建议 0";
+    const rs = [round("review", "代码CR", cr)];
+    const b = upstreamBlock(rs, "ship", "提测")!;
+    expect(b).toContain("CR 完成：有问题需要先改");
+    expect(b).toContain("file:///C:/data/cr-reports/cr-t1.html");
+    expect(b).toContain("直接读它");
+    // 上线检查同理带 CR
+    expect(upstreamBlock(rs, "release", "上线检查")).toContain("CR 完成");
+  });
+
+  it("上游正文没有本地文件链接时不加多余提示", () => {
+    const rs = [round("review", "代码CR", "CR 完成：未发现问题。没有文件链接。")];
+    const b = upstreamBlock(rs, "ship", "提测")!;
+    expect(b).not.toContain("直接读它");
+  });
+
   it("没有任何上游产物时返回空", () => {
     expect(upstreamBlock([], "plan", "方案设计")).toBeUndefined();
   });

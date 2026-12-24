@@ -4,6 +4,24 @@ import remarkGfm from "remark-gfm";
 import { Icon } from "./Icon";
 import { MermaidBlock } from "./MermaidBlock";
 import { highlight, parseFence } from "../lib/highlight";
+import { api } from "../api";
+import { fileUrlToPath } from "../lib/fileLink";
+
+/** 本机文件链接：点开交给主进程（白名单校验在主进程），不走浏览器导航 */
+function FileAnchor({ href, children }: { href: string; children?: ReactNode }) {
+  return (
+    <a
+      href={href}
+      onClick={e => {
+        e.preventDefault();
+        const fp = fileUrlToPath(href);
+        if (fp) void api.openFilePath(fp);
+      }}
+    >
+      {children}
+    </a>
+  );
+}
 
 const SQL_LANGS = new Set(["sql", "mysql", "pgsql", "postgresql", "postgres", "plpgsql"]);
 
@@ -59,7 +77,13 @@ function MdCode({ className, children }: { className?: string; children?: ReactN
   const code = String(children ?? "").replace(/\n$/, "");
   const lang = /language-(\S+)/.exec(className ?? "")?.[1];
   if (!lang && !code.includes("\n")) {
-    // 行内代码里写的网址也要能点开
+    // 行内代码里写的网址 / 本机文件链接也要能点开
+    if (/^file:\/\/\S+$/i.test(code))
+      return (
+        <FileAnchor href={code}>
+          <code className="inline">{code}</code>
+        </FileAnchor>
+      );
     return /^https?:\/\/\S+$/i.test(code) ? (
       <a href={code} target="_blank" rel="noreferrer noopener">
         <code className="inline">{code}</code>
@@ -75,11 +99,14 @@ function MdCode({ className, children }: { className?: string; children?: ReactN
 const MD_COMPONENTS: Components = {
   pre: ({ children }) => <>{children}</>,
   code: MdCode,
-  a: ({ href, children }) => (
-    <a href={href} target="_blank" rel="noreferrer noopener">
-      {children}
-    </a>
-  ),
+  a: ({ href, children }) =>
+    href && fileUrlToPath(href) ? (
+      <FileAnchor href={href}>{children}</FileAnchor>
+    ) : (
+      <a href={href} target="_blank" rel="noreferrer noopener">
+        {children}
+      </a>
+    ),
   table: ({ children }) => (
     <div className="md-table">
       <table>{children}</table>

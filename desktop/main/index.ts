@@ -365,6 +365,25 @@ function registerIpc() {
     if (rel.startsWith("..") || path.isAbsolute(rel)) return; // 必须真的在 home 里面（D:\M-Harness-data-x 这种同前缀的目录不算）
     shell.showItemInFolder(abs);
   });
+  ipcMain.handle("path:open-file", async (_e, p: string) => {
+    // 渲染层点 file:// 链接打开交付物（CR 报告等）：只开 home 里已存在的文件，扩展名白名单，避免被诱导打开任意程序
+    const abs = path.resolve(String(p));
+    const rel = path.relative(path.resolve(home), abs);
+    if (!rel || rel.startsWith("..") || path.isAbsolute(rel)) return "路径不对";
+    if (!/\.(html?|pdf|md|txt)$/i.test(abs)) return "不支持打开这类文件";
+    if (!fs.existsSync(abs) || !fs.statSync(abs).isFile()) return "文件不存在";
+    return shell.openPath(abs);
+  });
+  ipcMain.handle("file:read-text", (_e, p: string) => {
+    // 给产物栏内嵌展示读本地交付物（CR 报告 HTML）：只读 home 里的 html，限大小
+    const abs = path.resolve(String(p));
+    const rel = path.relative(path.resolve(home), abs);
+    if (!rel || rel.startsWith("..") || path.isAbsolute(rel)) return null;
+    if (!/\.html?$/i.test(abs)) return null;
+    const st = fs.statSync(abs, { throwIfNoEntry: false });
+    if (!st?.isFile() || st.size > 5 * 1024 * 1024) return null;
+    return fs.readFileSync(abs, "utf8");
+  });
   // 用设置里的「代码跳转 IDE」打开路径（任务工作区目录，或改动列表里的文件:行）
   // 目录：必须在 home/worktrees 下；文件：必须在 home/worktrees 或已登记仓库目录下
   ipcMain.handle("path:open-ide", (_e, req: string | { path?: string; line?: number; ide?: string }) => {

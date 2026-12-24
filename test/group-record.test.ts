@@ -117,6 +117,17 @@ describe("绑定的群里别的机器人 @ 进来：也派发进任务答", () =
     return { handle, out, dispatched: () => dispatched, close: () => llm.close() };
   };
 
+  it("短消息不写死罐头回复：照常派发给模型答（快慢由运行时按问题简单程度降思考强度）", async () => {
+    const t = await setup2();
+    try {
+      await t.handle({ text: "@机器人 还在？", guest: false, userId: "ou_me" });
+      expect(t.dispatched()).toBe(1);
+      expect(t.out).toEqual([]);
+    } finally {
+      await t.close();
+    }
+  });
+
   it("机器人发送者（fromBot）派发进任务、不在通道层答；普通群成员访客不派发", async () => {
     const t = await setup2();
     try {

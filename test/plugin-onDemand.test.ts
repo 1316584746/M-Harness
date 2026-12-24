@@ -11,6 +11,7 @@ const tools = [
   t("plugin__grafana__query"),
   t("plugin__service-health__check"),
   t("plugin__acme_weather__get"),
+  t("plugin__acme_weather__get_forecast"),
 ];
 const names = (r: ReturnType<typeof scopePluginTools>) => r.keep.map(x => x.name);
 
@@ -42,6 +43,10 @@ describe("插件工具按需挂载", () => {
   it("没登记过的插件：用它名字里的词当触发词", () => {
     expect(scopePluginTools(tools, ["查一下 weather 接口"]).kept).toEqual(["acme_weather"]);
     expect(scopePluginTools(tools, ["今天心情不错"]).kept).toEqual([]);
+  });
+
+  it("触发词也能从插件自己的工具名派生（通用来源，不只靠登记表）", () => {
+    expect(scopePluginTools(tools, ["看下 forecast 怎么调"]).kept).toEqual(["acme_weather"]);
   });
 
   it("不同插件的触发词互不串：SSH / xxl-job 不会因为数据库的词被挂上", () => {

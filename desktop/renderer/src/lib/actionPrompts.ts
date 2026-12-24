@@ -51,9 +51,13 @@ export interface PromptVars {
   taskTitle?: string;
   taskId?: string;
   repoPath?: string;
+  /** CR 报告 HTML 的落盘路径（数据目录下，仓库外）；拿不到数据目录时是占位提示 */
+  crReportPath?: string;
+  /** CR 报告的 file:// 链接（对话里回给用户点开） */
+  crReportUrl?: string;
 }
 
-/** 替换 {{taskTitle}} {{taskId}} {{repoPath}}；没给的变量原样留着 */
+/** 替换 {{taskTitle}} {{taskId}} {{repoPath}} {{crReportPath}} {{crReportUrl}}；没给的变量原样留着 */
 export function fillVars(text: string, vars: PromptVars = {}): string {
-  return text.replace(/\{\{(taskTitle|taskId|repoPath)\}\}/g, (m, k: keyof PromptVars) => vars[k] ?? m);
+  return text.replace(/\{\{(taskTitle|taskId|repoPath|crReportPath|crReportUrl)\}\}/g, (m, k: keyof PromptVars) => vars[k] ?? m);
 }

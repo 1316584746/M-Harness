@@ -15,7 +15,7 @@ export interface CursorSdkOptions {
   sessionMaxRuns?: number;
   /** Cursor 模型 id，如 composer-2.5 */
   model?: string;
-  /** 思考强度：越低想得越少、回得越快（模型支持才生效；不填用模型自己的默认档，通常是 high） */
+  /** 思考强度：越低想得越少、回得越快（模型支持才生效；不填默认 medium——模型默认档通常是 high，简单问题也按高强度想很久；要更深就在 provider 配置里设 high） */
   effort?: Effort;
   /** 快速模式（模型支持才生效；不填用模型自己的默认） */
   fast?: boolean;
@@ -70,15 +70,16 @@ export function pickModelSelection(item: ModelItem, o: { effort?: Effort; fast?:
 
 /** 模型目录每个 Key + 模型只取一次（取不到就用默认档，不能因此挡住对话） */
 const PICKS = new Map<string, Promise<ModelPick>>();
-async function resolvePick(mod: any, o: CursorSdkOptions, id: string): Promise<ModelPick> {
-  if (!o.effort && o.fast === undefined) return { id };
-  const key = `${o.apiKey.slice(-8)}|${id}|${o.effort ?? ""}|${o.fast ?? ""}`;
+export async function resolvePick(mod: any, o: CursorSdkOptions, id: string): Promise<ModelPick> {
+  // 没设思考强度时默认 medium：模型的默认档通常是 high，简单问题（在吗/好的/确认一下）也按高强度推理，体感就是「想很久」。设了 effort 的（含配置里写明的）尊重原值；模型没有思考强度参数时 pickModelSelection 自然忽略。
+  const effo: CursorSdkOptions = o.effort ? o : { ...o, effort: "medium" };
+  const key = `${o.apiKey.slice(-8)}|${id}|${effo.effort ?? ""}|${o.fast ?? ""}`;
   let p = PICKS.get(key);
   if (!p) {
     const load = (async () => {
       const list: ModelItem[] = await mod.Cursor.models.list({ apiKey: o.apiKey });
       const item = list.find(m => m.id === id);
-      return item ? pickModelSelection(item, o) : { id };
+      return item ? pickModelSelection(item, effo) : { id };
     })();
     p = Promise.race([load, new Promise<ModelPick>(res => setTimeout(() => res({ id }), 8000).unref?.())]).catch(() => ({ id }));
     PICKS.set(key, p);
@@ -92,13 +93,13 @@ async function resolvePick(mod: any, o: CursorSdkOptions, id: string): Promise<M
  * 子代理各自有独立上下文，查完只回精简结论，主 Agent 的上下文不会被几十个文件撑爆，也不会一个人串行跑到超时。
  */
 /** 会话 → Cursor Agent id + 已连用轮数：内存里一份，另外落盘一份（有 sessionFile 时），软件重启后也能 resume 接回同一个 Agent */
-const SESSIONS = new Map<string, { id: string; n: number }>();
+const SESSIONS = new Map<string, { id: string; n: number; tools?: string }>();
 /** 落盘的会话超过这么久没用就不再接回（Cursor 那边的存档也会过期） */
 const SESSION_TTL_MS = 7 * 24 * 3600 * 1000;
 /** 默认每个会话最多连用多少轮：超了就新开，避免服务端上下文随任务无限膨胀、每轮发送成本一直涨 */
 const DEFAULT_SESSION_MAX_RUNS = 20;
 
-type Stored = Record<string, { id: string; at: number; n?: number }>;
+type Stored = Record<string, { id: string; at: number; n?: number; tools?: string }>;
 
 function readStore(file: string): Stored {
   try {
@@ -120,27 +121,35 @@ function writeStore(file: string, s: Stored): void {
   }
 }
 
-/** 取会话信息：先看内存，再看落盘的（过期的忽略）；n = 这个 Agent 已连用的轮数（新开为 0，每续接一轮 +1） */
-export function sessionInfo(key: string, file?: string): { id: string; n: number } | undefined {
+/** 工具集签名：工具名排序后哈希。会话创建时存档，续接时对不上就说明工具变了（插件启停 / 提问通道有无），旧会话不能再续——SDK 续接时是否换工具表没有保证，带着旧工具表续下去就是「点名了也挂不上、ask_user 也调不到」。 */
+export function toolsetSig(names: Iterable<string>): string {
+  const s = [...names].sort().join("\n");
+  let h = 5381;
+  for (let i = 0; i < s.length; i++) h = ((h << 5) + h + s.charCodeAt(i)) | 0;
+  return (h >>> 0).toString(36);
+}
+
+/** 取会话信息：先看内存，再看落盘的（过期的忽略）；n = 这个 Agent 已连用的轮数（新开为 0，每续接一轮 +1）；tools = 创建时的工具集签名（旧存档没有则 undefined，按过期处理） */
+export function sessionInfo(key: string, file?: string): { id: string; n: number; tools?: string } | undefined {
   const m = SESSIONS.get(key);
   if (m) return m;
   const e = file ? readStore(file)[key] : undefined;
-  return e && typeof e.id === "string" && Date.now() - e.at < SESSION_TTL_MS ? { id: e.id, n: e.n ?? 0 } : undefined;
+  return e && typeof e.id === "string" && Date.now() - e.at < SESSION_TTL_MS ? { id: e.id, n: e.n ?? 0, tools: e.tools } : undefined;
 }
 
 export function sessionGet(key: string, file?: string): string | undefined {
   return sessionInfo(key, file)?.id;
 }
 
-export function sessionSet(key: string, id: string, file?: string): void {
+export function sessionSet(key: string, id: string, file?: string, tools?: string): void {
   const prev = SESSIONS.get(key) ?? (file ? readStore(file)[key] : undefined);
   const n = prev && prev.id === id ? (prev.n ?? 0) + 1 : 0;
-  SESSIONS.set(key, { id, n });
+  SESSIONS.set(key, { id, n, tools });
   if (!file) return;
   const s = readStore(file);
   const now = Date.now();
   for (const k of Object.keys(s)) if (now - (s[k]?.at ?? 0) >= SESSION_TTL_MS) delete s[k]; // 顺手清掉过期的
-  s[key] = { id, at: now, n };
+  s[key] = tools === undefined ? { id, at: now, n } : { id, at: now, n, tools };
   writeStore(file, s);
 }
 
@@ -189,6 +198,34 @@ export { isRetryableRunError as isRetryable };
 /** 重连后发给同一个 Agent 的话：它自己记得做到哪了，只需要告诉它「刚才断了、接着干」 */
 export const RECONNECT_PROMPT = "（系统消息：刚才连接中断，你上一轮被打断了。请从中断的地方继续——已经完成的不用重做、已经说过的不用重复，接着往下做完。）";
 
+/** 连接类操作超过这么久还没动静就当断线处理：不再干等 SDK 内部重试到超时（实测光等就等了 68 秒，用户只看到「等待开始处理」、不知道是在重连还是卡死） */
+export const CONNECT_TIMEOUT_MS = 30_000;
+/** 流式输出停滞这么久没有任何事件：取消这一轮、走上面的自动重连（重连时能看到进度、能续接） */
+const STALL_MS = 60_000;
+
+export function withTimeout<T>(p: Promise<T>, ms: number, label: string): Promise<T> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const t = new Promise<never>((_, rej) => {
+    timer = setTimeout(() => rej(new Error(`connect timeout: ${label}（${Math.round(ms / 1000)}s 无响应）`)), ms);
+    timer.unref?.();
+  });
+  return Promise.race([p, t]).finally(() => {
+    if (timer) clearTimeout(timer);
+  });
+}
+
+/**
+ * 连不上类错误说人话：是否算「连不上」用全产品共用的重试判断（core/retry 的 isRetryableRunError），不在这里另写一份关键词表；
+ * 保留英文原文（其它地方的重试判断还认得）。非连接类错误（鉴权/参数等）原样返回。
+ */
+export function friendlyConnError(e: unknown): Error {
+  const msg = e instanceof Error ? e.message : String(e ?? "");
+  if (isRetryableRunError(e)) {
+    return new Error(`Cursor 服务暂时连不上（${msg}）。已自动重连过，稍等再试一次；老不通多半是本机网络或代理问题。`);
+  }
+  return e instanceof Error ? e : new Error(msg);
+}
+
 export const SUBAGENTS: Record<string, { description: string; prompt: string; model: "inherit" }> = {
   researcher: {
     description: "只读调研：在指定仓库 / 目录里查某一个具体问题（某个模块怎么实现、某类脚本怎么写、某个接口被谁调用），返回带 path:line 的精简结论。可以同时派多个，各查各的。",
@@ -230,21 +267,29 @@ export function cursorSdk(o: CursorSdkOptions): AgentBackend {
       // 同一个任务的后续步骤续接同一个 Agent：它记得读过的文件和做过的事，不用每一步从头探索
       const keyId = sessionKey ? `${sessionKey}|${o.model ?? ""}|${cwd}` : undefined;
       const file = o.sessionFile ?? (process.env["HARNESS_SESSIONS_FILE"] || undefined);
+      // 这一轮实际要挂给 Agent 的工具集签名：插件/MCP 启停、提问通道有无变了，这个签名就变
+      const sig = toolsetSig([...(ask ? ["ask_user"] : []), ...Object.keys(hostTools ?? {})]);
       if (keyId && freshSession) sessionDel(keyId, file);
       const sess = keyId ? sessionInfo(keyId, file) : undefined;
       const maxRuns = o.sessionMaxRuns ?? DEFAULT_SESSION_MAX_RUNS;
-      const known = sess && (maxRuns <= 0 || sess.n < maxRuns) ? sess.id : undefined;
+      let known = sess && (maxRuns <= 0 || sess.n < maxRuns) ? sess.id : undefined;
       if (sess && !known) {
         // 续接太多次：服务端上下文随每轮变长，不新开则每轮发送成本一直涨；丢掉旧会话、新开一个（完整提示词照常发送，任务交接不丢）
         onProgress?.(`这个 Cursor 会话已连用 ${sess.n} 轮，自动新开会话以控制上下文…`, "status");
         sessionDel(keyId!, file);
+      }
+      if (sess && known && sess.tools !== sig) {
+        // 工具集跟这个会话创建时对不上（或旧存档根本没记工具集）：续接可能带着旧工具表走（插件挂不上、ask_user 调不到），丢掉新开一个，完整提示词照常发送、交接不丢
+        onProgress?.("工具集已变化（插件或提问通道），新开 Cursor 会话带上新工具…", "status");
+        sessionDel(keyId!, file);
+        known = undefined;
       }
       let agent: any;
       let resumed = false;
       if (known) {
         onProgress?.("沿用上一轮的 Cursor 会话（它记得读过的文件）…", "status");
         try {
-          agent = await mod.Agent.resume(known, agentOpts);
+          agent = await withTimeout(mod.Agent.resume(known, agentOpts), CONNECT_TIMEOUT_MS, "续接 Cursor 会话");
           resumed = true;
         } catch {
           sessionDel(keyId!, file); // 旧会话找不到了（过期 / 被清理）：新开一个
@@ -252,9 +297,13 @@ export function cursorSdk(o: CursorSdkOptions): AgentBackend {
       }
       if (!agent) {
         onProgress?.(`正在创建 Cursor Agent（模型 ${o.model ?? "composer-2.5"}）…`, "status");
-        agent = await mod.Agent.create(agentOpts);
+        try {
+          agent = await withTimeout(mod.Agent.create(agentOpts), CONNECT_TIMEOUT_MS, "创建 Cursor 会话");
+        } catch (e) {
+          throw friendlyConnError(e);
+        }
       }
-      if (keyId && agent.agentId) sessionSet(keyId, String(agent.agentId), file);
+      if (keyId && agent.agentId) sessionSet(keyId, String(agent.agentId), file, sig);
       onProgress?.("已创建，正在提交任务…", "status");
       // 中断监听要在 send 之前就挂上：创建 / 提交任务期间点停止，不能等到 run 出来才响应
       let run: any;
@@ -266,19 +315,23 @@ export function cursorSdk(o: CursorSdkOptions): AgentBackend {
         // 带图片时用 SDK 的多模态消息；图片路径也在 prompt 里，agent 想用文件工具再读也行
         const msg = (text: string) => (pics.length ? { text, images: pics.map(i => ({ data: i.data, mimeType: i.mime })) } : text);
         try {
-          run = await agent.send(msg(resumed ? resumePrompt ?? prompt : prompt));
+          run = await withTimeout(agent.send(msg(resumed ? resumePrompt ?? prompt : prompt)), CONNECT_TIMEOUT_MS, "提交任务给 Cursor");
         } catch (e) {
           // 续接的旧会话发不出去：丢掉它，新开一个、带完整提示再发一次
-          if (!resumed || signal.aborted) throw e;
+          if (!resumed || signal.aborted) throw friendlyConnError(e);
           try {
             agent.close();
           } catch {
             /* 关不掉也无所谓 */
           }
           onProgress?.("旧会话不可用，新开一个 Cursor Agent…", "status");
-          agent = await mod.Agent.create(agentOpts);
-          if (keyId && agent.agentId) sessionSet(keyId, String(agent.agentId), file);
-          run = await agent.send(msg(prompt));
+          try {
+            agent = await withTimeout(mod.Agent.create(agentOpts), CONNECT_TIMEOUT_MS, "创建 Cursor 会话");
+            if (keyId && agent.agentId) sessionSet(keyId, String(agent.agentId), file, sig);
+            run = await withTimeout(agent.send(msg(prompt)), CONNECT_TIMEOUT_MS, "提交任务给 Cursor");
+          } catch (e2) {
+            throw friendlyConnError(e2);
+          }
         }
         if (signal.aborted) onAbort(); // send 返回前已经被中断：补一次取消
         onProgress?.("任务已提交，等待 Cursor 开始处理…", "status");
@@ -287,8 +340,22 @@ export function cursorSdk(o: CursorSdkOptions): AgentBackend {
         try {
           const seen = new Set<string>();
           const consume = async (cur: any) => {
-            for await (const m of cur.stream()) {
-              for (const [line, kind] of describeMessage(m, seen)) {
+            // 长时间没有任何流事件（连接假死 / SDK 内部干等密钥交换）：取消这一轮，按连接超时走自动重连（界面能看到重连进度），不再无声干等到 SDK 自己超时
+            const it = cur.stream()[Symbol.asyncIterator]();
+            for (;;) {
+              let nxt: IteratorResult<any>;
+              try {
+                nxt = await withTimeout(it.next(), STALL_MS, "等待 Cursor 回复");
+              } catch (e) {
+                try {
+                  await cur.cancel?.();
+                } catch {
+                  /* 关不掉也无所谓 */
+                }
+                throw e;
+              }
+              if (nxt.done) break;
+              for (const [line, kind] of describeMessage(nxt.value, seen)) {
                 if (kind === "tool" || kind === "status" || kind === "error") {
                   textMerge.reset();
                   thinkMerge.reset();
@@ -317,12 +384,12 @@ export function cursorSdk(o: CursorSdkOptions): AgentBackend {
                 } catch {
                   /* 关不掉也无所谓 */
                 }
-                agent = await mod.Agent.resume(id, agentOpts);
-                run = await agent.send(RECONNECT_PROMPT);
+                agent = await withTimeout(mod.Agent.resume(id, agentOpts), CONNECT_TIMEOUT_MS, "续接 Cursor 会话");
+                run = await withTimeout(agent.send(RECONNECT_PROMPT), CONNECT_TIMEOUT_MS, "提交任务给 Cursor");
                 onProgress?.("重连成功，Agent 接着做", "status");
                 return;
               } catch (e) {
-                if (signal.aborted || attempt >= RECONNECT_DELAYS.length || !isRetryableRunError(e)) throw e;
+                if (signal.aborted || attempt >= RECONNECT_DELAYS.length || !isRetryableRunError(e)) throw friendlyConnError(e);
               }
             }
           };
@@ -350,7 +417,7 @@ export function cursorSdk(o: CursorSdkOptions): AgentBackend {
           // 结论已经写完，收尾状态却不是 finished：把结论交出去，别整轮标失败
           if (r.status !== "finished") {
             if (looksLikeFinishedReply(result)) return { text: result, usage: toUsage(r.usage) };
-            throw new Error(r.error?.message ?? `Cursor run ${r.status}`);
+            throw friendlyConnError(r.error?.message ?? `Cursor run ${r.status}`);
           }
           return { text: result, usage: toUsage(r.usage) };
         } catch (e) {

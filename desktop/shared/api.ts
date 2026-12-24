@@ -709,6 +709,10 @@ export interface HarnessApi {
   inspectRepo(dir: string): Promise<RepoInspectDTO>;
   cloneRepo(url: string, parentDir: string, name: string): Promise<{ ok: boolean; path?: string; error?: string }>;
   openPath(p: string): Promise<void>;
+  /** 打开 home 里的交付物文件（CR 报告等，扩展名白名单在主进程）；返回错误文案，空串=已打开 */
+  openFilePath(p: string): Promise<string>;
+  /** 读 home 里的 HTML 交付物文本给产物栏内嵌展示（非法路径 / 过大 / 不存在返回 null） */
+  readTextFile(p: string): Promise<string | null>;
   /**
    * 用设置里的「代码跳转 IDE」打开路径：任务工作区目录，或改动列表里的文件（可带行号）。
    * 传字符串时等同于 { path }。

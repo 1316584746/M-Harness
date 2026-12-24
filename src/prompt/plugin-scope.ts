@@ -29,11 +29,25 @@ const NOISE = new Set(["io", "dbx", "github", "com", "org", "cn", "console", "pl
 /** 工具名 plugin__<seg>__<tool> 的插件段；不是插件工具返回 undefined */
 export const pluginSeg = (name: string): string | undefined => (name.startsWith("plugin__") ? name.split("__")[1] : undefined);
 
-function triggerFor(seg: string): RegExp | undefined {
+const escRe = (s: string): string => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+
+/** 从插件自己的工具名里派生触发词（通用来源，不维护词表）：如 create_job → create / job */
+function toolWordsFor(tools: Tool[], seg: string): string[] {
+  const words = new Set<string>();
+  for (const t of tools) {
+    if (pluginSeg(t.name) !== seg) continue;
+    const suffix = t.name.split("__").slice(2).join("__");
+    for (const w of suffix.split(/[^a-zA-Z0-9]+/).map(s => s.toLowerCase())) if (w.length >= 3 && !NOISE.has(w) && !/^\d+$/.test(w)) words.add(w);
+  }
+  return [...words];
+}
+
+function triggerFor(seg: string, toolWords: string[] = []): RegExp | undefined {
   const parts: string[] = [];
   for (const [key, terms] of TRIGGERS) if (key.test(seg)) parts.push(terms);
-  // 没登记过的插件：用它的名字本身当触发词（比如 foo-bar 插件，话里提到 foo 或 bar 就挂）
-  for (const w of seg.split(/[^a-zA-Z0-9]+/).map(s => s.toLowerCase())) if (w.length >= 3 && !NOISE.has(w) && !/^\d+$/.test(w)) parts.push(w.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"));
+  // 没登记过的插件：用插件名本身 + 它工具名里的词当触发词（比如 acme_weather 的 get_forecast，用户提到 forecast 就挂）
+  for (const w of seg.split(/[^a-zA-Z0-9]+/).map(s => s.toLowerCase())) if (w.length >= 3 && !NOISE.has(w) && !/^\d+$/.test(w)) parts.push(escRe(w));
+  for (const w of toolWords) parts.push(escRe(w));
   return parts.length ? new RegExp(parts.join("|"), "i") : undefined;
 }
 
@@ -61,8 +75,8 @@ function isNamed(seg: string, text: string): boolean {
 }
 
 /** 命中的触发词个数（去重）+ 插件名本身被点名 */
-function scorePlugin(seg: string, text: string): number {
-  const re = triggerFor(seg);
+function scorePlugin(seg: string, text: string, toolWords: string[] = []): number {
+  const re = triggerFor(seg, toolWords);
   if (!re || !re.test(text)) return 0;
   const matches = text.match(new RegExp(re.source, "gi")) ?? [];
   const distinct = new Set(matches.map(m => m.toLowerCase()));
@@ -76,7 +90,7 @@ function scorePlugin(seg: string, text: string): number {
 export function scopePluginTools(tools: Tool[], texts: string[], maxPlugins = MAX_PLUGINS_PER_TURN): PluginScope {
   const text = texts.filter(Boolean).join("\n");
   const segs = [...new Set(tools.map(t => pluginSeg(t.name)).filter((s): s is string => !!s))];
-  const scored = segs.map(s => ({ s, score: scorePlugin(s, text) })).filter(x => x.score > 0);
+  const scored = segs.map(s => ({ s, score: scorePlugin(s, text, toolWordsFor(tools, s)) })).filter(x => x.score > 0);
   const byScore = scored.slice().sort((a, b) => b.score - a.score);
   const top = new Set(byScore.slice(0, Math.max(1, maxPlugins)).map(x => x.s));
   // 输出保持原顺序，调用方 / 测试拿到的 kept 稳定

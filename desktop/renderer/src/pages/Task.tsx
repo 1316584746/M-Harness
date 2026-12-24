@@ -5,6 +5,8 @@ import { api } from "../api";
 import { BranchPicker } from "../components/BranchPicker";
 import { Icon } from "../components/Icon";
 import { Markdown } from "../components/Markdown";
+import { ReportFrame } from "../components/ReportFrame";
+import { textFileLink } from "../lib/fileLink";
 import { tidyReply } from "../lib/flatMarkdown";
 import { ModelPicker } from "../components/ModelPicker";
 import { useSlashMenu } from "../components/SlashMenu";
@@ -326,6 +328,14 @@ export function TaskPage({
   useEffect(() => {
     loadRef.current();
   }, [state.configText, pop === "repo" || pop === "info"]);
+  // 数据目录（home）：CR 报告 HTML 落盘到 home/cr-reports/，仓库外，不进 git
+  const [dataHome, setDataHome] = useState("");
+  useEffect(() => {
+    void api
+      .dataDirGet()
+      .then(v => setDataHome(v?.current ?? ""))
+      .catch(() => {});
+  }, []);
   const bar = useRef<HTMLDivElement>(null);
   useEffect(() => {
     if (!pop) return;
@@ -783,7 +793,9 @@ export function TaskPage({
     const up = o.stepId && stepDef ? upstreamBlock(rounds, o.stepId, stepDef.name) : undefined;
     // 内置和自定义的步骤都带上：这一步的最后一条回复就是左边的产物，不能只是「已写入飞书」+ 链接
     const deliver = stepDef
-      ? `【产物要求】这一步的最后一条回复会原样显示在左边「产物」里给用户审阅。即使你同时把内容写进了飞书文档 / 知识库 / 别的地方，最后一条回复仍然必须是完整的「${stepDef.name}」正文（和写进去的内容一致），不要只回复「已写入…」加链接和几条要点；链接最多在开头用一行带过。`
+      ? o.stepId === "review"
+        ? `【产物要求】代码CR 的完整结果写成提示词第 6 步说的 HTML 报告文件，左边「产物」栏会内嵌展示那个文件。最后一条回复只按第 6 步的三行格式（结论一句 + 报告链接 + 逐仓计数），不要粘贴报告全文；本条与一般产物要求冲突时以 CR 提示词第 6 步为准。`
+        : `【产物要求】这一步的最后一条回复会原样显示在左边「产物」里给用户审阅。即使你同时把内容写进了飞书文档 / 知识库 / 别的地方，最后一条回复仍然必须是完整的「${stepDef.name}」正文（和写进去的内容一致），不要只回复「已写入…」加链接和几条要点；链接最多在开头用一行带过。`
       : undefined;
     const extraAll = [up, extra, deliver, answerFirstExtra()].filter(Boolean).join("\n\n") || undefined;
     const opts = { fresh: o.fresh, ...(extraAll ? { extra: extraAll } : {}), ...(o.stepId && stepDef ? { step: { id: o.stepId, name: stepDef.name } } : {}), ...(prevDone ? { rework: true } : {}), ...(instruction ? { question: instruction } : {}), ...(o.stepId && READ_ONLY_STEPS.has(o.stepId) ? { readOnly: true } : {}) };
@@ -910,7 +922,19 @@ export function TaskPage({
   const shown = useMemo(() => productDisplayRound(cur, rounds), [cur, rounds]);
   const updating = !!(cur && shown && cur !== shown && cur.ai?.status === "running");
   const picked = task.repos.map(n => repos.find(r => r.name === n) ?? ({ name: n, path: "", status: { exists: false, changed: 0, ahead: 0, behind: 0 } } as RepoInfo));
-  const stepVars = { taskTitle: task.title, taskId: task.id, repoPath: picked.find(r => r.path)?.path ?? "未关联仓库" };
+  const crStamp = useMemo(() => {
+    const d = new Date();
+    const p = (n: number) => String(n).padStart(2, "0");
+    return `${d.getFullYear()}${p(d.getMonth() + 1)}${p(d.getDate())}-${p(d.getHours())}${p(d.getMinutes())}${p(d.getSeconds())}`;
+  }, [task.id]);
+  const crReportPath = dataHome ? `${dataHome.replace(/[\\/]+$/, "")}/cr-reports/cr-${task.id}-${crStamp}.html` : "";
+  const stepVars = {
+    taskTitle: task.title,
+    taskId: task.id,
+    repoPath: picked.find(r => r.path)?.path ?? "未关联仓库",
+    crReportPath: crReportPath || "（未获取到数据目录）",
+    crReportUrl: crReportPath ? `file:///${encodeURI(crReportPath.replace(/\\/g, "/"))}` : "",
+  };
   const free = repos.filter(r => !task.repos.includes(r.name));
 
   // 右侧「对话」整列 memo 起来：输入框每敲一个字本页都会重渲染，历史一多，老的轮次（步骤行 / Markdown / 工具）没必要跟着重算
@@ -1007,6 +1031,17 @@ export function TaskPage({
                       >
                         看全文 →
                       </a>
+                      {/* CR 等交付物：对话里直接给 HTML 报告链接（点开系统浏览器，打印/存 PDF）；产物栏内嵌同一份报告 */}
+                      {(() => {
+                        const u = textFileLink(r.ai.text);
+                        if (!u) return null;
+                        const line = (r.ai.text ?? "").split("\n").find(l => l.includes(u)) ?? `[打开报告](${u})`;
+                        return (
+                          <span className="step-cr-link">
+                            <Markdown text={tidyReply(line)} />
+                          </span>
+                        );
+                      })()}
                     </div>
                   )}
                   {/* 自由对话（无 step）：事件流若仍没有主文，用落盘 text 兜底。追问同步产物走 brief，正文在左侧，这里不重复贴。
@@ -1046,6 +1081,8 @@ export function TaskPage({
   );
   // 左侧产物 Markdown 也在输入时不重算（产物往往很长）
   const shownMd = useMemo(() => (shown?.ai?.text ? tidyReply(productBody(shown.ai.text)) : ""), [shown?.ai?.text]);
+  // 这轮回复带本地 HTML 交付物链接（CR 报告）：产物栏内嵌展示报告本身，对话里留链接
+  const shownCrUrl = useMemo(() => textFileLink(shown?.ai?.text), [shown?.ai?.text]);
 
   return (
     <section className="task" data-testid="task-page" data-phase={phase}>
@@ -1290,7 +1327,11 @@ export function TaskPage({
               {/* 左边只放阶段产物（比如方案设计生成后的内容）；思考、工具调用这些过程在右侧事件流里 */}
               <div className="out-body" data-testid="out-body">
                 {shown?.ai?.text && (shown.ai.status === "done" || updating) ? (
-                  <Markdown text={shownMd} />
+                  shownCrUrl ? (
+                    <ReportFrame url={shownCrUrl} />
+                  ) : (
+                    <Markdown text={shownMd} />
+                  )
                 ) : cur.ai && (cur.ai.status === "error" || cur.ai.status === "aborted") ? (
                   // 失败 / 中断且没有可回退的旧产物：提示见右侧；有旧产物时上面分支已显示
                   <div className="out-empty">这一轮没有产出，详情见右侧对话</div>

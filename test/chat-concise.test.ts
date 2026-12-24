@@ -7,6 +7,9 @@ import { parseConfig } from "../src/config";
 describe("对话回复要简短：不要「待确认 / 还没确定 / 假设」这类废话", () => {
   it("AGENT_EFFICIENCY：先回应用户再说结果；不写待确认/未确定/假设等模板清单", () => {
     expect(AGENT_EFFICIENCY).toContain("先回应用户这句话");
+    expect(AGENT_EFFICIENCY).toContain("问在不在就回一句「在」、不要顺带汇报进度或复盘");
+    expect(AGENT_EFFICIENCY).toContain("结论/状态单独放第一行");
+    expect(AGENT_EFFICIENCY).toContain("不要把背景、过程、结果、待办揉成一大段长句");
     expect(AGENT_EFFICIENCY).toContain("再说结果本身");
     expect(AGENT_EFFICIENCY).toContain("不要写「待确认」「未确定」「待定」「假设」「风险点」「下一步建议」");
     expect(AGENT_EFFICIENCY).toContain("简单事几句话说清即可");

@@ -123,6 +123,20 @@ export function capToolGroups<T extends Tool>(tools: T[], budgetTokens: number, 
   return { kept, dropped, droppedGroups };
 }
 
+/** 简单问题的长度门槛（字符）：一句话短问题用低思考强度跑。单一通用门槛，不按问法内容写死。 */
+const SIMPLE_MAX_CHARS = 40;
+
+/**
+ * 简单问题判定（通用规则，不看具体问法/关键词）：去掉开头 @ 提及后，单行、无代码块、且不超过上面的长度门槛。
+ * 命中的自动用低思考强度跑（模型照常答），省时间省 token；不命中的一律按原档位跑，不猜。
+ */
+export function isSimpleQuestion(text: string): boolean {
+  const q = text.trim().replace(/^@\S+\s*/, "");
+  if (!q || q.length > SIMPLE_MAX_CHARS) return false;
+  if (/[\n`]/.test(q)) return false;
+  return true;
+}
+
 /** 装配好的运行时：配置 + provider 注册表 + 护栏 + trace，CLI / 通道 / 桌面端共用 */
 export class Runtime {
   readonly registry: ProviderRegistry;
@@ -203,7 +217,9 @@ export class Runtime {
   async runTask(req: TaskRequest): Promise<RunResult & { runId: string; traceFile: string; provider: string }> {
     const mode = req.mode ?? "local";
     const providerName = req.provider ?? this.config.defaultProvider;
-    const provider = this.registry.get(providerName, req.model, req.effort);
+    // 简单问题别用高思考强度硬想（费 token、答得慢）：短、无代码/链接的一句话问题自动降到 low（用户在界面上显式选的思考强度优先，不覆盖）
+    const effo = req.effort ?? (isSimpleQuestion(req.question ?? req.input) ? "low" : undefined);
+    const provider = this.registry.get(providerName, req.model, effo);
     // 能力只看声明不看厂商名：下面组装工具/提示/转发参数都按 caps 来（driven = 走软件 loop）
     const caps = providerCaps(provider);
     const runId = newRunId();

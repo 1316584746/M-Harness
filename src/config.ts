@@ -436,7 +436,12 @@ export class ProviderRegistry {
     const hit = this.cache.get(k);
     if (hit) return hit;
     const c = this.cfg.providers[name];
-    if (!c) throw new Error(this.names().length === 0 ? "还没有配置模型：到「设置 → 模型」里添加一个并填好 Key" : `未知 provider：${name || "（未选择）"}，可用：${this.names().join(", ")}`);
+    if (!c) {
+      // 配置里没有、但缓存里有现成的（调用方直接塞的 provider）：带 effort 覆盖时退回原实例（覆盖只对走配置构建的生效），别误报「没配置模型」
+      const plain = !model ? this.cache.get(name) : undefined;
+      if (plain) return plain;
+      throw new Error(this.names().length === 0 ? "还没有配置模型：到「设置 → 模型」里添加一个并填好 Key" : `未知 provider：${name || "（未选择）"}，可用：${this.names().join(", ")}`);
+    }
     let withModel: ProviderConfig = model && (c.type === "openai-compat" || c.type === "anthropic" || c.type === "cursor-sdk" || c.type === "google-antigravity") ? { ...c, model } : c;
     if (effort && (withModel.type === "openai-compat" || withModel.type === "cursor-sdk")) withModel = withEffort(withModel, effort);
     const p = buildProvider(name, withModel);

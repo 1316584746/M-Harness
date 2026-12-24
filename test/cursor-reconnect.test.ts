@@ -2,7 +2,7 @@ import { describe, it, expect, afterEach } from "vitest";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { isRetryable, sessionDel, sessionGet, sessionInfo, sessionSet, sessionsResetMemory, RECONNECT_DELAYS } from "../src/models/cursor-sdk";
+import { friendlyConnError, isRetryable, sessionDel, sessionGet, sessionInfo, sessionSet, sessionsResetMemory, toolsetSig, withTimeout, RECONNECT_DELAYS } from "../src/models/cursor-sdk";
 
 const dirs: string[] = [];
 function tmpFile(): string {
@@ -80,6 +80,19 @@ describe("会话存档：软件重启后还能接回", () => {
     sessionsResetMemory();
     expect(sessionGet("k", f)).toBe("agent-4");
   });
+  it("工具集签名：顺序无关、同集合同签名，不同集合不同签名", () => {
+    expect(toolsetSig(["b", "a", "ask_user"])).toBe(toolsetSig(["ask_user", "a", "b"]));
+    expect(toolsetSig(["a"])).not.toBe(toolsetSig(["a", "ask_user"]));
+    expect(toolsetSig([])).not.toBe(toolsetSig(["a"]));
+  });
+
+  it("存档带工具集签名：重启后仍能读到", () => {
+    const f = tmpFile();
+    sessionSet("tk", "ag-t", f, "sig123");
+    sessionsResetMemory();
+    expect(sessionInfo("tk", f)).toMatchObject({ id: "ag-t", tools: "sig123" });
+  });
+
   it("续接计数：同 id 反复记录递增，换 id 归零（会话轮换靠它判断）", () => {
     const f = tmpFile();
     sessionSet("rk", "ag-1", f);
@@ -91,5 +104,25 @@ describe("会话存档：软件重启后还能接回", () => {
     expect(sessionInfo("rk", f)).toMatchObject({ id: "ag-1", n: 2 });
     sessionSet("rk", "ag-2", f);
     expect(sessionInfo("rk", f)).toMatchObject({ id: "ag-2", n: 0 });
+  });
+});
+
+describe("连接超时与连不上时的错误文案", () => {
+  it("密钥交换连不上：说人话，且保留可重试标记", () => {
+    const e = friendlyConnError(new Error("[unknown] Failed to connect to API key exchange endpoint: fetch failed"));
+    expect(e.message).toContain("Cursor 服务暂时连不上");
+    expect(e.message).toContain("fetch failed");
+    expect(isRetryable(e)).toBe(true);
+  });
+
+  it("普通错误原样返回", () => {
+    const orig = new Error("参数错误");
+    expect(friendlyConnError(orig)).toBe(orig);
+  });
+
+  it("withTimeout：超时按连接超时报错（可重试），及时完成原样返回", async () => {
+    await expect(withTimeout(new Promise(() => {}), 20, "续接 Cursor 会话")).rejects.toThrow(/connect timeout/);
+    await expect(withTimeout(new Promise(() => {}), 20, "续接 Cursor 会话")).rejects.toSatisfy((e: Error) => isRetryable(e));
+    await expect(withTimeout(Promise.resolve(42), 1000, "x")).resolves.toBe(42);
   });
 });
