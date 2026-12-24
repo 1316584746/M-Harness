@@ -61,6 +61,8 @@ export interface TaskRequest {
   signal?: AbortSignal;
   /** 覆盖工作区（沙箱根） */
   workspace?: string;
+  /** 额外可写根（任务多仓时其它仓的隔离工作区目录）：主根之外的仓也能读写，去掉与主根相同的 */
+  workspaceRoots?: string[];
   system?: string;
   /** 只对本次覆盖 provider 的默认模型 */
   model?: string;
@@ -230,6 +232,10 @@ export class Runtime {
       req.approve ?? (mode === "channel" && !req.guest && this.config.channels.autoApprove ? approveAll : denyAll);
 
     const root = req.workspace ? path.resolve(req.workspace) : this.workspace;
+    // 任务多仓：其它仓的隔离工作区也挂上（去重、排除主根自己）
+    const extraRoots = req.workspaceRoots?.some(r => typeof r === "string" && r.trim())
+      ? [...new Set(req.workspaceRoots.filter(r => typeof r === "string" && r.trim()).map(r => path.resolve(r)).filter(r => r !== root))]
+      : undefined;
     await this.prepare();
     const skills = caps.driven ? this.allSkills(root).filter(s => s.enabled) : [];
     const localRead = mode === "local" && !req.guest ? (this.extra?.readTools?.() ?? []) : [];
@@ -337,7 +343,7 @@ export class Runtime {
           execute: async args => {
             const parsed = t.schema.safeParse(args ?? {});
             if (!parsed.success) return `参数错误：${parsed.error.message}`;
-            return t.run(parsed.data, { signal, root, ask }).catch(e => `工具异常：${e?.message ?? e}`);
+            return t.run(parsed.data, { signal, root, extraRoots, ask }).catch(e => `工具异常：${e?.message ?? e}`);
           },
         };
       }
@@ -348,7 +354,7 @@ export class Runtime {
     const mcpHost: Record<string, HostTool> =
       provider.kind === "agent" && caps.hostTools && mcpScope
         ? {
-            ...toHostTools(optionalMcp, { guard, approve, root, signal, ask, emit }),
+            ...toHostTools(optionalMcp, { guard, approve, root, extraRoots, signal, ask, emit }),
             find_tool: findToolHostTool({
               servers: () => this.mcp.status(),
               tools: () => this.tools,
@@ -364,7 +370,7 @@ export class Runtime {
         : undefined;
     const hostTools =
       provider.kind === "agent" && caps.hostTools
-        ? { ...toHostTools(agentPlugins, { guard, approve, root, signal, ask, emit }), ...mcpHost, ...gitHost, ...(req.hostTools ?? {}) }
+        ? { ...toHostTools(agentPlugins, { guard, approve, root, extraRoots, signal, ask, emit }), ...mcpHost, ...gitHost, ...(req.hostTools ?? {}) }
         : undefined;
 
     // 按需挂载时没挂上的插件：模型自己调 load_tools 按需挂；外部 Agent 只能查（find_tool）后请用户点名
@@ -422,6 +428,7 @@ export class Runtime {
       emit,
       signal: req.signal,
       root,
+      extraRoots,
       runId,
       caps,
       // 续接只在声明支持 resume 的后端启用；每次新进程的 CLI 不转发 sessionKey

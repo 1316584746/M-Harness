@@ -392,6 +392,8 @@ export interface RunRequest {
   /** 这条消息附带的图片（本机文件绝对路径，粘贴的图片先由 saveImage 存好） */
   images?: string[];
   workspace?: string;
+  /** 额外可写根（任务多仓隔离工作区，主 workspace 之外的仓目录） */
+  workspaceRoots?: string[];
   /** 只对本次覆盖该 provider 的默认模型 */
   model?: string;
   /** 只对本次覆盖思考强度（low / medium / high / max；不改配置，不传用配置默认） */

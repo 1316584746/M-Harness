@@ -2,8 +2,18 @@ import fs from "node:fs/promises";
 import path from "node:path";
 import { spawn } from "node:child_process";
 import { z } from "zod";
-import type { Tool } from "../core/types";
-import { resolveInside } from "./sandbox";
+import type { Tool, ToolCtx } from "../core/types";
+import { isInside, resolveInsideAny } from "./sandbox";
+
+/** 本轮可访问的沙箱根：主根 + 任务其它仓的隔离工作区 */
+const rootsOf = (ctx: ToolCtx): string[] => [ctx.root, ...(ctx.extraRoots ?? [])];
+/** 写入结果里显示相对短路径：按文件实际落在哪个根算 */
+function displayPath(ctx: ToolCtx, file: string, fallback: string): string {
+  for (const r of rootsOf(ctx)) {
+    if (isInside(path.resolve(r), file)) return path.relative(path.resolve(r), file) || fallback;
+  }
+  return fallback;
+}
 
 const MAX_OUT = 200_000;
 
@@ -29,7 +39,7 @@ export const readFile: Tool = {
     limit: z.number().int().min(1).max(2000).optional().describe("读取行数"),
   }),
   async run({ path: p, offset, limit }, ctx) {
-    const file = resolveInside(ctx.root, p);
+    const file = resolveInsideAny(rootsOf(ctx), p);
     const text = await fs.readFile(file, "utf8");
     if (!offset && !limit) return text;
     const lines = text.split(/\r?\n/);
@@ -50,10 +60,10 @@ export const writeFile: Tool = {
     content: z.string().describe("完整文件内容"),
   }),
   async run({ path: p, content }, ctx) {
-    const file = resolveInside(ctx.root, p);
+    const file = resolveInsideAny(rootsOf(ctx), p);
     await fs.mkdir(path.dirname(file), { recursive: true });
     await fs.writeFile(file, content, "utf8");
-    return `已写入 ${path.relative(ctx.root, file) || p}（${content.length} 字符）`;
+    return `已写入 ${displayPath(ctx, file, p)}（${content.length} 字符）`;
   },
 };
 
@@ -63,7 +73,7 @@ export const listDir: Tool = {
   risk: "read",
   schema: z.object({ path: z.string().default(".").describe("目录路径，默认沙箱根目录") }),
   async run({ path: p }, ctx) {
-    const dir = resolveInside(ctx.root, p);
+    const dir = resolveInsideAny(rootsOf(ctx), p);
     const entries = await fs.readdir(dir, { withFileTypes: true });
     return (
       entries
@@ -85,7 +95,7 @@ export const runCommand: Tool = {
     timeoutSec: z.number().int().min(1).max(600).optional(),
   }),
   run({ command, cwd, timeoutSec }, ctx) {
-    const workdir = resolveInside(ctx.root, cwd ?? ".");
+    const workdir = resolveInsideAny(rootsOf(ctx), cwd ?? ".");
     return new Promise<string>(resolve => {
       const child = spawn(command, { cwd: workdir, shell: true, windowsHide: true });
       const chunks: Buffer[] = [];

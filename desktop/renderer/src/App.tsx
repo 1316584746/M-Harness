@@ -198,6 +198,8 @@ function Shell({ state, refresh }: { state: AppState; refresh: () => void }) {
       void live.current.send(`${groupTag(m.from, !!m.guest)} ${m.text}`, undefined, runInput, {
         sid: s.id,
         groupReq: m.reqId,
+        // 多仓任务：其它仓的工作区一并绑成可写根（主根走 session.workspace 的第一个仓）
+        ...(repos.length > 1 ? { workspaceRoots: repos.map(r => r.path) } : {}),
         ...(rev ? { step: { id: rev.id, name: rev.name }, revise: true, rework: true } : stepDef ? { step: { id: stepDef.id, name: stepDef.name } } : {}),
         ...(holdPending ? { pendingStep: holdPending } : {}),
         ...(m.images?.length ? { images: m.images } : {}),

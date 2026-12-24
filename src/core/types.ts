@@ -82,6 +82,8 @@ export interface ToolCtx {
   signal: AbortSignal;
   /** 沙箱根目录：文件类工具只能访问它之内 */
   root: string;
+  /** 额外可写根（任务多仓隔离工作区，主根之外的仓）：绝对路径落在任一根内即可，相对路径仍以主根为基 */
+  extraRoots?: string[];
   /** 向操作人提问（只有桌面端的对话提供；没有就不能问） */
   ask?: Asker;
   /** 把新工具挂进这一轮的可用工具里（模型自己调 load_tools 挂插件 / MCP 工具后，下一步就能直接调） */

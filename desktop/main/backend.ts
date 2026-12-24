@@ -1810,6 +1810,9 @@ export class Backend {
         provider: req.provider,
         history: req.history,
         workspace: req.workspace,
+        ...(Array.isArray(req.workspaceRoots) && req.workspaceRoots.length
+          ? { workspaceRoots: req.workspaceRoots.filter(p => typeof p === "string" && p.trim()).slice(0, 8) }
+          : {}),
         model: req.model,
         effort: req.effort,
         disabledTools: req.disabledTools,

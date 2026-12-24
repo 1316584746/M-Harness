@@ -37,6 +37,8 @@ export interface RunOptions {
   signal?: AbortSignal;
   /** 沙箱根目录 */
   root: string;
+  /** 额外可写根（任务多仓隔离工作区）：透传给工具 ctx，主根之外的仓也能读写 */
+  extraRoots?: string[];
   runId?: string;
   /** 供给方能力声明（归一后的）：委托路径按它决定转发哪些参数（图片内联/续接等），不给则按 kind 默认 */
   caps?: ResolvedProviderCaps;
@@ -145,7 +147,7 @@ function withTimeout(signal: AbortSignal | undefined, ms: number | undefined, de
 export async function runAgent(
   opts: Omit<RunOptions, "provider" | "emit" | "signal"> & { model: ModelAdapter; emit: Emit; signal: AbortSignal },
 ): Promise<RunResult> {
-  const { model, emit, signal, root } = opts;
+  const { model, emit, signal, root, extraRoots } = opts;
   // 工具输出被截断时留下完整内容，并从这一步起把 read_tool_output 交给模型，让它能取回被截掉的部分
   const store = new ToolOutputStore();
   const tools: Tool[] = [...opts.tools];
@@ -299,7 +301,7 @@ export async function runAgent(
     const elapsed = new Map<string, number>();
     if (canParallel) {
       const t0 = Date.now();
-      const results = await Promise.all(runnable.map(p => precomputed.get(p.id) ?? p.tool.run(p.args, { signal, root, ask: opts.ask, addTools }).catch(e => `工具异常：${e?.message ?? e}`)));
+      const results = await Promise.all(runnable.map(p => precomputed.get(p.id) ?? p.tool.run(p.args, { signal, root, extraRoots, ask: opts.ask, addTools }).catch(e => `工具异常：${e?.message ?? e}`)));
       runnable.forEach((p, i) => {
         outputs.set(p.id, results[i]!);
         elapsed.set(p.id, precomputed.has(p.id) ? 0 : Date.now() - t0);
@@ -314,7 +316,7 @@ export async function runAgent(
           continue;
         }
         const t1 = Date.now();
-        const out = await p.tool.run(p.args, { signal, root, ask: opts.ask, addTools }).catch(e => `工具异常：${e?.message ?? e}`);
+        const out = await p.tool.run(p.args, { signal, root, extraRoots, ask: opts.ask, addTools }).catch(e => `工具异常：${e?.message ?? e}`);
         outputs.set(p.id, out);
         elapsed.set(p.id, Date.now() - t1);
         if (p.tool.risk !== "read") readCache.clear(); // 写操作后先前的读取结果作废

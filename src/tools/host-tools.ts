@@ -8,6 +8,8 @@ export interface HostToolEnv {
   guard: Guardrails;
   approve: Approver;
   root: string;
+  /** 额外可写根（任务多仓隔离工作区） */
+  extraRoots?: string[];
   signal: AbortSignal;
   ask?: Asker;
   emit?: Emit;
@@ -37,7 +39,7 @@ export function toHostTools(tools: Tool[], env: HostToolEnv): Record<string, Hos
           emit({ type: "tool_blocked", step: 0, name: tool.name, reason: verdict.reason });
           return `被护栏拒绝：${verdict.reason}`;
         }
-        const output = await tool.run(parsed.data, { signal: env.signal, root: env.root, ask: env.ask }).catch(e => `工具异常：${e?.message ?? e}`);
+        const output = await tool.run(parsed.data, { signal: env.signal, root: env.root, extraRoots: env.extraRoots, ask: env.ask }).catch(e => `工具异常：${e?.message ?? e}`);
         return truncate(output, MAX_OUT);
       },
     };

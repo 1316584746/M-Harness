@@ -692,7 +692,6 @@ export function TaskPage({
       ...(o?.resume || !!contOnly ? { resume: true } : {}),
     };
     const { extra: runExtra, readOnly: readOnlyStep, ...sendOpts } = opts as typeof opts & { readOnly?: boolean };
-    const need = turns.length === 0 || task.ctxSent !== sigOf(task) || !!sendOpts.fresh;
     // AI 还在运行：先排队，这一轮结束后自动发
     // 一律带上这个任务自己的对话 id：不依赖「当前打开的是哪个对话」，切换任务时不会发到别人的对话里
     if (running && liveAsk && liveAsk.questions.length === 1 && !imgs.length && !pst.length) {
@@ -702,13 +701,15 @@ export function TaskPage({
       tasks.update(task.id, { ctxSent: sigOf(task) });
       return;
     }
-    const sendNow = (input: string, ws?: string, wt?: Record<string, { path: string; branch?: string }>) => {
+    const sendNow = (input: string, ws?: string, wt?: Record<string, { path: string; branch?: string }>, roots?: string[]) => {
       if (running) chat.enqueue(text, onChanged, input, imgs, sendOpts.step, pst, task.sessionId, !!sendOpts.revise, !!sendOpts.rework, sendOpts.pendingStep);
       else
         void chat.send(text, onChanged, input, {
           ...sendOpts,
           sid: task.sessionId,
           ...(ws ? { workspace: ws } : {}),
+          // 任务的关联仓库有几个就绑几个可写根（主根是第一个仓的目录，其余仓的工作区/原仓目录一并放行）
+          ...(roots?.length ? { workspaceRoots: roots } : {}),
           ...(imgs.length ? { images: imgs } : {}),
           ...(pst.length ? { pastes: pst } : {}),
         });
@@ -727,11 +728,19 @@ export function TaskPage({
             })
             .filter((r): r is NonNullable<typeof r> => !!r)
         : repos;
-      const base = need ? `${preamble(taskForPreamble(task, prep.wt), preRepos, state.larkBound)}\n\n${text}` : undefined;
+      // 本轮刚懒建出新工作区时也要重发任务说明：用“合并新工作区之后”的任务算签名，和已盖章的比——对不上就重发，说明里才带各仓隔离工作区路径。
+      // 旧逻辑在准备工作区之前就算好签名、盖章却把新工作区算进去：新仓工作区建好那一轮恰好不重发，之后签名已对齐就永远不再发，AI 上下文里只剩第一个仓的工作区。
+      const needNow = turns.length === 0 || task.ctxSent !== sigOf(taskForPreamble(task, prep.wt)) || !!sendOpts.fresh;
+      const base = needNow ? `${preamble(taskForPreamble(task, prep.wt), preRepos, state.larkBound)}\n\n${text}` : undefined;
       // extra：只发给 AI、不存进对话记录的附加内容（比如这一步已有的产物）
       const runInput = runExtra ? `${base ?? text}\n\n${runExtra}` : base;
       const withNote = prep.note ? `${runInput ?? text}\n\n${prep.note}` : (runInput ?? text);
-      sendNow(withNote, prep.ws, prep.wt);
+      const roots = prep.wt
+        ? Object.values(prep.wt).map(w => w.path).filter(Boolean)
+        : inRepo
+          ? task.repos.map(n => repos.find(r => r.name === n)?.path).filter((p): p is string => !!p)
+          : undefined;
+      sendNow(withNote, prep.ws, prep.wt, roots);
     })();
   };
   // 联调 / 提测开始前：「先把未提交的改动提交掉」——工作区有改动时弹框确认，应用自己 commit，不靠 AI 弹卡片
