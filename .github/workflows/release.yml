@@ -13,7 +13,33 @@ permissions:
   contents: write
 
 jobs:
+  # 门禁：类型检查 + 全量单测。独立 job（不再绑在 Linux 打包格上）：
+  # 红了 build 不跑、release 不发，整版拦下，而不是打包格失败却发残缺包。
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+
+      - run: npm ci
+
+      - name: 类型检查
+        run: npm run typecheck
+
+      # git 相关测试要提交，CI 机器没有 git 身份，先配上；偶发超时允许重试 2 次。
+      - name: 单元测试
+        run: |
+          git config --global user.email "ci@example.com"
+          git config --global user.name "ci"
+          git config --global init.defaultBranch main
+          npm test -- --retry=2
+
   build:
+    needs: test
     strategy:
       fail-fast: false
       matrix:
@@ -47,20 +73,6 @@ jobs:
           fi
 
       - run: npm ci
-
-      - name: 类型检查
-        if: matrix.name == 'linux'
-        run: npm run typecheck
-
-      # 测试不过就不发版：linux 这个 job 失败后，build 整体失败，release job 不会执行。
-      # git 相关测试要提交，CI 机器没有 git 身份，先配上；偶发超时允许重试 2 次。
-      - name: 单元测试
-        if: matrix.name == 'linux'
-        run: |
-          git config --global user.email "ci@example.com"
-          git config --global user.name "ci"
-          git config --global init.defaultBranch main
-          npm test -- --retry=2
 
       # bundle-cli 会下载当前平台的 lark-cli / meegle / dws，所以每个平台要在自己的机器上打
       - name: 打包
@@ -97,7 +109,22 @@ jobs:
           path: dist
           merge-multiple: true
 
-      - run: ls -la dist
+      # 发版完整性校验：Windows / Linux 包缺一律不发（防再现 v0.2.81/0.2.82 那种静默半套发布）。
+      # mac 格排队失败/被取消时允许缺 dmg，只警告；其余平台缺件直接失败，让这次发版作废、原因看得见。
+      - name: 校验产物齐全
+        run: |
+          ls -la dist
+          fail=0
+          for pat in "*.exe" "*.AppImage" "*.deb" "latest.yml" "latest-linux.yml"; do
+            if ! ls dist/$pat >/dev/null 2>&1; then
+              echo "::error::缺少 $pat 产物，终止发版（该平台打包失败或未上传）"
+              fail=1
+            fi
+          done
+          if ! ls dist/*.dmg >/dev/null 2>&1; then
+            echo "::warning::未找到 macOS dmg（构建机排队/取消），本次发布不含 Mac 包"
+          fi
+          exit $fail
 
       # 发版说明：有 release-notes/<tag>.md 就放在最前面，后面再附自动生成的提交列表
       - name: 发版说明
