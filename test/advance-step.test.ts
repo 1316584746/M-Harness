@@ -90,7 +90,7 @@ describe("动作列表：内置顺序 / 显隐", () => {
 });
 
 describe("自带动作：提示词文件", () => {
-  const vars = { taskTitle: "导出报表", taskId: "t1", repoPath: "D:/repo/web" };
+  const vars = { taskTitle: "导出报表", taskId: "t1", repoPath: "D:/repo/web", crReportPath: "D:/data/cr-reports/cr-t1-20261224.html", crReportUrl: "file:///D:/data/cr-reports/cr-t1-20261224.html" };
   const steps = builtinSteps({});
   it("每个自带动作都是 共享规范 + 动作文件，并带文件名", () => {
     for (const s of steps) {
@@ -115,7 +115,7 @@ describe("自带动作：提示词文件", () => {
     const by = (id: string) => steps.find(s => s.id === id)!.prompt;
     expect(by("plan")).toContain("不写代码");
     expect(by("plan")).toContain("不新增、不修改仓库里的文件");
-    expect(by("review")).toContain("不改任何文件");
+    expect(by("review")).toContain("不改仓库里任何文件");
     expect(by("build")).toContain("不提交、不推送");
   });
   it("联调 / 提测：不强推，不把目标分支合进 feature；联调要确认才推送，提测默认直接做、异常才停", () => {
