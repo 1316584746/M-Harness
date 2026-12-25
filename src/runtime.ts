@@ -166,10 +166,10 @@ export class Runtime {
     return [...builtinTools, ...gitTools(repos, u => authEnvFor(u, this.config.gitHosts), (u, r) => createMergeRequest(u, r, this.config.gitHosts)), ...(fp ? feishuProjectTools(fp) : []), ...(dp ? dingtalkProjectTools({ ...dp, bin: this.config.integrations.dingtalk?.bin ?? "dws" }) : []), ...this.mcp.tools(), ...(this.extra?.tools() ?? [])];
   }
 
-  /** 工作区下所有技能（含已停用的，带 enabled 标记，供设置页展示） */
-  allSkills(root = this.workspace): Array<Skill & { enabled: boolean }> {
+  /** 工作区下所有技能（含已停用的，带 enabled 标记，供设置页展示）；任务多仓时把其它仓工作区一并扫（extraRoots） */
+  allSkills(root = this.workspace, extraRoots?: string[]): Array<Skill & { enabled: boolean }> {
     const off = new Set(this.config.skills.disabled);
-    return scanSkills({ root, home: this.home, dirs: this.config.skills.dirs, userDirs: this.config.skills.scanUserDirs }).map(s => ({ ...s, enabled: !off.has(s.name) }));
+    return scanSkills({ root, extraRoots, home: this.home, dirs: this.config.skills.dirs, userDirs: this.config.skills.scanUserDirs }).map(s => ({ ...s, enabled: !off.has(s.name) }));
   }
 
   /** 连接 MCP 服务（已连接的不会重复连） */
@@ -237,7 +237,7 @@ export class Runtime {
       ? [...new Set(req.workspaceRoots.filter(r => typeof r === "string" && r.trim()).map(r => path.resolve(r)).filter(r => r !== root))]
       : undefined;
     await this.prepare();
-    const skills = caps.driven ? this.allSkills(root).filter(s => s.enabled) : [];
+    const skills = caps.driven ? this.allSkills(root, extraRoots).filter(s => s.enabled) : [];
     const localRead = mode === "local" && !req.guest ? (this.extra?.readTools?.() ?? []) : [];
     const off = new Set(req.disabledTools ?? []);
     const take = (t: Tool) => !off.has(t.name);
@@ -311,7 +311,7 @@ export class Runtime {
               connections: () => this.extra?.connections?.() ?? [],
               servers: () => this.mcp.status(),
               tools: () => this.tools,
-              skills: () => this.allSkills(root).filter(s => s.enabled),
+              skills: () => this.allSkills(root, extraRoots).filter(s => s.enabled),
               mounted: () => [...optionalMcp, ...optionalPlugins].map(t => t.name),
             }),
             ...localRead.filter(take),
@@ -358,7 +358,7 @@ export class Runtime {
             find_tool: findToolHostTool({
               servers: () => this.mcp.status(),
               tools: () => this.tools,
-              skills: () => this.allSkills(root).filter(s => s.enabled),
+              skills: () => this.allSkills(root, extraRoots).filter(s => s.enabled),
               connections: () => this.extra?.connections?.() ?? [],
               mounted: () => [...optionalMcp, ...agentPlugins].map(t => t.name),
             }),

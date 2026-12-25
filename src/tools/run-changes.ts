@@ -48,6 +48,23 @@ export async function snapshotWorkTree(cwd: string, signal?: AbortSignal): Promi
   }
 }
 
+/**
+ * 并行给多个工作区拍快照（任务多仓时各仓各一份）：各自失败跳过、同一个仓库只留一份。
+ * 返回顺序与入参顺序一致（去掉失败和重复后）。
+ */
+export async function snapshotWorkTrees(roots: string[], signal?: AbortSignal): Promise<WorkSnap[]> {
+  const snaps = await Promise.all(roots.map(r => snapshotWorkTree(r, signal).catch(() => undefined)));
+  const out: WorkSnap[] = [];
+  const seen = new Set<string>();
+  for (const s of snaps) {
+    if (s && !seen.has(s.root)) {
+      seen.add(s.root);
+      out.push(s);
+    }
+  }
+  return out;
+}
+
 /** 解析 `git diff --numstat -z`：「增\t删\t路径\0」；二进制文件是「-\t-」 */
 export function parseNumstat(out: string): Array<{ path: string; added: number; removed: number; binary: boolean }> {
   const res: Array<{ path: string; added: number; removed: number; binary: boolean }> = [];

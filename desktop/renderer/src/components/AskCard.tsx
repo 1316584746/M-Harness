@@ -98,10 +98,19 @@ export function AskForm({ req, onSubmit }: { req: AskRequest; onSubmit: (answers
                   placeholder={hasOpts ? "写下你自己的回答…" : "写下你的回答…"}
                   onChange={e => {
                     if ((e.nativeEvent as InputEvent).isComposing) return;
-                    setText(t => ({ ...t, [q.id]: e.target.value }));
+                    const v = e.target.value;
+                    setText(t => ({ ...t, [q.id]: v }));
                   }}
-                  onCompositionEnd={e => setText(t => ({ ...t, [q.id]: e.currentTarget.value }))}
-                  onBlur={e => setText(t => ({ ...t, [q.id]: e.currentTarget.value }))}
+                  // 值必须在事件回调里先取出来：setText 的更新闭包在事件分发结束后才执行，
+                  // 那时 e.currentTarget 已被 React 置空，在闭包里读 .value 必炸（整屏报错）
+                  onCompositionEnd={e => {
+                    const v = e.currentTarget.value;
+                    setText(t => ({ ...t, [q.id]: v }));
+                  }}
+                  onBlur={e => {
+                    const v = e.currentTarget.value;
+                    setText(t => ({ ...t, [q.id]: v }));
+                  }}
                   onKeyDown={e => e.key === "Enter" && !e.nativeEvent.isComposing && ready && submit(false)}
                 />
               </div>

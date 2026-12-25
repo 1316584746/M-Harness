@@ -189,5 +189,7 @@ describe("isolationNote：告诉 AI 它在隔离工作区里", () => {
     expect(s).toContain("feature-x-20261123");
     expect(s).toContain("不要自己 checkout");
     expect(s).toContain("git branch -f");
+    expect(s).toContain("都已绑成可写根");
+    expect(s).toContain("用终端命令按上面的绝对路径写");
   });
 });

@@ -19,6 +19,8 @@ export interface Skill {
 export interface ScanOptions {
   /** 工作区根目录：扫描 .cursor/skills 与 .agents/skills */
   root: string;
+  /** 任务多仓时其它仓的工作区根：同样按项目技能来源扫描，排在主根之后（同名以靠前的为准） */
+  extraRoots?: string[];
   /** 应用数据目录：扫描 <home>/skills（设置里新建的技能放在这里） */
   home?: string;
   /** 配置里额外指定的目录 */
@@ -55,9 +57,12 @@ function scanDir(dir: string, source: SkillSource): Skill[] {
 
 /** 扫描所有技能目录；同名技能按优先级只保留一个：项目 > 应用 > 自定义目录 > 用户目录 */
 export function scanSkills(o: ScanOptions): Skill[] {
+  const projectRoots = [o.root, ...(o.extraRoots ?? [])];
   const roots: Array<[string, SkillSource]> = [
-    [path.join(o.root, ".cursor", "skills"), "project"],
-    [path.join(o.root, ".agents", "skills"), "project"],
+    ...projectRoots.flatMap(r => [
+      [path.join(r, ".cursor", "skills"), "project"] as [string, SkillSource],
+      [path.join(r, ".agents", "skills"), "project"] as [string, SkillSource],
+    ]),
     ...(o.home ? ([[path.join(o.home, "skills"), "app"]] as Array<[string, SkillSource]>) : []),
     ...(o.dirs ?? []).map(d => [path.resolve(o.root, d), "custom"] as [string, SkillSource]),
     ...(o.userDirs === false

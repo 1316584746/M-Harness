@@ -25,10 +25,37 @@ describe("convertMentions：正文里手打的 @名字 转真 @", () => {
     expect(r.targets).toEqual(["cli_lily"]);
   });
 
-  it("已有的 @ 标签不动，只转手打的那个", () => {
+  it("已有的 @ 标签规范化保留并登记为目标，手打的那个照转", () => {
     const r = convertMentions('<at user_id="ou_zhang">张三</at> 和 @李四 都看下', cand, "text");
     expect(r.text).toBe('<at user_id="ou_zhang">张三</at> 和 <at user_id="ou_li">李四</at> 都看下');
-    expect(r.targets).toEqual(["ou_li"]);
+    expect(r.targets).toEqual(["ou_zhang", "ou_li"]);
+  });
+
+  it("手写标签名字多打空格对不上显示名：按名册规范名重写，不留原文标签", () => {
+    const c = [...cand, { name: "江耳的Flowship", id: "cli_bot" }];
+    const r = convertMentions('<at user_id="cli_bot">江耳的 Flowship</at> 看下', c, "text");
+    expect(r.text).toBe('<at user_id="cli_bot">江耳的Flowship</at> 看下');
+    expect(r.targets).toEqual(["cli_bot"]);
+  });
+
+  it("手写标签和前面手打 @ 是同一人：丢弃手写那份，不出现徽标+原文双份", () => {
+    const c = [...cand, { name: "江耳的Flowship", id: "cli_bot" }];
+    const r = convertMentions('@江耳的Flowship @梅国标（Kevin） <at user_id="cli_bot">江耳的 Flowship</at> 逐条回复', c, "text");
+    expect(r.text).toBe('<at user_id="cli_bot">江耳的Flowship</at> <at user_id="ou_kevin">梅国标（Kevin）</at> 逐条回复');
+    expect(r.targets).toEqual(["cli_bot", "ou_kevin"]);
+  });
+
+  it("card 样式：手写 user_id 标签规范化成 <at id=...>", () => {
+    const r = convertMentions('<at user_id="cli_lily">娄丽丝梦游仙境</at> 处理', cand, "card");
+    expect(r.text).toBe("<at id=cli_lily></at> 处理");
+    expect(r.targets).toEqual(["cli_lily"]);
+  });
+
+  it("认不出的 cli_ 手写标签降级成纯文字 @名字；认不出的 ou_ 标签保留；代码里的标签不动", () => {
+    expect(convertMentions('<at user_id="cli_x">不存在</at> 在吗', cand, "text").text).toBe("@不存在 在吗");
+    expect(convertMentions('<at user_id="ou_x">不存在</at> 在吗', cand, "text").text).toBe('<at user_id="ou_x">不存在</at> 在吗');
+    const s = '`<at user_id="cli_x">不存在</at>`';
+    expect(convertMentions(s, cand, "text").text).toBe(s);
   });
 
   it("代码块/行内代码里的 @名字 不转", () => {

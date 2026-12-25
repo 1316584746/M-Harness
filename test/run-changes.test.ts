@@ -4,8 +4,8 @@ import os from "node:os";
 import path from "node:path";
 import { afterAll, describe, expect, it } from "vitest";
 import { firstJumpLine, langOf, parsePatch, sumChanges } from "../desktop/renderer/src/lib/diffView";
-import { readRunChanges, readRunPatch, readRunRoot, saveRunChanges } from "../desktop/main/run-changes-store";
-import { diffSnapshots, parseNameStatus, parseNumstat, snapshotWorkTree, trimPatch } from "../src/tools/run-changes";
+import { readRunChanges, readRunFileAbs, readRunPatch, readRunRoot, saveRunChanges } from "../desktop/main/run-changes-store";
+import { diffSnapshots, parseNameStatus, parseNumstat, snapshotWorkTree, snapshotWorkTrees, trimPatch } from "../src/tools/run-changes";
 
 const dir = fs.mkdtempSync(path.join(os.tmpdir(), "run-changes-"));
 afterAll(() => {
@@ -69,6 +69,16 @@ describe("run-changes 落盘", () => {
     expect(readRunRoot(d, "r2")).toBe("");
     fs.rmSync(d, { recursive: true, force: true });
   });
+
+  it("多仓记录：展示路径→绝对路径往返，旧记录没有映射时为空", () => {
+    const d = fs.mkdtempSync(path.join(os.tmpdir(), "rcs-"));
+    saveRunChanges(d, "r3", { "repo-a/x.ts": "@@ -1 +1 @@\n-a\n+b\n" }, "E:/repo-a", { "repo-a/x.ts": "E:/repo-a/x.ts" });
+    expect(readRunFileAbs(d, "r3", "repo-a/x.ts")).toBe("E:/repo-a/x.ts");
+    expect(readRunChanges(d, "r3").files).toEqual({ "repo-a/x.ts": "E:/repo-a/x.ts" });
+    expect(readRunFileAbs(d, "r3", "没有这个文件")).toBe("");
+    expect(readRunFileAbs(d, "r1", "a.ts")).toBe("");
+    fs.rmSync(d, { recursive: true, force: true });
+  });
 });
 
 describe("工作区快照对比", () => {
@@ -96,6 +106,23 @@ describe("工作区快照对比", () => {
     expect(patches["keep.txt"]!.startsWith("@@")).toBe(true);
     // 仓库真正的暂存区没被动过：新文件仍是未跟踪
     expect(git("status", "--porcelain")).toContain("?? sub/");
+  });
+
+  it("多根快照：两仓各一份、重复根去重、非 git 目录跳过", async () => {
+    const dir2 = fs.mkdtempSync(path.join(os.tmpdir(), "run-changes2-"));
+    const git2 = (...a: string[]) => execFileSync("git", ["-c", "user.name=t", "-c", "user.email=t@t", ...a], { cwd: dir2, stdio: "pipe" }).toString();
+    try {
+      git2("init", "-q");
+      fs.writeFileSync(path.join(dir2, "b.txt"), "b\n");
+      git2("add", "-A");
+      git2("commit", "-q", "-m", "init");
+      const plain = fs.mkdtempSync(path.join(os.tmpdir(), "not-git-"));
+      const snaps = await snapshotWorkTrees([dir, dir2, dir, plain]);
+      expect(snaps.map(s => path.basename(s.root)).sort()).toEqual([path.basename(fs.realpathSync(dir)), path.basename(fs.realpathSync(dir2))].sort());
+      fs.rmSync(plain, { recursive: true, force: true });
+    } finally {
+      fs.rmSync(dir2, { recursive: true, force: true });
+    }
   });
 
   it("没改动 → 空；不是 git 仓库 → undefined", async () => {

@@ -90,23 +90,27 @@ export function ChangesCard({ runId, changes }: { runId?: string; changes: FileC
   );
 
   const openFile = async (file: FileChangeDTO) => {
-    if (!root) {
-      window.alert("找不到这次改动对应的仓库目录（可能是升级前的旧记录），没法跳到 IDE");
-      return;
-    }
-    // 相对路径里不要出现 ..，防一下错位
-    if (file.path.includes("..") || file.path.startsWith("/") || /^[A-Za-z]:/.test(file.path)) {
-      window.alert("文件路径异常，没法跳到 IDE");
-      return;
-    }
     let patch = patches[file.path];
     if (patch === undefined && runId && !file.binary) {
       patch = await api.runChangePatch(runId, file.path).catch(() => "");
       setPatches(p => ({ ...p, [file.path]: patch ?? "" }));
     }
     const line = patch ? firstJumpLine(patch, file.status) : undefined;
-    const sep = root.includes("\\") ? "\\" : "/";
-    const abs = root.replace(/[\\/]+$/, "") + sep + file.path.replace(/\\/g, sep);
+    // 多仓记录存了确切绝对路径（展示路径→绝对路径）优先用；旧记录没有才用仓库根拼相对路径
+    let abs = runId ? await api.runChangeAbs(runId, file.path).catch(() => "") : "";
+    if (!abs) {
+      if (!root) {
+        window.alert("找不到这次改动对应的仓库目录（可能是升级前的旧记录），没法跳到 IDE");
+        return;
+      }
+      // 相对路径里不要出现 ..，防一下错位
+      if (file.path.includes("..") || file.path.startsWith("/") || /^[A-Za-z]:/.test(file.path)) {
+        window.alert("文件路径异常，没法跳到 IDE");
+        return;
+      }
+      const sep = root.includes("\\") ? "\\" : "/";
+      abs = root.replace(/[\\/]+$/, "") + sep + file.path.replace(/\\/g, sep);
+    }
     const r = await api.openInIde({ path: abs, ...(line ? { line } : {}) });
     if (!r.ok) window.alert(r.error ?? "打开失败");
   };

@@ -161,20 +161,31 @@ export class MentionBook {
   }
 }
 
-/** 已有 @ 标签、行内代码、代码块里的内容不要动（保护区正则） */
+/** 代码块/行内代码原样保护；已有的 @ 标签单独拿出来规范化（见下） */
 const PROTECTED = /<at\b[^>]*>(?:[^<]*<\/at>)?|`[^`\n]*`|```[\s\S]*?```/g;
+const AT_PARSE = /^<at\s+(?:user_id="([^"]+)"|id=([^\s>]+))[^>]*>([^<]*)<\/at>$|^<at\s+(?:user_id="([^"]+)"|id=([^\s>]+))[^>]*>$/;
 
 /**
  * 把正文里手打的「@名字」换成真 @ 标签（飞书渲染成徽标并推送）。
  * - text 样式消息用 `<at user_id="id">名字</at>`；卡片 markdown 用 `<at id=id></at>`（见 cards.ts 的 meta.at 写法）
- * - 已有 @ 标签 / 代码里的不动；名字按最长优先匹配，后面还接着名字字符时不算命中
+ * - 名字按最长优先匹配，后面还接着名字字符时不算命中；代码里的内容不动
+ * - 正文里已有的手写 @ 标签不原样放行：agent 手写时常把名字多打空格、或用错样式，
+ *   飞书对不上就把整串标签原样显示给群里。能按名册对上（空格差异也算）就按名册
+ *   规范名重写；和前面已转出的 @ 是同一人就丢弃手写那份（防徽标+原文双份）；
+ *   对不上的 cli_ 标签降级成纯文字「@名字」，对不上的 ou_ 标签保留（本身是合法写法）。
  * 返回转换后的文本和真 @ 到的 id 列表（去重保序），供「等结果登记」使用。
  */
 export function convertMentions(text: string, candidates: Array<{ name: string; id: string }>, style: "text" | "card"): { text: string; targets: string[] } {
-  if (!text.includes("@") || !candidates.length) return { text, targets: [] };
+  // 没有手打 @ 也要走：正文可能只有手写 @ 标签（手写标签里没有 @ 字符，漏了就会原样发出去）
+  if (!text.includes("@") && !text.includes("<at")) return { text, targets: [] };
   const sorted = [...candidates].sort((a, b) => b.name.length - a.name.length);
   const tag = (name: string, id: string) => (style === "card" ? `<at id=${id}></at>` : `<at user_id="${id}">${name}</at>`);
   const targets: string[] = [];
+  const plainTargets: string[] = [];
+  const literalTargets: string[] = [];
+  const addTarget = (id: string) => {
+    if (id && !targets.includes(id)) targets.push(id);
+  };
   const convPlain = (seg: string): string => {
     let out = "";
     let i = 0;
@@ -200,7 +211,8 @@ export function convertMentions(text: string, candidates: Array<{ name: string; 
       }
       if (hit) {
         out += tag(hit.name, hit.id);
-        if (!targets.includes(hit.id)) targets.push(hit.id);
+        addTarget(hit.id);
+        if (!plainTargets.includes(hit.id)) plainTargets.push(hit.id);
         i = at + 1 + hit.name.length;
       } else {
         out += "@";
@@ -209,12 +221,48 @@ export function convertMentions(text: string, candidates: Array<{ name: string; 
     }
     return out;
   };
+  /** 手写 @ 标签规范化；解析不出来就原样返回（不回退旧行为之外再丢内容） */
+  const normalizeLiteral = (raw: string): string => {
+    const m = AT_PARSE.exec(raw);
+    if (!m) return raw;
+    const id = m[1] ?? m[2] ?? m[4] ?? m[5] ?? "";
+    const inner = (m[3] ?? "").trim();
+    const cand =
+      sorted.find(c => c.name === inner) ??
+      (inner ? sorted.find(c => c.name.replace(/\s+/g, "") === inner.replace(/\s+/g, "")) : undefined);
+    if (cand) {
+      // 前面手打的 @ 已把同一人转成徽标、或同款手写标签已处理过：丢弃这份，防双份
+      if (plainTargets.includes(cand.id) || literalTargets.includes(cand.id)) return "";
+      literalTargets.push(cand.id);
+      addTarget(cand.id);
+      return tag(cand.name, cand.id);
+    }
+    if (literalTargets.includes(id)) return "";
+    literalTargets.push(id);
+    if (style === "card") {
+      addTarget(id);
+      return `<at id=${id}></at>`;
+    }
+    if (id.startsWith("ou_")) {
+      addTarget(id);
+      return `<at user_id="${id}">${inner}</at>`;
+    }
+    // 认不出的 cli_ 标签：留着也是原文显示，降级成纯文字「@名字」至少干净可读
+    return inner ? `@${inner}` : `@${id}`;
+  };
   let out = "";
   let last = 0;
   for (const m of text.matchAll(PROTECTED)) {
     out += convPlain(text.slice(last, m.index));
-    out += m[0];
-    last = m.index + m[0].length;
+    if (m[0].startsWith("<at")) {
+      const norm = normalizeLiteral(m[0]);
+      out += norm;
+      last = m.index + m[0].length;
+      if (!norm && text[last] === " ") last++; // 丢弃的手写标签顺带吞掉后面一个空格，免得留双空格
+    } else {
+      out += m[0];
+      last = m.index + m[0].length;
+    }
   }
   out += convPlain(text.slice(last));
   return { text: out, targets };

@@ -75,6 +75,27 @@ describe("技能", () => {
     expect(await tool.run({ name: "nope" }, { signal: new AbortController().signal, root: dir })).toContain("没有名为 nope");
   });
 
+  it("extraRoots：其它仓工作区的项目技能也扫得到，同名以主根为准", () => {
+    const dir2 = fs.mkdtempSync(path.join(os.tmpdir(), "rs2-"));
+    try {
+      w(".cursor/skills/review/SKILL.md", "---\nname: review\ndescription: 主仓审查\n---\nx");
+      const w2 = (rel: string, text: string) => {
+        const f = path.join(dir2, rel);
+        fs.mkdirSync(path.dirname(f), { recursive: true });
+        fs.writeFileSync(f, text);
+      };
+      w2(".cursor/skills/review/SKILL.md", "---\nname: review\ndescription: 副仓同名技能\n---\ny");
+      w2(".agents/skills/deploy/SKILL.md", "---\nname: deploy\ndescription: 副仓部署技能\n---\nz");
+      const skills = scanSkills({ root: dir, extraRoots: [dir2], userDirs: false });
+      expect(skills.map(s => [s.name, s.description])).toEqual([
+        ["review", "主仓审查"],
+        ["deploy", "副仓部署技能"],
+      ]);
+    } finally {
+      fs.rmSync(dir2, { recursive: true, force: true });
+    }
+  });
+
   it("技能清单总量封顶：超限时只列前面的并提示用 find_resources 看全部", () => {
     const many: Skill[] = Array.from({ length: 40 }, (_, i) => ({ name: `s${i}`, description: "x".repeat(300), dir: "", file: "", source: "user" }));
     const text = skillsPrompt(many);

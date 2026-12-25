@@ -59,9 +59,9 @@ import type { IncomingMessage } from "../../src/channels/types";
 import { createChat, fetchWorkItemChat, inspectChat, parseChatRef, type WorkChat } from "../../src/tools/work-chat";
 import { advanceNextTool } from "../../src/tools/advance-next";
 import { findReplyImages } from "../../src/channels/images-out";
-import { diffSnapshots, snapshotWorkTree, type WorkSnap } from "../../src/tools/run-changes";
+import { diffSnapshots, snapshotWorkTree, snapshotWorkTrees, type FileChange, type WorkSnap } from "../../src/tools/run-changes";
 import { sweepScratch } from "../../src/tools/scratch";
-import { readRunPatch, readRunRoot, saveRunChanges } from "./run-changes-store";
+import { readRunFileAbs, readRunPatch, readRunRoot, saveRunChanges } from "./run-changes-store";
 import { fetchDingtalkTodos, fetchFeishuTodos, sortTodos, createFeishuSubtask, updateFeishuSubtask, type SubtaskCreated, type SubtaskResult, type SubtaskUpdate, type TodoSource } from "../../src/tools/workbench";
 import { addChild, patchChild } from "../shared/todoPatch";
 import { branchInfo, cloneRepo, commitPendingFiles, detectBaseBranch, diffStat, ensureOnBranch, fetchRepo, gitUserName, inspectRepo, listBranches, pendingChanges, repoStatus, runGit, startFeatureBranch, switchBranch, syncBaseBranch, type StartBranchResult } from "../../src/tools/git";
@@ -1799,7 +1799,9 @@ export class Backend {
     if (mir) this.mirror().question(mir.title, mir.question, Array.isArray(req.images) ? req.images.length : 0);
     // 工作区快照与模型请求并行：以前先等 git add -A 再调模型，大仓库会白白拖长首包
     const changeRoot = req.workspace ? path.resolve(req.workspace) : this.rt.workspace;
-    const beforeP = Promise.race([snapshotWorkTree(changeRoot).catch(() => undefined), new Promise<undefined>(res => setTimeout(() => res(undefined), 8000))]);
+    // 改动快照覆盖本轮全部工作区（主工作区 + 多仓的其它隔离工作区）：并行拍，各自失败跳过
+    const changeRoots = [...new Set([changeRoot, ...(Array.isArray(req.workspaceRoots) ? req.workspaceRoots.filter(p => typeof p === "string" && p.trim()).slice(0, 8).map(p => path.resolve(p)) : [])])];
+    const beforeP = Promise.race([snapshotWorkTrees(changeRoots).catch(() => undefined), new Promise<WorkSnap[] | undefined>(res => setTimeout(() => res(undefined), 8000))]);
     try {
       const loginErr = await this.antigravityLoginError(req.provider);
       if (loginErr) throw new Error(loginErr);
@@ -1839,10 +1841,11 @@ export class Backend {
       const before = await beforeP;
       // 本轮写出来的临时产物（抓文档 / diff 转存 / 解析脚本…）自动清掉，不再堆在 IDEA 的 Unversioned Files 里；
       // 只删本轮（mtime >= 开跑时间）新出现的、明显像临时文件的未跟踪文件，不碰源码和用户旧文件
-      const cleaned = await sweepScratch(changeRoot, runStartedAt).catch(() => []);
+      const cleaned: string[] = [];
+      for (const r of changeRoots) cleaned.push(...(await sweepScratch(r, runStartedAt).catch(() => [])));
       if (cleaned.length) this.log(`[清理] 本轮临时文件 ${cleaned.length} 个：${cleaned.join("、")}`);
       // 改动摘要只是卡片上的附加信息（全仓 git add -A + 逐文件 diff）：不能让大仓库把它拖成「答完了还在转圈」
-      const changes = before
+      const changes = before?.length
         ? await Promise.race([
             this.collectChanges(before, r.runId).catch(() => undefined),
             new Promise<undefined>(res => setTimeout(() => res(undefined), 6000)),
@@ -1873,13 +1876,34 @@ export class Backend {
     }
   }
 
-  /** 这一轮运行改了哪些文件：和运行前的快照比，diff 正文落盘（鼠标放上去才取），返回摘要 */
-  private async collectChanges(before: WorkSnap, runId: string) {
+  /** 这一轮运行改了哪些文件：和运行前的快照比（多仓逐仓比、合并），diff 正文落盘（鼠标放上去才取），返回摘要。多仓时展示路径带仓库名前缀，绝对路径一并存下供跳转 */
+  private async collectChanges(befores: WorkSnap[], runId: string) {
     try {
-      const after = await snapshotWorkTree(before.root);
-      if (!after) return undefined;
-      const { files, patches } = await diffSnapshots(before, after);
-      saveRunChanges(path.join(this.home, "run-changes"), runId, patches, before.root);
+      const multi = befores.length > 1;
+      const perRoot = await Promise.all(
+        befores.map(async before => {
+          const after = await snapshotWorkTree(before.root).catch(() => undefined);
+          if (!after) return { before, files: [] as FileChange[], patches: {} as Record<string, string> };
+          const d = await diffSnapshots(before, after).catch(() => ({ files: [] as FileChange[], patches: {} as Record<string, string> }));
+          return { before, files: d.files, patches: d.patches };
+        }),
+      );
+      const files: FileChange[] = [];
+      const patches: Record<string, string> = {};
+      const absPaths: Record<string, string> = {};
+      for (const { before, files: fs_, patches: ps } of perRoot) {
+        const prefix = multi ? `${path.basename(before.root)}/` : "";
+        for (const f of fs_) {
+          files.push({ ...f, path: prefix + f.path });
+          absPaths[prefix + f.path] = path.resolve(before.root, f.path);
+        }
+        for (const [k, v] of Object.entries(ps)) {
+          if (Object.keys(patches).length >= 120) break;
+          patches[prefix + k] = v;
+        }
+      }
+      if (!files.length) return undefined;
+      saveRunChanges(path.join(this.home, "run-changes"), runId, patches, befores[0]!.root, absPaths);
       return files;
     } catch {
       return undefined;
@@ -1894,6 +1918,11 @@ export class Backend {
   /** 这次运行改动所在的仓库根（拼绝对路径用） */
   runChangeRoot(runId: string): string {
     return readRunRoot(path.join(this.home, "run-changes"), String(runId));
+  }
+
+  /** 多仓记录里某个改动文件（展示路径）的绝对路径；旧记录返回空 */
+  runChangeAbs(runId: string, file: string): string {
+    return readRunFileAbs(path.join(this.home, "run-changes"), String(runId), String(file));
   }
 
   /** 设置里的「代码跳转 IDE」 */

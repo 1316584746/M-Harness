@@ -12,7 +12,7 @@ import { startEchoLlm } from "./helpers/echo-llm";
 const bind = { groupId: "oc_req", taskId: "t1", title: "订单退款优化", briefing: "【任务】订单退款优化\n关联仓库：\n- ms-order：D:/repo/ms-order", repos: ["ms-order"] };
 
 describe("channelSendGuide：群里让它给别人 / 别的机器人发消息的做法", () => {
-  it("带当前群 ID、发消息命令、@ 写法（写临时文件）、找 open_id 的办法、对外动作要先被明确要求", () => {
+  it("带当前群 ID、发消息命令、@ 写法（写临时文件）、找 open_id 的办法、本任务通知可直接发到本群不要文案", () => {
     const g = channelSendGuide("oc_group1");
     for (const k of [
       "当前群 ID：oc_group1",
@@ -22,7 +22,7 @@ describe("channelSendGuide：群里让它给别人 / 别的机器人发消息的
       "<at user_id=",
       "--user-id ou_xxx",
       "不要把带 @ 的内容直接写在命令行",
-      "只在用户明确让你发时才发",
+      "可以直接发，不用先把文案交给用户复制",
     ])
       expect(g).toContain(k);
   });

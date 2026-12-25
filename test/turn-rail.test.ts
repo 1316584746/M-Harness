@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { activeIndex, isAutoTurnText, plainSnippet, railItems, type RailTurn } from "../desktop/renderer/src/lib/turnRail";
+import { activeIndex, fmtClock, fmtDayLabel, groupRailItems, isAutoTurnText, plainSnippet, railItems, type RailItem, type RailTurn } from "../desktop/renderer/src/lib/turnRail";
 
 const u = (id: string, text: string): RailTurn => ({ id, role: "user", text });
 const a = (id: string, text: string, status: string = "done"): RailTurn => ({ id, role: "assistant", text, status });
@@ -28,6 +28,47 @@ describe("提问导航", () => {
     expect(isAutoTurnText("真问题？")).toBe(false);
     const legacy = railItems([u("1", "真问题"), a("2", "答"), u("3", "刚才那条光同步产物了，你的问题还没在对话里回答，这条补上——"), a("4", "补答")]);
     expect(legacy.map(i => i.ask)).toEqual(["真问题"]);
+  });
+
+  it("条目带时间和较完整原文：用户轮时间优先，没有就用回答轮的", () => {
+    const t0 = new Date(2026, 11, 24, 16, 24).getTime();
+    const items = railItems([
+      { id: "1", role: "user", text: "长问题" + "字".repeat(100) },
+      { id: "2", role: "assistant", text: "答", startedAt: t0 },
+      { id: "3", role: "user", text: "第二问", startedAt: t0 + 60000 },
+      { id: "4", role: "assistant", text: "答二" },
+      { id: "5", role: "user", text: "第三问" },
+    ]);
+    expect(items[0]!.at).toBe(t0);
+    expect(items[1]!.at).toBe(t0 + 60000);
+    expect(items[2]!.at).toBe(0);
+    expect(items[0]!.text.length).toBeGreaterThan(items[0]!.ask.length);
+  });
+
+  it("时钟与日期标签：今天 / 昨天 / 日期，零点补齐", () => {
+    const now = new Date(2026, 11, 25, 9, 45).getTime();
+    expect(fmtClock(new Date(2026, 11, 24, 16, 24).getTime())).toBe("16:24");
+    expect(fmtClock(new Date(2026, 11, 24, 9, 5).getTime())).toBe("09:05");
+    expect(fmtClock(0)).toBe("--:--");
+    expect(fmtDayLabel(new Date(2026, 11, 25, 0, 1).getTime(), now)).toBe("今天");
+    expect(fmtDayLabel(new Date(2026, 11, 24, 23, 59).getTime(), now)).toBe("昨天");
+    expect(fmtDayLabel(new Date(2026, 11, 20, 12, 0).getTime(), now)).toBe("12月20日");
+    expect(fmtDayLabel(0, now)).toBe("");
+  });
+
+  it("按天分组：连续同日一组，保留全局下标，无时间的无分组头", () => {
+    const item = (id: string, at: number): RailItem => ({ id, ask: id, text: id, reply: "", at });
+    const now = new Date(2026, 11, 25, 9, 45).getTime();
+    const groups = groupRailItems([
+      item("a", new Date(2026, 11, 24, 16, 24).getTime()),
+      item("b", new Date(2026, 11, 24, 17, 0).getTime()),
+      item("c", new Date(2026, 11, 25, 9, 38).getTime()),
+      item("d", 0),
+    ], now);
+    expect(groups.map(g => g.label)).toEqual(["昨天", "今天", ""]);
+    expect(groups[0]!.rows.map(r => r.idx)).toEqual([0, 1]);
+    expect(groups[1]!.rows.map(r => r.item.id)).toEqual(["c"]);
+    expect(groups[2]!.rows.map(r => r.item.id)).toEqual(["d"]);
   });
 
   it("当前所在：最后一个顶部已滚过视口顶部的提问", () => {

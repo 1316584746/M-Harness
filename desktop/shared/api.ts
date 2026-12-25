@@ -812,6 +812,8 @@ export interface HarnessApi {
   run(req: RunRequest): Promise<RunOutcome>;
   /** 某次运行里某个改动文件的 diff 正文（空串 = 没有 / 已过期） */
   runChangePatch(runId: string, file: string): Promise<string>;
+  /** 多仓记录里某改动文件（展示路径）的绝对路径；旧记录返回空串 */
+  runChangeAbs(runId: string, file: string): Promise<string>;
   // runChangeRoot 见上
   abort(runKey: string): Promise<void>;
   respondApproval(id: string, approved: boolean, remember: boolean): Promise<void>;

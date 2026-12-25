@@ -155,6 +155,7 @@ const api: HarnessApi = {
   abort: runKey => ipcRenderer.invoke("run:abort", runKey),
   runChangePatch: (runId, file) => ipcRenderer.invoke("run:change-patch", runId, file),
   runChangeRoot: runId => ipcRenderer.invoke("run:change-root", runId),
+  runChangeAbs: (runId, file) => ipcRenderer.invoke("run:change-abs", runId, file),
   respondAsk: (id, answers) => ipcRenderer.invoke("ask:respond", id, answers),
   askList: () => ipcRenderer.invoke("ask:list"),
   respondApproval: (id, approved, remember) => ipcRenderer.invoke("approval:respond", id, approved, remember),
