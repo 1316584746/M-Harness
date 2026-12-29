@@ -8,6 +8,7 @@ import { groupCatchUp } from "./groupCatchUp";
 import { historyAfterRun } from "../../../../src/core/context";
 import { continuePrompt, lastRunFromTurns, parseContinue } from "../../../../src/prompt/continue";
 import { slim, slimEvents } from "./sessionSlim";
+import { applyDefaultProvider } from "./sessionDefault";
 
 /** 运行中按回车排队的消息 */
 export interface QueuedMsg {
@@ -79,6 +80,8 @@ export interface Session {
   model?: string;
   /** 本对话临时选用的思考强度（low / medium / high / max；不改全局配置，空 = 跟随设置） */
   effort?: string;
+  /** 用户在该对话里手动选过 provider/model/effort：之后改全局默认不再改这个对话（没标记 = 创建时继承的默认，全局变了就跟着变） */
+  locked?: boolean;
   /** 本对话关闭的工具 */
   disabledTools?: string[];
   workspace?: string;
@@ -119,13 +122,16 @@ function load(key: string): Session[] {
 
 /** storageKey：不同用途（主对话 / AI 助手面板）用各自的存档，互不干扰 */
 export function useChatStore(state: AppState, storageKey = KEY) {
-  const [sessions, setSessions] = useState<Session[]>(() => load(storageKey));
+  // 启动时未手动锁定过的会话直接对齐当前全局默认（旧存档没有 locked 字段也按未锁定）：全局早就切好的存量会话不会再触发「默认变化」那一刻的迁移，不在启动补这一步就会一直钉在创建时的旧默认上。手动选过（locked）的保持不动。
+  const [sessions, setSessions] = useState<Session[]>(() => applyDefaultProvider(load(storageKey), state.defaultProvider));
   const [activeId, setActiveId] = useState<string | null>(null);
   const [draftProvider, setDraftProvider] = useState(state.defaultProvider);
   const [draftWorkspace, setDraftWorkspace] = useState<string | undefined>();
   const [draftModel, setDraftModel] = useState<string | undefined>();
   const [draftEffort, setDraftEffort] = useState<string | undefined>();
   const [draftDisabled, setDraftDisabled] = useState<string[]>([]);
+  /** 还没发第一句时用户手动选过 provider/model/effort：第一个会话创建时把这个标记继承过去，避免被随后的全局变化带走 */
+  const draftLocked = useRef(false);
   const ref = useRef(sessions);
   ref.current = sessions;
 
@@ -181,12 +187,16 @@ export function useChatStore(state: AppState, storageKey = KEY) {
     };
   }, []);
 
-  // 在设置里换了全局使用的 Agent：新对话默认跟随（已有对话保持各自的选择）
+  // 在设置里换了全局使用的 Agent：新对话默认跟随；已有对话里没手动锁定过的也跟着换（手动选过 provider/model/effort 的保持各自的选择）
   const lastDefault = useRef(state.defaultProvider);
   useEffect(() => {
     if (lastDefault.current !== state.defaultProvider) {
       lastDefault.current = state.defaultProvider;
       setDraftProvider(state.defaultProvider);
+      setDraftModel(undefined);
+      setDraftEffort(undefined);
+      draftLocked.current = false;
+      setSessions(ss => applyDefaultProvider(ss, state.defaultProvider));
     }
   }, [state.defaultProvider]);
 
@@ -207,21 +217,24 @@ export function useChatStore(state: AppState, storageKey = KEY) {
       setDraftProvider(p);
       setDraftModel(undefined);
       setDraftEffort(undefined);
-      if (activeId) setSessions(ss => ss.map(s => (s.id === activeId ? { ...s, provider: p, model: undefined, effort: undefined } : s)));
+      draftLocked.current = true;
+      if (activeId) setSessions(ss => ss.map(s => (s.id === activeId ? { ...s, provider: p, model: undefined, effort: undefined, locked: true } : s)));
     },
     [activeId],
   );
   const setModel = useCallback(
     (m: string | undefined) => {
       setDraftModel(m);
-      if (activeId) setSessions(ss => ss.map(s => (s.id === activeId ? { ...s, model: m } : s)));
+      draftLocked.current = true;
+      if (activeId) setSessions(ss => ss.map(s => (s.id === activeId ? { ...s, model: m, locked: true } : s)));
     },
     [activeId],
   );
   const setEffort = useCallback(
     (e: string | undefined) => {
       setDraftEffort(e);
-      if (activeId) setSessions(ss => ss.map(s => (s.id === activeId ? { ...s, effort: e } : s)));
+      draftLocked.current = true;
+      if (activeId) setSessions(ss => ss.map(s => (s.id === activeId ? { ...s, effort: e, locked: true } : s)));
     },
     [activeId],
   );
@@ -293,7 +306,8 @@ export function useChatStore(state: AppState, storageKey = KEY) {
         const title = text.replace(/\s+/g, " ").slice(0, 40);
         setSessions(ss => ss.map(s => (s.id === sid ? { ...s, title: s.turns.length === 0 && !s.fixedTitle ? title : s.title, turns: [...s.turns, ...newTurns], updated: Date.now() } : s)));
       } else {
-        const s: Session = { id: sid, title: text.replace(/\s+/g, " ").slice(0, 40), provider: prov, model: mdl, effort: eff, disabledTools: off, workspace: ws, history: [], turns: newTurns, updated: Date.now() };
+        const s: Session = { id: sid, title: text.replace(/\s+/g, " ").slice(0, 40), provider: prov, model: mdl, effort: eff, locked: draftLocked.current || undefined, disabledTools: off, workspace: ws, history: [], turns: newTurns, updated: Date.now() };
+        draftLocked.current = false;
         setSessions(ss => [s, ...ss]);
         setActiveId(sid);
       }
@@ -382,7 +396,8 @@ export function useChatStore(state: AppState, storageKey = KEY) {
   const newChat = useCallback(
     (ws?: string, opt?: { title?: string; bare?: boolean }) => {
       const id = uid();
-      const s: Session = { id, title: opt?.title ?? "新对话", fixedTitle: opt?.title ? true : undefined, provider: draftProvider, model: draftModel, effort: draftEffort, disabledTools: draftDisabled, workspace: opt?.bare ? ws : (ws ?? draftWorkspace), history: [], turns: [], updated: Date.now() };
+      const s: Session = { id, title: opt?.title ?? "新对话", fixedTitle: opt?.title ? true : undefined, provider: draftProvider, model: draftModel, effort: draftEffort, locked: draftLocked.current || undefined, disabledTools: draftDisabled, workspace: opt?.bare ? ws : (ws ?? draftWorkspace), history: [], turns: [], updated: Date.now() };
+      draftLocked.current = false;
       setSessions(ss => [s, ...ss]);
       setActiveId(id);
       return id;

@@ -7,6 +7,9 @@ export const isInRepo = (t: { workspaceMode?: WorkspaceMode }): boolean => t.wor
 /** 新任务默认模式：设置里 isolateWorktreeDefault === false 用原仓，否则隔离工作区（默认） */
 export const defaultWorkspaceMode = (cfg: { isolateWorktreeDefault?: boolean } | null | undefined): WorkspaceMode => (cfg?.isolateWorktreeDefault === false ? "in-repo" : "isolated");
 
+/** 任务页手动切换运行方式：原仓共用 → 隔离；隔离（含未定、按隔离跑的）→ 原仓共用 */
+export const toggleWorkspaceMode = (t: { workspaceMode?: WorkspaceMode }): WorkspaceMode => (isInRepo(t) ? "isolated" : "in-repo");
+
 /** 原仓模式：每次发消息前附在消息后面的事实说明（当前分支 / 未提交改动）+ 规矩（不自己切分支、git 副作用先问） */
 export function inRepoNote(repos: Array<{ name: string; dir: string; branch?: string; dirty?: boolean }>): string {
   if (!repos.length) return "";

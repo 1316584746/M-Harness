@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { parseConfig } from "../src/config";
-import { defaultWorkspaceMode, inRepoNote, isInRepo, isolatedDriftNote } from "../desktop/renderer/src/lib/workspaceMode";
+import { defaultWorkspaceMode, inRepoNote, isInRepo, isolatedDriftNote, toggleWorkspaceMode } from "../desktop/renderer/src/lib/workspaceMode";
 
 describe("任务运行方式（隔离工作区 / 原仓共用）：参照 Flowship 的「新任务默认使用 worktree」开关", () => {
   it("默认隔离（isolated）；只有显式 in-repo 或设置 isolateWorktreeDefault=false 才是原仓", () => {
@@ -11,6 +11,12 @@ describe("任务运行方式（隔离工作区 / 原仓共用）：参照 Flowsh
     expect(isInRepo({ workspaceMode: "in-repo" })).toBe(true);
     expect(isInRepo({ workspaceMode: "isolated" })).toBe(false);
     expect(isInRepo({})).toBe(false);
+  });
+
+  it("手动切换（任务页）：原仓共用 → 隔离；隔离 / 未定 → 原仓共用（全局开关不回溯已有任务，靠这个任务级切换）", () => {
+    expect(toggleWorkspaceMode({ workspaceMode: "in-repo" })).toBe("isolated");
+    expect(toggleWorkspaceMode({ workspaceMode: "isolated" })).toBe("in-repo");
+    expect(toggleWorkspaceMode({})).toBe("in-repo");
   });
 
   it("配置能写 isolateWorktreeDefault（不写 = 默认开）", () => {

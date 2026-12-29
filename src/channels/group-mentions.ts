@@ -167,7 +167,7 @@ const AT_PARSE = /^<at\s+(?:user_id="([^"]+)"|id=([^\s>]+))[^>]*>([^<]*)<\/at>$|
 
 /**
  * 把正文里手打的「@名字」换成真 @ 标签（飞书渲染成徽标并推送）。
- * - text 样式消息用 `<at user_id="id">名字</at>`；卡片 markdown 用 `<at id=id></at>`（见 cards.ts 的 meta.at 写法）
+ * - text 样式消息用 `<at user_id="id">名字</at>`，但机器人（cli_）例外：降级成纯文字「@名字」——纯文本与 markdown 帖里 cli_ 的 user_id 标签飞书不认、整串原样显示给群里（实测踩过）；卡片 markdown 用 `<at id=id></at>`（见 cards.ts 的 meta.at 写法），机器人徽标只在这条路成立
  * - 名字按最长优先匹配，后面还接着名字字符时不算命中；代码里的内容不动
  * - 正文里已有的手写 @ 标签不原样放行：agent 手写时常把名字多打空格、或用错样式，
  *   飞书对不上就把整串标签原样显示给群里。能按名册对上（空格差异也算）就按名册
@@ -179,7 +179,7 @@ export function convertMentions(text: string, candidates: Array<{ name: string; 
   // 没有手打 @ 也要走：正文可能只有手写 @ 标签（手写标签里没有 @ 字符，漏了就会原样发出去）
   if (!text.includes("@") && !text.includes("<at")) return { text, targets: [] };
   const sorted = [...candidates].sort((a, b) => b.name.length - a.name.length);
-  const tag = (name: string, id: string) => (style === "card" ? `<at id=${id}></at>` : `<at user_id="${id}">${name}</at>`);
+  const tag = (name: string, id: string) => (style === "card" ? `<at id=${id}></at>` : id.startsWith("cli_") ? `@${name}` : `<at user_id="${id}">${name}</at>`);
   const targets: string[] = [];
   const plainTargets: string[] = [];
   const literalTargets: string[] = [];

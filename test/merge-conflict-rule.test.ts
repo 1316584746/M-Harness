@@ -28,3 +28,24 @@ describe("合并代码冲突时的原则：有冲突不要动开发分支（feat
     expect(AGENT_GUARDS).toContain("解不了就中止（merge --abort）");
   });
 });
+
+describe("合并提交尾巴：本地预造的合并提交必须能被下游按提交信息关联回 MR", () => {
+  it("通用守则：预造合并提交要带 See merge request 尾巴；交人合并时提醒不要快进", () => {
+    expect(AGENT_GUARDS).toContain("本地预造的合并提交");
+    expect(AGENT_GUARDS).toContain("See merge request <项目路径>!<编号>");
+    expect(AGENT_GUARDS).toContain("不要快进合并");
+  });
+
+  it("联调（dev）：MR 先建好，直推的合并提交第二个 -m 带尾巴，从 MR 地址取项目路径与编号", () => {
+    const s = prompt("action-dev.md");
+    expect(s).toContain("合并提交必须带 MR 尾巴");
+    expect(s).toContain("-m \"See merge request <项目路径>!<编号>\"");
+    expect(s).toContain("See merge request wukong/ca-studio!2799");
+  });
+
+  it("提测（ship）：合流提交在 MR 建成前产生写不了尾巴，MR 描述固定提醒合并方选「合并提交」不要快进", () => {
+    const s = prompt("action-ship.md");
+    expect(s).toContain("提醒合并方不要快进合并");
+    expect(s).toContain("合并时请选「合并提交」（Merge commit），不要选快进（Fast-forward）");
+  });
+});

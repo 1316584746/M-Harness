@@ -45,7 +45,7 @@ import { flowHasSay, progressDigest } from "../lib/flow";
 import { upstreamBlock } from "../lib/upstream";
 import { bugFingerprint, bugListText, extractMrLinks, feishuBugHint, isolationNote, repoStatusText, taskDirs } from "../lib/taskDirs";
 import { PROMPT_RULES_VERSION } from "../../../../src/prompt/agent-safety";
-import { defaultWorkspaceMode, inRepoNote, isInRepo, isolatedDriftNote } from "../lib/workspaceMode";
+import { defaultWorkspaceMode, inRepoNote, isInRepo, isolatedDriftNote, toggleWorkspaceMode } from "../lib/workspaceMode";
 import { docKind, PHASE_TEXT, taskPhase, taskUrl, type Task, type TaskPhase, type TaskStore } from "../lib/taskStore";
 
 export const SOURCE_TEXT: Record<Task["source"], string> = { feishu: "飞书项目", dingtalk: "钉钉待办", manual: "手动新建" };
@@ -511,6 +511,21 @@ export function TaskPage({
   const setTaskRepos = (names: string[]) => {
     tasks.update(task.id, { repos: names });
   };
+  /**
+   * 手动切换这个任务的运行方式：全局开关只定新任务默认，已有任务（尤其已建了隔离工作区的）不受它影响，
+   * 所以在页眉仓库行给个任务级切换——切到原仓共用后与 IDE 同一份代码（原仓当前分支），切回隔离继续用已建的工作区（不删）。
+   * 运行中 / 工作区创建中不可切；隔离区还有未提交改动时切到原仓共用先提醒（改动留在工作区目录里）。
+   */
+  const switchWorkspaceMode = () => {
+    if (running || syncing.size > 0) return;
+    const next = toggleWorkspaceMode(task);
+    if (next === "in-repo") {
+      const dirty = repos.filter(r => task.repos.includes(r.name) && dirs[r.name] && r.status.changed > 0);
+      if (dirty.length && !window.confirm(`隔离工作区还有未提交改动（${dirty.map(r => r.name).join("、")}），切到原仓共用后这些改动留在工作区目录里、原仓看不到。仍要切换吗？（工作区不会被删，切回来还能继续）`)) return;
+    }
+    tasks.update(task.id, { workspaceMode: next });
+    loadRef.current();
+  };
   // 新任务默认模式（设置里「新任务默认使用 worktree」关了 → 首次打开且还没有工作区的任务记为原仓共用；已有工作区的老任务保持隔离）
   useEffect(() => {
     if (task.workspaceMode) return;
@@ -885,7 +900,7 @@ export function TaskPage({
     const note = branchNote(rs);
     send(note ? `${text}\n\n${note}` : text, opts);
   };
-  // 运行方式在任务创建时定（isolated 默认 / 设置「新任务默认使用 worktree」关了是 in-repo），任务页不再给切换按钮
+  // 运行方式默认在任务创建时定（isolated 默认 / 设置「新任务默认使用 worktree」关了是 in-repo），已有任务可在页眉仓库行手动切换（switchWorkspaceMode）
   // ───── 自动推进：用户说了「做完直接提测」这类话，Agent 用 advance_next 登记，本轮正常结束后按原话核对再自动开下一步 ─────
   const advRef = useRef<AdvanceRequestDTO | null>(null);
   const turnsRef = useRef(turns);
@@ -1212,6 +1227,17 @@ export function TaskPage({
               </button>
             </span>
           ))}
+          {task.repos.length > 0 && (
+            <button
+              className="repo-add"
+              data-testid="task-mode-toggle"
+              disabled={running || syncing.size > 0}
+              title={inRepo ? "当前：原仓共用——直接在原仓库当前分支运行，和 IDE 打开的是同一份。点这里切回隔离工作区（任务自己的目录 + 开发分支）。" : "当前：隔离工作区——任务在自己的目录 + 开发分支上改动，不影响原仓。点这里切到原仓共用（和 IDE 同一份代码、当前分支）。"}
+              onClick={switchWorkspaceMode}
+            >
+              {inRepo ? "原仓共用" : "隔离工作区"}
+            </button>
+          )}
           <div className="pop-wrap">
             <button className={`repo-add ${pop === "repo" ? "on" : ""}`} data-testid="task-repo-add" onClick={() => setPop(pop === "repo" ? null : "repo")}>
               <Icon name="plus" size={12} /> 关联仓库

@@ -145,7 +145,7 @@ describe("飞书 CLI 通道（lark-cli 长连接）", () => {
         mentions: [{ id: "ou_bot", key: "@_user_1", name: "小助手" }],
       });
 
-    it("回复正文里手打的「@名字」按名册转真 @ 标签", async () => {
+    it("回复正文里手打的「@机器人」不发 cli_ 标签（文本里会被原样显示）：降级纯文字，但仍登记为等待目标", async () => {
       const sent: Array<{ args: string[]; stdin?: string }> = [];
       const ch = new LarkCliChannel(cfg({ allowUsers: ["ou_kevin"] }), () => {}, capExec(sent));
       const got: any[] = [];
@@ -153,8 +153,8 @@ describe("飞书 CLI 通道（lark-cli 长连接）", () => {
       expect(got).toHaveLength(1);
       await got[0].reply("同时将结果告知@娄丽丝梦游仙境，按清单处理");
       const r = sent.filter(x => x.args.includes("+messages-reply")).at(-1)!;
-      expect(r.stdin).toContain('<at user_id="cli_lily">娄丽丝梦游仙境</at>');
-      expect(r.stdin).not.toContain("告知@娄丽丝梦游仙境");
+      expect(r.stdin).toContain("告知@娄丽丝梦游仙境，按清单处理");
+      expect(r.stdin).not.toContain('<at user_id="cli_lily">');
     });
 
     it("登记等结果：对方机器人 @ 回来时命中，回复自动 @ 最初提问人，且只消费一次", async () => {
@@ -179,7 +179,7 @@ describe("飞书 CLI 通道（lark-cli 长连接）", () => {
       expect(m3?.expect).toBeUndefined();
     });
 
-    it("别的机器人 @ 进来：回复开头 @ 回它本身 + 它消息里 @ 的人（归属者）", async () => {
+    it("别的机器人 @ 进来：回复开头只 @ 真人归属者（机器人 cli_ 的 user_id 标签在文本里原样显示，跳过）", async () => {
       const sent: Array<{ args: string[]; stdin?: string }> = [];
       const ch = new LarkCliChannel(cfg({ allowUsers: ["ou_kevin"] }), () => {}, capExec(sent));
       const got: any[] = [];
@@ -199,7 +199,8 @@ describe("飞书 CLI 通道（lark-cli 长连接）", () => {
       expect(got).toHaveLength(1);
       await got[0].reply("5 个契约逐条答复如下");
       const r = sent.filter(x => x.args.includes("+messages-reply")).at(-1)!;
-      expect(r.stdin!.startsWith('<at user_id="cli_lily"></at> <at user_id="ou_kevin"></at> ')).toBe(true);
+      expect(r.stdin!.startsWith('<at user_id="ou_kevin"></at> ')).toBe(true);
+      expect(r.stdin).not.toContain('<at user_id="cli_lily">');
     });
 
     it("卡片收尾：正文开头依次 @ 多个 id（机器人 + 其他人），进行中不 @", async () => {

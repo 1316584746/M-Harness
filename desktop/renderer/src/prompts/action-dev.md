@@ -13,6 +13,7 @@
 - **绝不把联调分支（master）的内容弄到 feature 分支上**：不许 `merge` / `rebase` / `pull` master 到 feature，不许强推。feature 永远保持干净，只单向往 master 送。
 - **有冲突时绝不动我的开发分支（feature）**：冲突只在 `origin/<联调分支>` 的游离 HEAD 上解；不许为了解冲突把联调分支 `merge` / `rebase` / `cherry-pick` 进 feature，也不许在 feature 上解冲突、`commit` / `amend` / `reset` / 强推——feature 的提交在联调前后必须一模一样。解不了或用户选自己解：`merge --abort` 后原样切回 feature，把冲突文件清单交给用户。
 - 合并（feature → master）只发生在 `origin/<联调分支>` 的**游离 HEAD** 上，不碰 feature 本体。
+- **合并提交必须带 MR 尾巴**：第 6 步的合并提交会原样进联调分支（直推绕过了平台合并、没有自动尾巴），而第 5 步的 MR 已经建好、编号已知——提交信息在标题行之外加一段 `See merge request <项目路径>!<编号>`（从 MR 地址取：去掉 `/-/merge_requests/<编号>` 得到项目路径）。缺尾巴时下游按提交信息提取 MR 的脚本 / 审计关联会断（实测踩过、整条流水线红）。MR 没建成拿不到编号时照常合并，事后在产物备注里写明这次缺尾巴。
 - **不要在本地创建 / 重置 / 移动本地的联调分支**（不要 `checkout -B master`、`checkout -b master`、`branch -f`、`reset`）。要 master 的内容一律用 `origin/<联调分支>` 或游离 HEAD，否则会把本地同名分支改掉，弄丢还没推的东西。
 - 工具不允许强推，也不要想办法绕开；push 被拒就停下来。
 - 每个仓单独操作：每次 git 调用都明确指定仓库，别让上一个仓的状态串到下一个仓。
@@ -52,7 +53,7 @@
 6. 合并并推送：
    1. 记下 feature 分支名。
    2. `checkout --detach origin/<联调分支>`。
-   3. `merge --no-ff <feature> -m "merge <feature> into <联调分支>（联调）"`。
+   3. `merge --no-ff <feature> -m "merge <feature> into <联调分支>（联调）" -m "See merge request <项目路径>!<编号>"`：第二个 `-m` 是 MR 尾巴，项目路径与编号从第 5 步的 MR 地址取（如地址 `.../wukong/ca-studio/-/merge_requests/2799` 对应 `See merge request wukong/ca-studio!2799`）。MR 没建成（没有地址）时只写标题行，产物备注写明缺尾巴。
    4. **没冲突**：`push origin HEAD:refs/heads/<联调分支>`（目标写全名，避免和同名标签歧义）。推完记下 `rev-parse HEAD`，再 `checkout <feature>` 回到 feature。平台一般会把这个 MR 自动标成「已合并」。
       - **推送成功就是成功，不要再追加核对**：push 返回成功（退出码 0、没有被拒）就算推上去了，不要再跑 `ls-remote`、`reflog`、`branch --list`、对比 `origin/<联调分支>` 之类的复查——这些每一步都要等模型往返，很慢，也不会改变结论。输出里出现 `Everything up-to-date` 也别起疑：用上一步的 `rev-parse HEAD` 当 HEAD 即可。
       - push 被拒（别人刚推过，non-fast-forward）：先 `checkout <feature>` 回来，告诉用户重跑联调，**绝不强推**。

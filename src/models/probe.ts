@@ -86,34 +86,54 @@ async function probeCursor(apiKey: string, skipUser = false): Promise<ProbeResul
   if (!Cursor?.me || !Cursor?.models?.list) return { ok: false, error: "当前 @cursor/sdk 版本不支持查询账号/模型" };
   const withTimeout = <T>(p: Promise<T>): Promise<T> =>
     Promise.race([p, new Promise<T>((_, rej) => setTimeout(() => rej(new Error("请求超时")), TIMEOUT_MS * 2))]);
-  try {
-    const [me, list] = await withTimeout(Promise.all([skipUser ? undefined : Cursor.me({ apiKey }), Cursor.models.list({ apiKey })]));
-    const labels: Record<string, string> = {};
-    const ids: string[] = [];
-    for (const m of list ?? []) {
-      if (!m?.id) continue;
-      ids.push(m.id);
-      if (m.displayName && m.displayName !== m.id) labels[m.id] = m.displayName;
+  /** 短暂网络错误（抖动、超时、连接重置）值得重试一次：校验是点「刷新」才触发的，多等一秒没关系；Key 无效这类确定性错误不重试 */
+  const transient = (msg: string) => /network|fetch failed|请求超时|超时|timeout|timed out|socket|econn|etimedout|eai_again|reset/i.test(msg);
+  /**
+   * 账号信息和模型列表解耦：模型列表拿到了就说明 Key 有效，账号信息那次失败只降级提示，不整块报红。
+   * （实测出现过 me 或 list 单条网络抖动，把整张卡片误报成 Key 校验失败。）
+   */
+  const callBoth = async () => {
+    const settled = await withTimeout(Promise.allSettled([skipUser ? Promise.resolve(undefined) : Cursor.me({ apiKey }), Cursor.models.list({ apiKey })]));
+    const listRes = settled[1]!;
+    if (listRes.status === "rejected") throw listRes.reason;
+    const meRes = settled[0]!;
+    return { me: meRes.status === "fulfilled" ? meRes.value : undefined, meFailed: meRes.status === "rejected" && !skipUser, list: listRes.value };
+  };
+  let lastErr: any;
+  for (let attempt = 0; attempt < 2; attempt++) {
+    try {
+      const { me, meFailed, list } = await callBoth();
+      const labels: Record<string, string> = {};
+      const ids: string[] = [];
+      for (const m of list ?? []) {
+        if (!m?.id) continue;
+        ids.push(m.id);
+        if (m.displayName && m.displayName !== m.id) labels[m.id] = m.displayName;
+      }
+      return {
+        ok: true,
+        models: [...new Set(ids)],
+        labels,
+        user: skipUser ? undefined : {
+          name: [me?.userFirstName, me?.userLastName].filter(Boolean).join(" ") || undefined,
+          email: me?.userEmail || undefined,
+          keyName: me?.apiKeyName || undefined,
+          createdAt: me?.createdAt || undefined,
+          note: meFailed ? "Key 有效（账号信息暂时没查到，点「刷新」可再看）" : me?.userEmail || me?.userFirstName ? undefined : "团队 / 服务账号 Key（未绑定个人用户）",
+        },
+      };
+    } catch (e: any) {
+      lastErr = e;
+      if (attempt === 1 || !transient(e?.message ?? String(e))) break;
+      await new Promise(r => setTimeout(r, 800));
     }
-    return {
-      ok: true,
-      models: [...new Set(ids)],
-      labels,
-      user: skipUser ? undefined : {
-        name: [me?.userFirstName, me?.userLastName].filter(Boolean).join(" ") || undefined,
-        email: me?.userEmail || undefined,
-        keyName: me?.apiKeyName || undefined,
-        createdAt: me?.createdAt || undefined,
-        note: me?.userEmail || me?.userFirstName ? undefined : "团队 / 服务账号 Key（未绑定个人用户）",
-      },
-    };
-  } catch (e: any) {
-    return { ok: false, error: friendly(e?.message ?? String(e)) };
   }
+  return { ok: false, error: friendly(lastErr?.message ?? String(lastErr)) };
 }
 
 function friendly(msg: string): string {
   if (/unauthenticated|unauthorized|invalid.*key|401/i.test(msg)) return "API Key 无效或已过期";
+  if (/network request failed|fetch failed|network error|请求超时/i.test(msg)) return "网络请求暂时失败（连不上服务商接口），稍后点「刷新」重试；这不代表 Key 无效";
   return msg;
 }
 

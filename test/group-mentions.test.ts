@@ -13,9 +13,10 @@ const cand = [
 ];
 
 describe("convertMentions：正文里手打的 @名字 转真 @", () => {
-  it("纯文字 @名字 转成 text 样式标签并给出目标 id", () => {
+  it("纯文字 @机器人：text 样式降级成纯文字「@名字」（cli_ 的 user_id 标签飞书原样显示，实测踩过），但 id 照样登记为目标", () => {
     const r = convertMentions("同时将结果告知@娄丽丝梦游仙境，按王建清单处理", cand, "text");
-    expect(r.text).toBe('同时将结果告知<at user_id="cli_lily">娄丽丝梦游仙境</at>，按王建清单处理');
+    expect(r.text).toBe("同时将结果告知@娄丽丝梦游仙境，按王建清单处理");
+    expect(r.text).not.toContain("<at");
     expect(r.targets).toEqual(["cli_lily"]);
   });
 
@@ -31,17 +32,17 @@ describe("convertMentions：正文里手打的 @名字 转真 @", () => {
     expect(r.targets).toEqual(["ou_zhang", "ou_li"]);
   });
 
-  it("手写标签名字多打空格对不上显示名：按名册规范名重写，不留原文标签", () => {
+  it("手写机器人标签名字多打空格：按名册规范名降级成纯文字，不留原文标签", () => {
     const c = [...cand, { name: "江耳的Flowship", id: "cli_bot" }];
     const r = convertMentions('<at user_id="cli_bot">江耳的 Flowship</at> 看下', c, "text");
-    expect(r.text).toBe('<at user_id="cli_bot">江耳的Flowship</at> 看下');
+    expect(r.text).toBe("@江耳的Flowship 看下");
     expect(r.targets).toEqual(["cli_bot"]);
   });
 
-  it("手写标签和前面手打 @ 是同一人：丢弃手写那份，不出现徽标+原文双份", () => {
+  it("手写标签和前面手打 @ 是同一人：丢弃手写那份；机器人纯文字、真人徽标，各一份不双份", () => {
     const c = [...cand, { name: "江耳的Flowship", id: "cli_bot" }];
     const r = convertMentions('@江耳的Flowship @梅国标（Kevin） <at user_id="cli_bot">江耳的 Flowship</at> 逐条回复', c, "text");
-    expect(r.text).toBe('<at user_id="cli_bot">江耳的Flowship</at> <at user_id="ou_kevin">梅国标（Kevin）</at> 逐条回复');
+    expect(r.text).toBe('@江耳的Flowship <at user_id="ou_kevin">梅国标（Kevin）</at> 逐条回复');
     expect(r.targets).toEqual(["cli_bot", "ou_kevin"]);
   });
 

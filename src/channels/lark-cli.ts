@@ -22,11 +22,9 @@ const SEEN_MAX = 300;
 const DEFAULT_CONTEXT = 20;
 /** 提问人的 open_id 才能 @（别的通道 / 老格式的 id 不 @） */
 const asAt = (sender: string, isGroup: boolean): string | undefined => (isGroup && /^ou_[A-Za-z0-9]+$/.test(sender) ? sender : undefined);
-/** 能真 @ 的 id：真人 ou_、机器人 cli_（别的机器人 @ 进来交接时，回复开头要 @ 回它本身） */
-const validAtId = (v: string): boolean => /^(ou|cli)_[A-Za-z0-9]+$/.test(v);
-/** 回复开头的一串 @ 标签（去重、只留能真 @ 的） */
+/** 回复开头的一串 @ 标签：只 @ 真人（ou_）——机器人 cli_ 的 user_id 标签在纯文本 / markdown 帖里飞书原样显示（实测踩过），机器人的真 @ 走卡片徽标、正文里降级成纯文字「@名字」并照样登记等它回话 */
 const atPrefix = (ids: string[]): string => {
-  const ok = [...new Set(ids)].filter(validAtId);
+  const ok = [...new Set(ids)].filter(v => /^ou_[A-Za-z0-9]+$/.test(v));
   return ok.length ? ok.map(v => `<at user_id="${v}"></at>`).join(" ") + " " : "";
 };
 const normAts = (at?: string | string[]): string[] => (at === undefined ? [] : Array.isArray(at) ? at : [at]);
