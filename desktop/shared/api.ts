@@ -575,6 +575,8 @@ export interface HarnessApi {
   /** 已登记仓库及其当前状态（分支、未提交改动、领先/落后） */
   /** dirs：仓库名 → 任务独立工作区目录；给了就读那个目录的分支 / 状态 */
   listRepos(dirs?: Record<string, string>): Promise<RepoInfo[]>;
+  /** 多仓现状预查：仓库名 → 目录（任务工作区优先），返回各仓当前分支 + 未提交文件数（发送前注入任务说明用） */
+  repoStatusMulti(dirs: Record<string, string>): Promise<Array<{ name: string; branch?: string; changed: number; ahead: number; behind: number; error?: string }>>;
   /** 这些仓库（配置里的名字）相对 HEAD 的改动行数合计 */
   /** 自动化任务 */
   automationList(): Promise<import("./automation").Automation[]>;
@@ -593,6 +595,10 @@ export interface HarnessApi {
   defectsRefresh(): Promise<import("./defects").DefectsResult>;
   /** 打开列表后调用：当前这些都算看过了（去掉「新」标记） */
   defectsSeen(): Promise<void>;
+  /** 本需求在飞书项目里关联的 bug 清单（宿主预查，注入任务说明用；带 5 分钟缓存） */
+  taskBugs(req: { projectKey?: string; title?: string }): Promise<{ ok: boolean; items: import("./defects").Defect[]; error?: string }>;
+  /** 提测完成在需求群 @ 测试负责人（宿主自动发）：按工作项角色找人发卡片；成功返回被 @ 的姓名 */
+  notifyTesters(req: { projectKey?: string; itemId?: string; chatId?: string; mrs?: Array<{ label: string; url: string }> }): Promise<{ ok: boolean; names?: string[]; error?: string }>;
   defectsTransitions(key: string): Promise<import("./defects").DefectTransitions>;
   defectsTransition(key: string, transitionId: string): Promise<import("./defects").DefectActResult>;
   onDefectsChanged(cb: (r: import("./defects").DefectsResult) => void): () => void;

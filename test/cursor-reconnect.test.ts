@@ -2,7 +2,8 @@ import { describe, it, expect, afterEach } from "vitest";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { friendlyConnError, isRetryable, sessionDel, sessionGet, sessionInfo, sessionSet, sessionsResetMemory, toolsetSig, withTimeout, RECONNECT_DELAYS } from "../src/models/cursor-sdk";
+import { friendlyConnError, isRetryable, sessionDel, sessionGet, sessionInfo, sessionSet, sessionsResetMemory, sessionSigFor, toolsetSig, withTimeout, RECONNECT_DELAYS } from "../src/models/cursor-sdk";
+import { PROMPT_RULES_VERSION } from "../src/prompt/agent-safety";
 
 const dirs: string[] = [];
 function tmpFile(): string {
@@ -84,6 +85,12 @@ describe("会话存档：软件重启后还能接回", () => {
     expect(toolsetSig(["b", "a", "ask_user"])).toBe(toolsetSig(["ask_user", "a", "b"]));
     expect(toolsetSig(["a"])).not.toBe(toolsetSig(["a", "ask_user"]));
     expect(toolsetSig([])).not.toBe(toolsetSig(["a"]));
+  });
+
+  it("会话签名带规则版本：与旧存档签名（只有工具名）必然不同，老会话会被新开带全量新规则", () => {
+    expect(sessionSigFor(true, ["x"])).toBe(toolsetSig(["ask_user", "x", `rules:${PROMPT_RULES_VERSION}`]));
+    expect(sessionSigFor(true, ["x"])).not.toBe(toolsetSig(["ask_user", "x"]));
+    expect(sessionSigFor(false, [])).toBe(toolsetSig([`rules:${PROMPT_RULES_VERSION}`]));
   });
 
   it("存档带工具集签名：重启后仍能读到", () => {

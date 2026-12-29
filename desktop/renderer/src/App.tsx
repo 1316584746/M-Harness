@@ -25,6 +25,7 @@ import { groupTag } from "../../../src/channels/group-task";
 import { ENTRY_NAME } from "../../shared/defects";
 import type { DbFocus, DbRunReq } from "../../shared/db";
 import { SOURCE_TEXT, TaskPage, preamble, sigOf } from "./pages/Task";
+import { bugFingerprint, bugListText, repoStatusText } from "./lib/taskDirs";
 import { updateSkip, useUpdate } from "./lib/update";
 import { Assistant } from "./pages/Assistant";
 import { Chat } from "./pages/Chat";
@@ -94,33 +95,44 @@ function Shell({ state, refresh }: { state: AppState; refresh: () => void }) {
   // 绑定了需求群的任务同步给主进程：飞书群里的提问据此按这个需求答、能查关联仓库的代码
   const lastSync = useRef("");
   useEffect(() => {
-    const repoCfg = (parseCfg(state.configText)?.repos ?? {}) as Record<string, { path?: string }>;
-    const list = tasks.tasks
-      .filter(t => !t.done)
-      .map(t => {
-        // 任务里已经做出来的产物（业务分析、方案设计……）也交给群里的 AI：群成员问需求时据此回答，不用再从头猜
-        const sess = taskChat.sessions.find(s => s.id === t.sessionId);
-        const turns = sess?.turns ?? [];
-        const artifacts = artifactBlock(turns);
-        return {
-          // 生效群 = 手动绑定的 groupId 优先，没有就用项目默认群 chatId（查需求群时记下的）；
-          // 两者都没有才为空：不参与「群 → 任务」绑定，只用于飞书里发 /任务 时列出来供选
-          groupId: t.groupId ?? t.chatId ?? "",
-          updated: t.updated,
-          taskId: t.id,
-          title: t.title,
-          briefing: [preamble(t, t.repos.filter(n => repoCfg[n]?.path).map(n => ({ name: n, path: t.worktrees?.[n]?.path ?? String(repoCfg[n].path) })), state.larkBound), artifacts].filter(Boolean).join("\n\n"),
-          repos: t.repos.filter(n => repoCfg[n]?.path),
-          reply: t.groupReply ?? "global",
-          ...(sess?.provider ? { provider: sess.provider } : {}),
-          ...(sess?.model ? { model: sess.model } : {}),
-        };
-      });
-    // AI 输出时对话每个事件都会变，但产物只在一轮做完才变：内容没变就不再同步给主进程
-    const sig = JSON.stringify(list);
-    if (sig === lastSync.current) return;
-    lastSync.current = sig;
-    void api.syncTaskGroups(list).catch(() => {});
+    const repoCfg = (parseCfg(state.configText)?.repos ?? {}) as Record<string, { path?: string; branches?: { base?: string; test?: string; integration?: string } }>;
+    let alive = true;
+    void (async () => {
+      const list = await Promise.all(
+        tasks.tasks
+          .filter(t => !t.done)
+          .map(async t => {
+            // 任务里已经做出来的产物（业务分析、方案设计……）也交给群里的 AI：群成员问需求时据此回答，不用再从头猜
+            const sess = taskChat.sessions.find(s => s.id === t.sessionId);
+            const turns = sess?.turns ?? [];
+            const artifacts = artifactBlock(turns);
+            // 本需求关联的 bug 清单宿主预查后一起给群里的 AI（带缓存，群里问 bug 直接对着清单答）
+            const bugList = t.source === "feishu" && t.projectKey ? await api.taskBugs({ projectKey: t.projectKey, title: t.title }).catch(() => null) : null;
+            return {
+              // 生效群 = 手动绑定的 groupId 优先，没有就用项目默认群 chatId（查需求群时记下的）；
+              // 两者都没有才为空：不参与「群 → 任务」绑定，只用于飞书里发 /任务 时列出来供选
+              groupId: t.groupId ?? t.chatId ?? "",
+              updated: t.updated,
+              taskId: t.id,
+              title: t.title,
+              briefing: [preamble(t, t.repos.filter(n => repoCfg[n]?.path).map(n => ({ name: n, path: t.worktrees?.[n]?.path ?? String(repoCfg[n].path), branches: repoCfg[n]?.branches })), state.larkBound, bugList?.ok ? bugListText(bugList.items) : ""), artifacts].filter(Boolean).join("\n\n"),
+              repos: t.repos.filter(n => repoCfg[n]?.path),
+              reply: t.groupReply ?? "global",
+              ...(sess?.provider ? { provider: sess.provider } : {}),
+              ...(sess?.model ? { model: sess.model } : {}),
+            };
+          }),
+      );
+      if (!alive) return;
+      // AI 输出时对话每个事件都会变，但产物只在一轮做完才变：内容没变就不再同步给主进程
+      const sig = JSON.stringify(list);
+      if (sig === lastSync.current) return;
+      lastSync.current = sig;
+      void api.syncTaskGroups(list).catch(() => {});
+    })();
+    return () => {
+      alive = false;
+    };
   }, [tasks.tasks, taskChat.sessions, state.configText, state.larkBound]);
   // 飞书需求群里群主的消息：进这个任务自己的对话（带任务完整的上下文 / 产物 / 工具），和在任务页里发一条一样；
   // 跑的时候主进程把过程和结果发回群里。任务的对话正在跑就排队，一个任务一次只处理一条
@@ -159,6 +171,8 @@ function Shell({ state, refresh }: { state: AppState; refresh: () => void }) {
   );
   useEffect(() => {
     if (!groupQ.current.length) return;
+    // 拉本需求的关联 bug 清单要等接口：整个处理包成异步（同步判断都在 await 之前，发出去之后这条消息已出队，不会重复处理）
+    void (async () => {
     const handled = new Set<string>();
     for (const m of [...groupQ.current]) {
       if (handled.has(m.taskId)) continue;
@@ -174,9 +188,11 @@ function Shell({ state, refresh }: { state: AppState; refresh: () => void }) {
       if (isRunning(s)) continue;
       groupQ.current = groupQ.current.filter(q => q !== m);
       setGroupTick(n => n + 1);
-      const repoCfg = (parseCfg(live.current.cfg)?.repos ?? {}) as Record<string, { path?: string }>;
-      const repos = t.repos.filter(n => repoCfg[n]?.path).map(n => ({ name: n, path: (t.workspaceMode === "in-repo" ? undefined : t.worktrees?.[n]?.path) ?? String(repoCfg[n].path) }));
-      const need = s.turns.length === 0 || t.ctxSent !== sigOf(t);
+      const repoCfg = (parseCfg(live.current.cfg)?.repos ?? {}) as Record<string, { path?: string; branches?: { base?: string; test?: string; integration?: string } }>;
+      const repos = t.repos.filter(n => repoCfg[n]?.path).map(n => ({ name: n, path: (t.workspaceMode === "in-repo" ? undefined : t.worktrees?.[n]?.path) ?? String(repoCfg[n].path), branches: repoCfg[n]?.branches }));
+      // 本需求的关联 bug 清单宿主预查（带缓存）：清单变了（新提进来 / 关掉了）也重发任务说明带最新清单
+      const bugList = t.source === "feishu" && t.projectKey ? await api.taskBugs({ projectKey: t.projectKey, title: t.title }).catch(() => null) : null;
+      const need = s.turns.length === 0 || t.ctxSent !== sigOf(t) || (!!bugList?.ok && t.bugFp !== bugFingerprint(bugList.items));
       // 群里说「按对方结论改方案设计」：绑对应步骤 + 改稿预算，最后一条回复同步左侧产物（和任务页追问改产物同一条路）
       const products = latestProductsFromTurns(s.turns);
       const mentionedProd = resolveMentionedProduct(m.text, products);
@@ -194,7 +210,10 @@ function Shell({ state, refresh }: { state: AppState; refresh: () => void }) {
         ? composeStep(stepDef, m.text, { taskTitle: t.title, taskId: t.id, repoPath: repos[0]?.path ?? "未关联仓库", crReportPath: "", crReportUrl: "" })
         : m.text;
       const hint = `（这条消息来自飞书（需求群，或你和机器人的单聊里选定了这个任务）：你的回复会原样发回群里，不要向用户提问等待；写文件 / 执行命令会先在群里问发这条消息的人确认。${m.fromBot ? `（这条是另一个机器人「${m.from || "别的机器人"}」@ 进来的交接消息：按交接内容处理并回复到群里；需要写文件 / 执行命令时先在群里确认，不要擅自扩大范围。）` : m.guest ? `（发消息的是群成员「${m.from || "群成员"}」，不是机器人的主人；主人已允许群成员指挥你改动，只做和这个需求有关的事。）` : ""}${rev ? `\n这一轮要更新任务页左边的「${rev.name}」产物：最后一条回复必须是完整正文，会覆盖原来的产物栏（不要只回「已改好」）。` : ""}${stepDef ? `\n这一轮是按「${stepDef.name}」步骤模板执行的：最后一条回复必须是完整正文（含 MR 链接汇总表），会原样发回群里；模板里的确认环节在群里用文字向发消息的人问一句、等他回复，不要用提问工具（群里没有）。` : ""}\n${GROUP_ANSWER_GUIDE}）`;
-      const runInput = [need ? preamble(t, repos, live.current.lark) : "", m.context, stepText, hint, revExtra].filter(Boolean).join("\n\n");
+      // 多仓现状宿主预查：群里说提测/合并时先看到各仓未提交数，别默认只管主仓
+      const repoDirsG = Object.fromEntries(repos.filter(r => r.path).map(r => [r.name, r.path]));
+      const repoStatG = t.repos.length > 1 && Object.keys(repoDirsG).length ? await api.repoStatusMulti(repoDirsG).catch(() => null) : null;
+      const runInput = [need ? preamble(t, repos, live.current.lark, bugList?.ok ? bugListText(bugList.items) : "") : "", m.context, stepText, hint, revExtra, repoStatG ? repoStatusText(repoStatG) : ""].filter(Boolean).join("\n\n");
       void live.current.send(`${groupTag(m.from, !!m.guest)} ${m.text}`, undefined, runInput, {
         sid: s.id,
         groupReq: m.reqId,
@@ -204,8 +223,9 @@ function Shell({ state, refresh }: { state: AppState; refresh: () => void }) {
         ...(holdPending ? { pendingStep: holdPending } : {}),
         ...(m.images?.length ? { images: m.images } : {}),
       });
-      tasks.update(t.id, { ctxSent: sigOf(t) });
+      tasks.update(t.id, { ctxSent: sigOf(t), ...(bugList?.ok ? { bugFp: bugFingerprint(bugList.items) } : {}) });
     }
+    })();
   }, [groupTick, taskChat.sessions, tasks.tasks]);
   const [activeTask, setActiveTask] = useState<string | null>(null);
   /** 刚创建 / 刚点到的任务：侧边栏里高亮闪一下 */

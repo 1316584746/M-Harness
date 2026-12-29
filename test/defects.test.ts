@@ -3,7 +3,7 @@ import os from "node:os";
 import path from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { DefectWatcher } from "../desktop/main/defects";
-import { dingtalkTransition, dingtalkTransitions, failed, feishuTransition, feishuTransitions, fetchDingtalkDefects, fetchFeishuDefects, isTransient, parseDefectRows, parseDingtalkTasks, resetDefectMeta, retryDelay } from "../desktop/main/defects-source";
+import { dingtalkTransition, dingtalkTransitions, failed, feishuTransition, feishuTransitions, fetchDingtalkDefects, fetchFeishuDefects, isTransient, parseDefectRows, parseDingtalkTasks, parseTesterMembers, pickBugTypes, relatedBugsMql, relatedFields, resetDefectMeta, retryDelay } from "../desktop/main/defects-source";
 import { defectKey, isClosedStatus, type Defect, type DefectsResult } from "../desktop/shared/defects";
 
 const space = { name: "技术支持部", key: "pk1", simpleName: "wk-support" };
@@ -20,6 +20,75 @@ const row = (o: { id: number; name: string; status: string; statusKey?: string; 
     field("start_time", { string_value: "2026-11-09" }),
     field("updated_at", { string_value: "2026-11-13" }),
   ],
+});
+
+describe("提测 @ 测试：从工作项角色取测试负责人", () => {
+  it("只认 QA 组和名字带「测试」的组，成员自带邮箱才要，重复邮箱去重（实测结构）", () => {
+    const j = {
+      work_item_attribute: {
+        role_members: [
+          { key: "QA", name: "测试负责人", members: [
+            { email: "xiaochen.li@wukongsch.com", key: "1", name: "李晓忱" },
+            { email: "keil.wang@wukongsch.com", key: "2", name: "王建" },
+            { email: "xiaochen.li@wukongsch.com", key: "3", name: "李晓忱（重复）" },
+            { key: "4", name: "没邮箱的人" },
+          ] },
+          { key: "UI", name: "UI&UX", members: [{ email: "nova.zou@wukongsch.com", key: "5", name: "邹丽君" }] },
+          { key: "role_tester", name: "测试" },
+          { key: "role_x", name: "测试组", members: [{ email: "t@test.com", name: "测试甲" }] },
+        ],
+      },
+    };
+    expect(parseTesterMembers(j)).toEqual([
+      { name: "李晓忱", email: "xiaochen.li@wukongsch.com" },
+      { name: "王建", email: "keil.wang@wukongsch.com" },
+      { name: "测试甲", email: "t@test.com" },
+    ]);
+    expect(parseTesterMembers(null)).toEqual([]);
+    expect(parseTesterMembers({})).toEqual([]);
+    expect(parseTesterMembers({ work_item_attribute: { role_members: "bad" } })).toEqual([]);
+  });
+});
+
+describe("关联 bug 预查：类型 / 字段发现与 MQL 拼装", () => {
+  it("pickBugTypes：只认 issue 类型 key 和名字带缺陷/bug 的，停用的不要", () => {
+    const j = {
+      list: [
+        { type_key: "story", name: "产品需求", is_disable: 2 },
+        { type_key: "63329b6c980d67099b12fd73", name: "bug 管理", is_disable: 2 },
+        { type_key: "issue", name: "缺陷", is_disable: 1 },
+        { type_key: "x1", name: "旧缺陷", is_disable: true },
+      ],
+    };
+    expect(pickBugTypes(j)).toEqual([
+      { key: "63329b6c980d67099b12fd73", name: "bug 管理" },
+      { key: "issue", name: "缺陷" },
+    ]);
+    expect(pickBugTypes(null)).toEqual([]);
+    expect(pickBugTypes({})).toEqual([]);
+  });
+
+  it("relatedFields：只挑工作项关联类字段", () => {
+    const j = {
+      data: {
+        fields: [
+          { field_key: "field_cf759f", type: "workitem_related_multi_select" },
+          { field_key: "field_93bb14", type: "workitem_related_select" },
+          { field_key: "name", type: "_name" },
+          { field_key: "priority", type: "select" },
+        ],
+      },
+    };
+    expect(relatedFields(j)).toEqual(["field_cf759f", "field_93bb14"]);
+  });
+
+  it("relatedBugsMql：按需求名等值过滤，标题里的单引号被剔掉，不断句", () => {
+    const mql = relatedBugsMql("67bd99b84b71ca10c5256428", "bug 管理", "field_cf759f", "【自建单二娃】支持辅导老师全流程跟进");
+    expect(mql).toContain("FROM `67bd99b84b71ca10c5256428`.`bug 管理` WHERE `field_cf759f` = '【自建单二娃】支持辅导老师全流程跟进'");
+    expect(mql).toContain("SELECT `work_item_id`, `name`, `work_item_status`, `priority`, `updated_at`");
+    expect(relatedBugsMql("s", "t", "f", "it's")).toContain("= 'its'");
+    expect(relatedBugsMql("s", "t", "f", "it's")).not.toContain("'it's'");
+  });
 });
 
 describe("缺陷：状态判断", () => {

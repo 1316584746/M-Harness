@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { activeIndex, fmtClock, fmtDayLabel, groupRailItems, isAutoTurnText, plainSnippet, railItems, type RailItem, type RailTurn } from "../desktop/renderer/src/lib/turnRail";
+import { activeIndex, fmtClock, fmtDayLabel, groupRailItems, isAutoTurnText, plainSnippet, railBuckets, railItems, type RailItem, type RailTurn } from "../desktop/renderer/src/lib/turnRail";
 
 const u = (id: string, text: string): RailTurn => ({ id, role: "user", text });
 const a = (id: string, text: string, status: string = "done"): RailTurn => ({ id, role: "assistant", text, status });
@@ -69,6 +69,25 @@ describe("提问导航", () => {
     expect(groups[0]!.rows.map(r => r.idx)).toEqual([0, 1]);
     expect(groups[1]!.rows.map(r => r.item.id)).toEqual(["c"]);
     expect(groups[2]!.rows.map(r => r.item.id)).toEqual(["d"]);
+  });
+
+  it("刻度槽位：问不多时一问一槽；几百问时分组不超上限且区间连续覆盖（不糊成整条）", () => {
+    const item = (id: string): RailItem => ({ id, ask: id, text: id, reply: "", at: 0 });
+    const few = [item("a"), item("b"), item("c")];
+    expect(railBuckets(few).map(b => [b.start, b.end, b.item.id])).toEqual([
+      [0, 1, "a"],
+      [1, 2, "b"],
+      [2, 3, "c"],
+    ]);
+    const many = Array.from({ length: 357 }, (_, i) => item(`q${i}`));
+    const bs = railBuckets(many);
+    expect(bs.length).toBeLessThanOrEqual(64);
+    expect(bs[0]!.start).toBe(0);
+    expect(bs[bs.length - 1]!.end).toBe(357);
+    for (let i = 1; i < bs.length; i++) expect(bs[i]!.start).toBe(bs[i - 1]!.end);
+    expect(bs[0]!.item.id).toBe("q0");
+    expect(railBuckets(many, 40).length).toBeLessThanOrEqual(40);
+    expect(railBuckets([])).toEqual([]);
   });
 
   it("当前所在：最后一个顶部已滚过视口顶部的提问", () => {

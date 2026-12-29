@@ -65,6 +65,26 @@ export function railItems(turns: RailTurn[]): RailItem[] {
   return out;
 }
 
+export interface RailBucket {
+  /** 该槽覆盖的问的下标区间 [start, end) */
+  start: number;
+  end: number;
+  /** 槽内第一问（点击跳转目标、悬停卡展示） */
+  item: RailItem;
+}
+
+/**
+ * 折叠刻度列的槽位：问不多时一问一槽；问太多（几百轮）就按顺序分组、每槽一根刻度。
+ * 不聚合的话每槽只剩一两像素高，刻度线首尾相接糊成一整条竖片（面板里仍是全量列表，不受影响）。
+ */
+export function railBuckets(items: RailItem[], maxSlots = 64): RailBucket[] {
+  if (items.length <= maxSlots) return items.map((item, i) => ({ start: i, end: i + 1, item }));
+  const size = Math.ceil(items.length / maxSlots);
+  const out: RailBucket[] = [];
+  for (let s = 0; s < items.length; s += size) out.push({ start: s, end: Math.min(s + size, items.length), item: items[s]! });
+  return out;
+}
+
 /** 当前看到哪一问：最后一个顶部已经滚过（或贴近）视口顶部的提问 */
 export function activeIndex(tops: number[], viewTop: number, slack = 80): number {
   let idx = 0;

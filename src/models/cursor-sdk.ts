@@ -1,6 +1,7 @@
 import type { AgentBackend, Asker } from "../core/types";
 import { RETRY_DELAYS_MS, isRetryableRunError, retrySleep } from "../core/retry";
 import { ASK_USER_DESCRIPTION, ASK_USER_JSON_SCHEMA, askOperator } from "../tools/ask-user";
+import { PROMPT_RULES_VERSION } from "../prompt/agent-safety";
 import { StreamMerge, collapseRepeatedReply, looksLikeFinishedReply } from "./stream-merge";
 import fs from "node:fs";
 import path from "node:path";
@@ -127,6 +128,11 @@ export function toolsetSig(names: Iterable<string>): string {
   let h = 5381;
   for (let i = 0; i < s.length; i++) h = ((h << 5) + h + s.charCodeAt(i)) | 0;
   return (h >>> 0).toString(36);
+}
+
+/** 续接会话的签名构成：工具集 + 规则版本。签名对不上（工具变了、或规则改版了）就丢掉旧会话新开、带全量新规则——续接只发 resumePrompt，旧会话里的旧系统规则靠追加新版守则压不住 */
+export function sessionSigFor(ask: boolean, hostToolNames: Iterable<string>): string {
+  return toolsetSig([...(ask ? ["ask_user"] : []), ...hostToolNames, `rules:${PROMPT_RULES_VERSION}`]);
 }
 
 /** 取会话信息：先看内存，再看落盘的（过期的忽略）；n = 这个 Agent 已连用的轮数（新开为 0，每续接一轮 +1）；tools = 创建时的工具集签名（旧存档没有则 undefined，按过期处理） */
@@ -287,8 +293,8 @@ export function cursorSdk(o: CursorSdkOptions): AgentBackend {
       // 同一个任务的后续步骤续接同一个 Agent：它记得读过的文件和做过的事，不用每一步从头探索
       const keyId = sessionKey ? `${sessionKey}|${o.model ?? ""}|${cwd}` : undefined;
       const file = o.sessionFile ?? (process.env["HARNESS_SESSIONS_FILE"] || undefined);
-      // 这一轮实际要挂给 Agent 的工具集签名：插件/MCP 启停、提问通道有无变了，这个签名就变
-      const sig = toolsetSig([...(ask ? ["ask_user"] : []), ...Object.keys(hostTools ?? {})]);
+      // 这一轮实际要挂给 Agent 的工具集签名：插件/MCP 启停、提问通道有无、规则改版，这个签名就变（旧会话带着旧工具表/旧规则跑，必须断开新开）
+      const sig = sessionSigFor(!!ask, Object.keys(hostTools ?? {}));
       if (keyId && freshSession) sessionDel(keyId, file);
       const sess = keyId ? sessionInfo(keyId, file) : undefined;
       const maxRuns = o.sessionMaxRuns ?? DEFAULT_SESSION_MAX_RUNS;

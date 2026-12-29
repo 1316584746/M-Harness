@@ -1,17 +1,18 @@
 import { memo, useCallback, useEffect, useMemo, useRef, useState, type RefObject } from "react";
 import type { Turn } from "../lib/chatStore";
-import { activeIndex, fmtClock, groupRailItems, railItems } from "../lib/turnRail";
+import { activeIndex, fmtClock, groupRailItems, railBuckets, railItems } from "../lib/turnRail";
 import { Icon } from "./Icon";
 
 /**
  * 对话右侧的提问导航（照 Flowship，两态）：
- * - 折叠态：顶部一个列表按钮，下面一列短虚线（每问一根、铺满高度、问多时只是压得更密），
- *   当前所在的那根更长更白；鼠标放上去显示这一问的摘要卡，点一下跳到那一问；
+ * - 折叠态：顶部一个列表按钮，下面一列短虚线（问不多时每问一根；几百问时按段聚合、每槽一根，
+ *   不聚合每槽只剩一两像素会糊成整条竖片），当前所在的槽更长更白；鼠标放上去显示摘要卡，点一下跳过去；
  * - 展开态：点顶部按钮弹出「提问时间线」面板——按日期分组、每行 时间+问题，当前所在行高亮，
  *   打开时自动滚到当前行，点行跳过去并收起面板。
  */
 export const TurnRail = memo(function TurnRail({ scroller, turns, onReveal }: { scroller: RefObject<HTMLElement | null>; turns: Turn[]; onReveal?: (id: string) => void }) {
   const items = useMemo(() => railItems(turns), [turns]);
+  const buckets = useMemo(() => railBuckets(items), [items]);
   const groups = useMemo(() => groupRailItems(items), [items]);
   const [cur, setCur] = useState(0);
   const [open, setOpen] = useState(false);
@@ -88,7 +89,7 @@ export const TurnRail = memo(function TurnRail({ scroller, turns, onReveal }: { 
       className={`turn-rail${open ? " open" : ""}`}
       aria-label="提问导航"
       data-testid="turn-rail"
-      style={{ "--tr-lh": n > 60 ? "2px" : n > 24 ? "2.5px" : "3px" } as React.CSSProperties}
+      style={{ "--tr-lh": buckets.length > 40 ? "2.5px" : "3px" } as React.CSSProperties}
     >
       <button
         type="button"
@@ -102,24 +103,25 @@ export const TurnRail = memo(function TurnRail({ scroller, turns, onReveal }: { 
         <Icon name="list" size={14} />
       </button>
       <div className="tr-ticks">
-        {items.map((it, i) => (
-          <button
-            key={it.id}
-            type="button"
-            className={`tr-tick${i === cur ? " on" : ""}`}
-            data-testid="turn-rail-tick"
-            aria-label={`第 ${i + 1} 问：${it.ask}`}
-            onClick={() => go(it.id)}
-          >
-            <span className="tr-line" />
-            <span className="tr-card">
-              <b>
-                {i + 1}. {it.ask}
-              </b>
-              {it.reply && <em>{it.reply}</em>}
-            </span>
-          </button>
-        ))}
+        {buckets.map(b => {
+          const multi = b.end - b.start > 1;
+          return (
+            <button
+              key={b.item.id}
+              type="button"
+              className={`tr-tick${cur >= b.start && cur < b.end ? " on" : ""}`}
+              data-testid="turn-rail-tick"
+              aria-label={multi ? `第 ${b.start + 1} 到第 ${b.end} 问` : `第 ${b.start + 1} 问：${b.item.ask}`}
+              onClick={() => go(b.item.id)}
+            >
+              <span className="tr-line" />
+              <span className="tr-card">
+                <b>{multi ? `第 ${b.start + 1}–${b.end} 问` : `${b.start + 1}. ${b.item.ask}`}</b>
+                {multi ? <em>{b.item.ask}</em> : b.item.reply ? <em>{b.item.reply}</em> : null}
+              </span>
+            </button>
+          );
+        })}
       </div>
       {open && (
         <div className="tr-panel" role="dialog" aria-label="提问时间线" data-testid="turn-rail-panel">

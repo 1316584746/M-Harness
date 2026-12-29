@@ -111,6 +111,48 @@ async function runMeegleRetry(cfg: FeishuProjectConfig, argv: string[]): Promise
   return text;
 }
 
+export interface TesterMember {
+  name: string;
+  email: string;
+}
+
+/**
+ * 从 workitem get 的结果里取测试负责人：role_members 里 key=QA 或名字带「测试」的组（实测 2026-12-29：
+ * QA 组带 email+姓名；另一个 role_tester 组常为空）。只收有合法邮箱的、按邮箱去重；结构认不出就返回空。
+ */
+export function parseTesterMembers(raw: unknown): TesterMember[] {
+  const root = isObj(raw) ? raw : {};
+  const attr = isObj(root.work_item_attribute) ? root.work_item_attribute : isObj((root.data as any)?.work_item_attribute) ? (root.data as any).work_item_attribute : {};
+  const groups = Array.isArray(attr.role_members) ? attr.role_members : [];
+  const out: TesterMember[] = [];
+  const seen = new Set<string>();
+  for (const g of groups) {
+    if (!isObj(g)) continue;
+    const key = typeof g.key === "string" ? g.key : "";
+    const gname = typeof g.name === "string" ? g.name : "";
+    if (key !== "QA" && !/测试/.test(gname) && key !== "role_tester") continue;
+    for (const m of Array.isArray(g.members) ? g.members : []) {
+      if (!isObj(m)) continue;
+      const email = typeof m.email === "string" ? m.email.trim().toLowerCase() : "";
+      const name = typeof m.name === "string" ? m.name.trim() : "";
+      if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email) || !name || seen.has(email)) continue;
+      seen.add(email);
+      out.push({ name, email });
+    }
+  }
+  return out;
+}
+
+/** 查一个工作项的测试负责人（姓名+邮箱）：跑 meegle workitem get 再解析；失败返回空 + 错误说明 */
+export async function fetchTesterMembers(cfg: FeishuProjectConfig, projectKey: string, itemId: string): Promise<{ members: TesterMember[]; error?: string }> {
+  const c = { ...cfg, timeoutSec: 40 };
+  const text = await runMeegleRetry(c, ["workitem", "get", `--project-key=${projectKey}`, `--work-item-id=${itemId}`, "--format=json"]);
+  const j = parseJson(text);
+  if (j === null) return { members: [], error: text.slice(0, 160) };
+  const members = parseTesterMembers(j);
+  return { members, ...(members.length ? {} : { error: "工作项角色里没找到带邮箱的测试负责人" }) };
+}
+
 /** 重试后仍是网络错误时，给一句人话 */
 const netHint = (err: string): string => (isTransient(err) ? "飞书项目连接被中断（网络不稳定），点右上角「刷新」重试" : err);
 
@@ -134,8 +176,82 @@ export async function queryDefects(cfg: FeishuProjectConfig, space: FeishuSpace,
   return { error: "查询字段不匹配" };
 }
 
+/** 从 meta-types 结果里挑缺陷类类型：type_key=issue，或类型名带「缺陷 / bug」；其余结构忽略 */
+export function pickBugTypes(raw: unknown): TypeRef[] {
+  return findList(raw)
+    .filter(x => typeof x.type_key === "string" && typeof x.name === "string" && x.is_disable !== true && (x.type_key === "issue" || /缺陷|bug/i.test(x.name as string)))
+    .map(x => ({ key: x.type_key as string, name: x.name as string }));
+}
+
+/** 从 meta-fields 结果里挑工作项关联类字段的 key（各空间叫法不一，调用方逐个试查，第一个查出条目的为准） */
+export function relatedFields(raw: unknown): string[] {
+  return findList(raw)
+    .filter(x => typeof x.field_key === "string" && /^workitem_related/.test(String(x.type ?? x.field_type ?? "")))
+    .map(x => x.field_key as string);
+}
+
+const RELATED_FIELDS = ["work_item_id", "name", "work_item_status", "priority", "updated_at"];
+
+/**
+ * 按需求名查缺陷的 MQL：关联字段 = 需求全名等值过滤。
+ * 实测（2026-12-29 悟空空间）：按名称等值查得通；按工作项 ID 数字查返回空、按字符串 array_contains 报错——只能按名。
+ */
+export function relatedBugsMql(spaceKey: string, typeName: string, fieldKey: string, title: string): string {
+  return `SELECT ${RELATED_FIELDS.map(bt).join(", ")} FROM ${bt(spaceKey)}.${bt(typeName)} WHERE ${bt(fieldKey)} = ${q(title)} ORDER BY ${bt("updated_at")} DESC LIMIT 50`;
+}
+
+/** 跑一条按需求名查关联缺陷的 MQL 并转成条目；失败给人话错误 */
+async function queryRelated(cfg: FeishuProjectConfig, space: FeishuSpace, type: TypeRef, fieldKey: string, title: string): Promise<{ items?: Defect[]; error?: string }> {
+  const text = await runMeegleRetry(cfg, ["workitem", "query", `--project-key=${space.key}`, `--mql=${relatedBugsMql(space.key, type.name, fieldKey, title)}`, "--format=json"]);
+  const j = parseJson(text);
+  const err = j === null ? text.slice(0, 200) : isObj(j) && isObj(j.error) ? String(j.error.message ?? "查询失败") : undefined;
+  if (err) return { error: isTransient(err) ? netHint(err) : err.replace(/^error=\w+,message=/, "").slice(0, 160) };
+  return { items: parseDefectRows(j, space, type) };
+}
+
 const META_TTL = 30 * 60_000;
 let meta: { at: number; id: string; list: Array<{ space: FeishuSpace; types: TypeRef[] }> } | undefined;
+
+/** 「空间 + 缺陷类型 → 关联字段 key」发现结果的缓存：试查命中后记下，30 分钟内直接用 */
+const relatedFieldCache = new Map<string, { at: number; field?: string }>();
+
+/**
+ * 按需求全名查它在飞书项目里关联的 bug 清单（宿主预查、注入任务说明用）：
+ * 类型（meta-types）和关联字段（meta-fields 里的工作项关联类字段）都运行时发现，逐个字段试查、第一个查出条目的为准；
+ * 全部试查为空 = 该需求暂无关联 bug（返回空列表、不是错误）。发现结果缓存 30 分钟；标题里单引号会被剔掉以免断句。
+ */
+export async function feishuRelatedBugs(cfg: FeishuProjectConfig, projectKey: string, title: string): Promise<{ items: Defect[]; error?: string }> {
+  const c = { ...cfg, timeoutSec: 40 };
+  const name = (title ?? "").replace(/['\r\n\\]/g, "").trim();
+  if (!name || !/^[\w.-]+$/.test(projectKey)) return { items: [], error: "参数不全" };
+  const space: FeishuSpace = { name: projectKey, key: projectKey };
+  const types = pickBugTypes(parseJson(await runMeegleRetry(c, ["workitem", "meta-types", `--project-key=${projectKey}`, "--format=json"])));
+  if (!types.length) return { items: [], error: "这个空间没有缺陷类工作项类型" };
+  const errs: string[] = [];
+  for (const type of types) {
+    const cacheKey = `${projectKey}|${type.key}`;
+    const hit = relatedFieldCache.get(cacheKey);
+    if (hit && hit.field && Date.now() - hit.at <= META_TTL) {
+      const r = await queryRelated(c, space, type, hit.field, name);
+      if (!r.error) return { items: r.items ?? [] };
+      errs.push(r.error);
+      continue;
+    }
+    const fields = relatedFields(parseJson(await runMeegleRetry(c, ["workitem", "meta-fields", `--project-key=${projectKey}`, `--work-item-type=${type.key}`, "--format=json"])));
+    for (const fk of fields) {
+      const r = await queryRelated(c, space, type, fk, name);
+      if (r.error) {
+        errs.push(r.error);
+        continue;
+      }
+      if (r.items?.length) {
+        relatedFieldCache.set(cacheKey, { at: Date.now(), field: fk });
+        return { items: r.items };
+      }
+    }
+  }
+  return errs.length ? { items: [], error: errs[0] } : { items: [] };
+}
 export const resetDefectMeta = () => (meta = undefined);
 
 /** 我能进的空间，以及每个空间里的「缺陷」类型（缓存 30 分钟） */
@@ -151,9 +267,7 @@ async function defectTypes(cfg: FeishuProjectConfig): Promise<{ list: Array<{ sp
       while (next < sp.spaces!.length) {
         const space = sp.spaces![next++];
         const j = parseJson(await runMeegleRetry(cfg, ["workitem", "meta-types", `--project-key=${space.key}`, "--format=json"]));
-        const types = findList(j)
-          .filter(x => typeof x.type_key === "string" && typeof x.name === "string" && x.is_disable !== true && (x.type_key === "issue" || /缺陷|bug/i.test(x.name as string)))
-          .map(x => ({ key: x.type_key as string, name: x.name as string }));
+        const types = pickBugTypes(j);
         if (types.length) list.push({ space, types });
       }
     }),

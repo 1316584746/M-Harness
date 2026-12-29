@@ -27,3 +27,72 @@ export function isolationNote(items: Array<{ name: string; path: string; branch?
     "  - 依赖目录（node_modules、target 等被忽略的文件）不在这里，需要时自己安装。",
   ].join("\n");
 }
+
+/** 悟空产研需求管理空间的 project-key（其它空间的类型名 / 字段 key 可能不同，不能写死过去） */
+export const WUKONG_SPACE_KEY = "67bd99b84b71ca10c5256428";
+
+/**
+ * 给 AI 的「查本需求关联 bug」提示行（拼进任务说明）。
+ * 通用四步：先用 feishu_project_read 的 workitem meta-types 找名字带「缺陷 / bug」的类型拿类型名，
+ * 再 workitem meta-fields 找名字带「关联产品需求」的字段拿 field key，最后 workitem query 按该字段 = 本需求全名过滤。
+ * 悟空产研空间额外给一条实测过的现成 MQL（2026-12-29 实测：按需求名称等值查得通；按 wid 数字查返回空、不能用）；
+ * 不是悟空空间就不给样例，免得把别人的字段名写死过去。查不到时提示先 workitem get 本需求拿名称原文再查。
+ * projectKey 非法字符或标题为空时返回空串（任务说明里就不加这行）。
+ */
+export function feishuBugHint(t: { projectKey?: string; title: string }): string {
+  const pk = (t.projectKey ?? "").trim();
+  if (!/^[\w.-]+$/.test(pk)) return "";
+  const name = (t.title ?? "").replace(/['\r\n\\]/g, "").trim();
+  if (!name) return "";
+  const sample =
+    pk === WUKONG_SPACE_KEY
+      ? `\n  悟空产研空间的现成查询（类型「bug 管理」、关联字段 field_cf759f，2026-12-29 实测）：meegle workitem query --project-key ${pk} --mql="SELECT \`work_item_id\`, \`name\`, \`work_item_status\`, \`priority\` FROM \`${pk}\`.\`bug 管理\` WHERE \`field_cf759f\` = '${name}' LIMIT 50" --format=json`
+      : "";
+  return `- 本需求关联的 bug 清单：用户说看 bug / 缺陷 / 问题清单时先查这里（别让用户贴截图或复制缺陷标题，先查到再定位）：用 feishu_project_read 先 workitem meta-types 找到名字带「缺陷 / bug」的类型，再 workitem meta-fields 找到名字带「关联产品需求」的字段，然后 workitem query 按该字段 = 本需求全名过滤；按全名查不到就先 workitem get 本需求（工作项 ID 见上面）拿名称原文再查，多半是标题差了字。${sample}`;
+}
+
+/** 宿主侧预查到的本需求关联 bug 清单 → 拼进任务说明的文本；空清单返回空串（不加这段）。条目超过 20 条只列前 20 并注明总数 */
+export function bugListText(items: Array<{ id: string; title: string; status: string; priority?: string; url?: string }>): string {
+  if (!items.length) return "";
+  const shown = items.slice(0, 20);
+  const lines = shown.map(d => `- ${d.title}（状态：${d.status}${d.priority ? ` · ${d.priority}` : ""}）${d.url ? ` [查看](${d.url})` : ""}`);
+  if (items.length > shown.length) lines.push(`（还有 ${items.length - shown.length} 条未列出，需要时按上面的自查办法查全量）`);
+  return `本需求关联的 bug 清单（宿主侧刚从飞书项目查到；用户说「看看这个问题 / 看 bug 清单」时先对着这份定位到具体哪一条，再用 feishu_project_read 看那条的详情分析——清单里没有的不要编；若怀疑有刚提的新 bug 不在这份里，再按上面的办法自查一次）：\n${lines.join("\n")}`;
+}
+
+/** 关联 bug 清单的指纹（wid 列表）：变了就重发任务说明，好让 AI 看到最新清单 */
+export function bugFingerprint(items: Array<{ id: string }>): string {
+  return items.map(d => d.id).join(",");
+}
+
+/**
+ * 从回合文本里提取 MR 链接（提测交卷自动 @ 测试用）：按 URL 去重，label 取路径里的仓库名。
+ * 只认 .../<仓名>/-/merge_requests/<数字> 形态，普通链接不进名单。
+ */
+export function extractMrLinks(text: string): Array<{ label: string; url: string }> {
+  const out: Array<{ label: string; url: string }> = [];
+  const seen = new Set<string>();
+  for (const m of text.matchAll(/https?:\/\/[^\s"'()<>]+?\/merge_requests\/\d+/g)) {
+    const url = m[0].replace(/\/+$/, "");
+    if (seen.has(url)) continue;
+    seen.add(url);
+    const repo = /\/([^/]+)\/-\/merge_requests\/\d+$/.exec(url)?.[1];
+    out.push({ label: repo ?? "MR", url });
+  }
+  return out;
+}
+
+/**
+ * 各仓现状（宿主预查）→ 本轮附带文本：每仓当前分支 + 未提交文件数。
+ * 治「默认只管主仓」：模型 cwd 在第一个仓时看不见其它仓，这里每轮把各仓状态喂到眼前，并点名提交/提测前逐仓清点。
+ * 空返回空串。查不到状态的仓单独标注、不挡其它仓。
+ */
+export function repoStatusText(items: Array<{ name: string; branch?: string; changed: number; ahead: number; behind: number; error?: string }>): string {
+  if (!items.length) return "";
+  const lines = items.map(s =>
+    s.error
+      ? `- ${s.name}：查不到状态（${s.error}）`
+      : `- ${s.name}：在 ${s.branch ?? "未知分支"}${s.changed ? `，未提交 ${s.changed} 个文件` : "，工作区干净"}${s.ahead ? `，领先远端 ${s.ahead} 个提交` : ""}${s.behind ? `，落后远端 ${s.behind} 个提交` : ""}`,
+  );
+  return `各仓现状（宿主刚查）：\n${lines.join("\n")}\n（提交 / 提测 / 合并前先逐仓清点：哪仓还有未提交文件就先在那仓处理完或报给用户，别默认只管当前目录这一个仓。）`;
+}

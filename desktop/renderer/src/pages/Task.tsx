@@ -43,7 +43,8 @@ import { parseCfg } from "../lib/configEdit";
 import { buildRunView, fmtMs, fmtTokens } from "../lib/steps";
 import { flowHasSay, progressDigest } from "../lib/flow";
 import { upstreamBlock } from "../lib/upstream";
-import { isolationNote, taskDirs } from "../lib/taskDirs";
+import { bugFingerprint, bugListText, extractMrLinks, feishuBugHint, isolationNote, repoStatusText, taskDirs } from "../lib/taskDirs";
+import { PROMPT_RULES_VERSION } from "../../../../src/prompt/agent-safety";
 import { defaultWorkspaceMode, inRepoNote, isInRepo, isolatedDriftNote } from "../lib/workspaceMode";
 import { docKind, PHASE_TEXT, taskPhase, taskUrl, type Task, type TaskPhase, type TaskStore } from "../lib/taskStore";
 
@@ -81,7 +82,7 @@ function range(t: Task): string {
 }
 
 /** 发给 AI 的任务说明：需求、关联仓库、任务上下文 */
-export function preamble(t: Task, repos: Array<{ name: string; path: string; status?: { branch?: string } }>, larkBound = false): string {
+export function preamble(t: Task, repos: Array<{ name: string; path: string; status?: { branch?: string }; branches?: { base?: string; test?: string; integration?: string } }>, larkBound = false, bugsText = ""): string {
   const rs = t.repos.map(n => repos.find(r => r.name === n)).filter((r): r is NonNullable<typeof r> => !!r);
   const lines = [`【任务】${t.title}`, t.source === "manual" ? `来源：${SOURCE_TEXT.manual}（没有关联项目管理里的工作项）` : `来源：${SOURCE_TEXT[t.source]}，工作项 ID ${t.itemId}${t.node ? `，当前节点 ${t.node}` : ""}`];
   const link = taskUrl(t);
@@ -90,11 +91,14 @@ export function preamble(t: Task, repos: Array<{ name: string; path: string; sta
   if (t.reqId?.trim()) lines.push(`需求编号（REQ-ID）：${t.reqId.trim()}`);
   // 命令直接给全：Agent 以前每次都先 --help 摸索一遍（6~10 次调用、大段输出），白白耗 token
   if (t.source === "feishu" && t.projectKey && /^[\w.-]+$/.test(t.projectKey) && /^\d+$/.test(t.itemId)) {
-    lines.push(`读飞书的现成命令（直接用，不要先跑 --help）：\n- 工作项详情：meegle workitem get --project-key ${t.projectKey} --work-item-id ${t.itemId} --fields _all --page-size 200\n- 评论：meegle comment list --project-key ${t.projectKey} --work-item-id ${t.itemId}\n- 飞书文档：lark-cli docs +fetch --doc <文档链接> --doc-format markdown（文档很长时先加 --scope outline 看目录）`);
+    const bugHint = feishuBugHint(t);
+    lines.push(`读飞书的现成命令（直接用，不要先跑 --help）：\n- 工作项详情：meegle workitem get --project-key ${t.projectKey} --work-item-id ${t.itemId} --fields _all --page-size 200\n- 评论：meegle comment list --project-key ${t.projectKey} --work-item-id ${t.itemId}\n- 飞书文档：lark-cli docs +fetch --doc <文档链接> --doc-format markdown（文档很长时先加 --scope outline 看目录）${bugHint ? `\n${bugHint}` : ""}`);
   }
+  // 宿主侧预查到的本需求关联 bug 清单（发送时拉、带缓存）：AI 第一轮就对着清单定位，不用自己摸索去查
+  if (bugsText) lines.push(bugsText);
   if (rs.length)
     lines.push(
-      `关联仓库（需要看代码 / 改代码时就用这些）：\n${rs.map(r => `- ${r.name}：${r.path}${r.status?.branch ? `（当前分支 ${r.status.branch}）` : ""}`).join("\n")}${
+      `关联仓库（需要看代码 / 改代码时就用这些）：\n${rs.map(r => `- ${r.name}：${r.path}${r.status?.branch ? `（当前分支 ${r.status.branch}）` : ""}${r.branches?.base || r.branches?.test || r.branches?.integration ? `（分支配置：基线 ${r.branches.base ?? "未设"} · 测试 ${r.branches.test ?? "未设"} · 集成 ${r.branches.integration ?? "未设"}）` : ""}`).join("\n")}${
         rs.length > 1 ? `\n（任务关联了 ${rs.length} 个仓库：改代码前先逐个判断这次改动会不会牵动其它仓库——接口 / DTO 字段、枚举、调用方 / 消费方、配置；涉及的都要一起改，别只改一个；排查问题、搜索代码、核对「有没有 / 在不在」类结论时同样逐仓核对——主仓没搜到不能直接下「没有」的结论，全部仓库都查过再说，结论注明证据出自哪个仓库。）` : ""
       }`,
     );
@@ -125,7 +129,8 @@ export function preamble(t: Task, repos: Array<{ name: string; path: string; sta
   lines.push("回复里提到需求、文档、网页时，请用 Markdown 链接写成 [标题](完整网址)，界面里才能直接点开；只有标题没有网址的，请在后面补上网址。");
   return lines.join("\n");
 }
-export const sigOf = (t: Task) => JSON.stringify([t.repos, t.groupId ?? "", t.chatId ?? "", t.reqId ?? "", t.context.trim(), (t.docs ?? []).map(d => [d.title, d.content]), ...(t.prdUrl?.trim() ? [t.prdUrl.trim()] : []), ...(Object.keys(taskDirs(t)).length ? [taskDirs(t)] : [])]);
+/** 任务说明签名：变了就重发任务说明；末尾带规则版本号，守则改版后老会话也强制重发（带新规则） */
+export const sigOf = (t: Task) => JSON.stringify([t.repos, t.groupId ?? "", t.chatId ?? "", t.reqId ?? "", t.context.trim(), (t.docs ?? []).map(d => [d.title, d.content]), ...(t.prdUrl?.trim() ? [t.prdUrl.trim()] : []), ...(Object.keys(taskDirs(t)).length ? [taskDirs(t)] : []), PROMPT_RULES_VERSION]);
 
 /** 只读步骤（分析 / 方案 / CR / 上线检查）：直接用原仓读，不提前铺隔离工作区（懒建） */
 const READ_ONLY_STEPS = new Set(["analysis", "plan", "review", "release"]);
@@ -187,6 +192,24 @@ export function TaskPage({
     }
     return out;
   }, [turns]);
+  // 提测交卷自动 @ 测试（宿主触发，不靠模型自觉）：ship 步完成、回复带 MR 链接、任务绑了群时，后端按工作项角色找测试负责人往群里发卡片；按回合防重（成功落任务字段，失败本会话内不连环重试）
+  const testerFiring = useRef<string | null>(null);
+  useEffect(() => {
+    const last = [...rounds].reverse().find(r => r.user.step?.id === "ship" && !r.user.revise && r.ai?.status === "done" && r.ai.text);
+    if (!last?.ai) return;
+    const gid = task.groupId ?? task.chatId;
+    if (!gid || !/^oc_[\w-]+$/.test(gid) || !task.projectKey || !/^\d+$/.test(task.itemId)) return;
+    if (task.testerNotifiedTurn === last.user.id || testerFiring.current === last.user.id) return;
+    const mrs = extractMrLinks(last.ai.text);
+    if (!mrs.length) return;
+    testerFiring.current = last.user.id;
+    void api
+      .notifyTesters({ projectKey: task.projectKey, itemId: task.itemId, chatId: gid, mrs })
+      .then(r => {
+        if (r.ok) tasks.update(task.id, { testerNotifiedTurn: last.user.id });
+      })
+      .catch(() => {});
+  }, [rounds, task.id, task.groupId, task.chatId, task.projectKey, task.itemId, task.testerNotifiedTurn, tasks]);
   // 右侧「提问导航」（和对话页同一套）：每一问一根短线，悬停看摘要、点击跳过去；步骤轮显示「执行 / 继续」而不是整段提示词
   const railTurns = useMemo(() => {
     const out: Turn[] = [];
@@ -719,7 +742,9 @@ export function TaskPage({
     // 先（可能懒建工作区、校回任务分支 / 原仓取当前分支），再拼 preamble（隔记工作区的路径/分支要在里面）再发
     void (async () => {
       const prep = await prepareWorkspace(!readOnlyStep);
-      const preRepos = prep.wt
+      // 分支配置（设置里登记的基线/测试/集成）贴到仓库行上：提测合并时不用再猜分支名
+      const cfgRepos = (parseCfg(state.configText)?.repos ?? {}) as Record<string, { branches?: { base?: string; test?: string; integration?: string } }>;
+      const preReposBase = prep.wt
         ? task.repos
             .map(n => {
               const w = prep.wt![n];
@@ -728,13 +753,22 @@ export function TaskPage({
             })
             .filter((r): r is NonNullable<typeof r> => !!r)
         : repos;
+      const preRepos = preReposBase.map(r => ({ ...r, branches: cfgRepos[r.name]?.branches }));
       // 本轮刚懒建出新工作区时也要重发任务说明：用“合并新工作区之后”的任务算签名，和已盖章的比——对不上就重发，说明里才带各仓隔离工作区路径。
       // 旧逻辑在准备工作区之前就算好签名、盖章却把新工作区算进去：新仓工作区建好那一轮恰好不重发，之后签名已对齐就永远不再发，AI 上下文里只剩第一个仓的工作区。
-      const needNow = turns.length === 0 || task.ctxSent !== sigOf(taskForPreamble(task, prep.wt)) || !!sendOpts.fresh;
-      const base = needNow ? `${preamble(taskForPreamble(task, prep.wt), preRepos, state.larkBound)}\n\n${text}` : undefined;
+      // 本需求关联的 bug 清单宿主侧预查（带 5 分钟缓存）：清单变了（新提进来 / 关掉了）同样重发任务说明，第一轮就带最新清单
+      const bugList = task.source === "feishu" && task.projectKey ? await api.taskBugs({ projectKey: task.projectKey, title: task.title }).catch(() => null) : null;
+      const bugFp = bugList?.ok ? bugFingerprint(bugList.items) : undefined;
+      if (bugFp !== undefined && task.bugFp !== bugFp) tasks.update(task.id, { bugFp });
+      const needNow = turns.length === 0 || task.ctxSent !== sigOf(taskForPreamble(task, prep.wt)) || !!sendOpts.fresh || (bugFp !== undefined && task.bugFp !== bugFp);
+      const base = needNow ? `${preamble(taskForPreamble(task, prep.wt), preRepos, state.larkBound, bugList?.ok ? bugListText(bugList.items) : "")}\n\n${text}` : undefined;
       // extra：只发给 AI、不存进对话记录的附加内容（比如这一步已有的产物）
       const runInput = runExtra ? `${base ?? text}\n\n${runExtra}` : base;
-      const withNote = prep.note ? `${runInput ?? text}\n\n${prep.note}` : (runInput ?? text);
+      // 多仓现状宿主预查：状态每轮都可能变，不进任务说明（免得为它重发整份），每轮拼在本轮输入尾部——模型第一眼就知道其它仓还有没有未提交的活
+      const repoDirs = Object.fromEntries(preRepos.filter(r => r?.path).map(r => [r!.name, r!.path!]));
+      const repoStat = task.repos.length > 1 && Object.keys(repoDirs).length ? await api.repoStatusMulti(repoDirs).catch(() => null) : null;
+      const repoText = repoStat ? repoStatusText(repoStat) : "";
+      const withNote = [runInput ?? text, prep.note, repoText].filter(Boolean).join("\n\n");
       const roots = prep.wt
         ? Object.values(prep.wt).map(w => w.path).filter(Boolean)
         : inRepo
@@ -904,17 +938,24 @@ export function TaskPage({
           productBody([...rounds].reverse().find(x => x.user.step?.name === r.user.step!.name && x.ai?.status === "done" && x.ai.text)?.ai?.text),
         )
       : undefined;
-    const body = [preamble(task, repos, state.larkBound), r.user.text, up, revExtra, note].filter(Boolean).join("\n\n");
-    void chat.send(r.user.text, onChanged, body, {
-      sid: task.sessionId,
-      resume: true,
-      rework: true, // 已有产物上的续跑（工具调用不限次数）
-      ...(r.user.images?.length ? { images: r.user.images } : {}),
-      ...(r.user.pastes?.length ? { pastes: r.user.pastes } : {}),
-      ...(r.user.step ? { step: r.user.step } : {}),
-      ...(r.user.revise ? { revise: true } : {}),
-    });
-    tasks.update(task.id, { ctxSent: sigOf(task) });
+    void (async () => {
+      const bugList = task.source === "feishu" && task.projectKey ? await api.taskBugs({ projectKey: task.projectKey, title: task.title }).catch(() => null) : null;
+      const cfgReposR = (parseCfg(state.configText)?.repos ?? {}) as Record<string, { branches?: { base?: string; test?: string; integration?: string } }>;
+      const reposB = repos.map(x => ({ ...x, branches: cfgReposR[x.name]?.branches }));
+      const repoDirsR = Object.fromEntries(reposB.filter(x => x.path).map(x => [x.name, x.path]));
+      const repoStatR = task.repos.length > 1 && Object.keys(repoDirsR).length ? await api.repoStatusMulti(repoDirsR).catch(() => null) : null;
+      const body = [preamble(task, reposB, state.larkBound, bugList?.ok ? bugListText(bugList.items) : ""), r.user.text, up, revExtra, note, repoStatR ? repoStatusText(repoStatR) : ""].filter(Boolean).join("\n\n");
+      void chat.send(r.user.text, onChanged, body, {
+        sid: task.sessionId,
+        resume: true,
+        rework: true, // 已有产物上的续跑（工具调用不限次数）
+        ...(r.user.images?.length ? { images: r.user.images } : {}),
+        ...(r.user.pastes?.length ? { pastes: r.user.pastes } : {}),
+        ...(r.user.step ? { step: r.user.step } : {}),
+        ...(r.user.revise ? { revise: true } : {}),
+      });
+      tasks.update(task.id, { ctxSent: sigOf(task), ...(bugList?.ok ? { bugFp: bugFingerprint(bugList.items) } : {}) });
+    })();
   };
   const attach = async (kind: "file" | "folder") => {
     const p = kind === "file" ? await api.pickFile("选择要引用的文件") : await api.pickFolder("选择要引用的文件夹");

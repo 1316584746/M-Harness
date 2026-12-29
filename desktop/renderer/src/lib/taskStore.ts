@@ -64,6 +64,10 @@ export interface Task {
   docs?: TaskDoc[];
   /** 已经发给 AI 的上下文（变了才再带一次） */
   ctxSent?: string;
+  /** 上次发给 AI 的关联 bug 清单指纹（清单变了就重发任务说明带最新清单） */
+  bugFp?: string;
+  /** 提测自动 @ 测试已发过的回合 id（防重：同一轮提测交卷只 @ 一次，跨重启不重发） */
+  testerNotifiedTurn?: string;
   /** 用来放对话的会话 id */
   sessionId: string;
   done?: boolean;

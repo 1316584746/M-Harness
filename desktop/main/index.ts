@@ -238,6 +238,7 @@ function registerIpc() {
   ipcMain.handle("image:data-url", (_e, p: string) => backend.imageDataUrl(String(p ?? "")));
   const dirMap = (v: unknown): Record<string, string> | undefined => (v && typeof v === "object" ? Object.fromEntries(Object.entries(v as Record<string, unknown>).filter(([, d]) => typeof d === "string" && d).map(([k, d]) => [k, String(d)])) : undefined);
   ipcMain.handle("repo:list", (_e, dirs: unknown) => backend.listRepos(dirMap(dirs)));
+  ipcMain.handle("repo:status-multi", (_e, dirs: unknown) => backend.repoStatusMulti(dirMap(dirs) ?? {}));
   ipcMain.handle("repo:worktree", (_e, taskId: string, name: string, title: string, adopt?: boolean, storyId?: unknown) => backend.taskWorktree(String(taskId), String(name), String(title ?? ""), !!adopt, typeof storyId === "string" && storyId.trim() ? storyId.trim() : undefined));
   ipcMain.handle("repo:worktree-remove", (_e, items: unknown) =>
     backend.taskWorktreeRemove(Array.isArray(items) ? items.map(i => ({ name: String(i?.name ?? ""), path: String(i?.path ?? "") })) : []),
@@ -251,6 +252,8 @@ function registerIpc() {
   ipcMain.handle("defects:get", () => backend.defectsGet());
   ipcMain.handle("defects:refresh", () => backend.defects.forceRefresh());
   ipcMain.handle("defects:seen", () => void backend.defects.markSeen());
+  ipcMain.handle("task:bugs", (_e, req: { projectKey?: string; title?: string }) => backend.taskBugs(req ?? {}));
+  ipcMain.handle("notify:testers", (_e, req: { projectKey?: string; itemId?: string; chatId?: string; mrs?: Array<{ label: string; url: string }> }) => backend.notifyTesters(req ?? {}));
   ipcMain.handle("defects:transitions", (_e, key: string) => backend.defectTransitions(String(key)));
   ipcMain.handle("defects:transition", (_e, key: string, tid: string) => backend.defectTransition(String(key), String(tid)));
   ipcMain.handle("automation:running", () => backend.automation.list().filter(a => backend.automation.isRunning(a.id)).map(a => a.id));

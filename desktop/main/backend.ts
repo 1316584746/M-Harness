@@ -30,8 +30,9 @@ import { feishuProjectSpaces, feishuProjectStatus } from "../../src/tools/feishu
 import { PluginMarket } from "./plugins";
 import { AutomationEngine, type RunResult } from "./automation";
 import { DefectWatcher } from "./defects";
-import { dingtalkTransition, dingtalkTransitions, feishuTransition, feishuTransitions, fetchDingtalkDefects, fetchFeishuDefects } from "./defects-source";
-import { ENTRY_NAME, type DefectActResult, type DefectsResult, type DefectTransitions } from "../shared/defects";
+import { dingtalkTransition, dingtalkTransitions, feishuRelatedBugs, feishuTransition, feishuTransitions, fetchDingtalkDefects, fetchFeishuDefects, fetchTesterMembers } from "./defects-source";
+import { spawnCli } from "../../src/tools/cli-spawn";
+import { ENTRY_NAME, type Defect, type DefectActResult, type DefectsResult, type DefectTransitions } from "../shared/defects";
 import { DbxBridge } from "./dbx";
 import { DshPlugins } from "./dsh-host";
 import { netError } from "./neterr";
@@ -493,6 +494,17 @@ export class Backend {
           base: await detectBaseBranch(main, r.branches?.base).catch(() => undefined),
           status: await repoStatus(dir),
         };
+      }),
+    );
+  }
+
+  /** 多仓现状预查（发送前注入任务说明）：各目录的当前分支 + 未提交文件数；目录不存在 / 非仓库只记 error、不抛 */
+  async repoStatusMulti(dirs: Record<string, string>): Promise<Array<{ name: string; branch?: string; changed: number; ahead: number; behind: number; error?: string }>> {
+    const entries = dirs && typeof dirs === "object" ? Object.entries(dirs).filter(([, d]) => typeof d === "string" && d.trim()) : [];
+    return Promise.all(
+      entries.map(async ([name, d]) => {
+        const st = await repoStatus(path.resolve(d)).catch((e): Awaited<ReturnType<typeof repoStatus>> => ({ exists: false, changed: 0, ahead: 0, behind: 0, error: e instanceof Error ? e.message : String(e) }));
+        return { name, branch: st.branch, changed: st.changed, ahead: st.ahead, behind: st.behind, ...(st.error ? { error: st.error } : {}) };
       }),
     );
   }
@@ -1966,6 +1978,73 @@ export class Backend {
 
   async defectsGet(): Promise<DefectsResult> {
     return this.defects.get() ?? this.defects.refresh();
+  }
+
+  /** 本需求在飞书项目里关联的 bug 清单（宿主预查、注入任务说明用）：5 分钟缓存，只支持飞书来源；查不到只回错误说明，不阻断发送 */
+  private bugCache = new Map<string, { at: number; items: Defect[] }>();
+  async taskBugs(req: { projectKey?: string; title?: string }): Promise<{ ok: boolean; items: Defect[]; error?: string }> {
+    const s = this.defectSource();
+    if (!s || s.kind !== "feishu") return { ok: false, items: [], error: "还没有接入飞书项目" };
+    const pk = String(req?.projectKey ?? "").trim();
+    const title = String(req?.title ?? "").trim();
+    if (!pk || !title) return { ok: false, items: [], error: "参数不全" };
+    const key = `${pk}|${title}`;
+    const hit = this.bugCache.get(key);
+    if (hit && Date.now() - hit.at < 5 * 60_000) return { ok: true, items: hit.items };
+    const r = await feishuRelatedBugs(s.cfg, pk, title).catch((e): { items: Defect[]; error?: string } => ({ items: [], error: e instanceof Error ? e.message : String(e) }));
+    if (!r.error) this.bugCache.set(key, { at: Date.now(), items: r.items });
+    return { ok: !r.error, items: r.items, ...(r.error ? { error: r.error } : {}) };
+  }
+
+  /**
+   * 提测完成在需求群 @ 测试负责人（宿主自动发，不靠模型自觉）：从工作项角色找测试负责人（自带邮箱），
+   * 用机器人往任务绑定的群发一张「@测试 已提测，请验收 + MR 列表」卡片。防重在调用方（按回合记）。
+   * 取不到人 / 没绑群 / 发送失败只回错误说明，不抛。
+   */
+  async notifyTesters(req: { projectKey?: string; itemId?: string; chatId?: string; mrs?: Array<{ label: string; url: string }> }): Promise<{ ok: boolean; names?: string[]; error?: string }> {
+    const s = this.defectSource();
+    if (!s || s.kind !== "feishu") return { ok: false, error: "还没有接入飞书项目" };
+    const pk = String(req?.projectKey ?? "").trim();
+    const wid = String(req?.itemId ?? "").trim();
+    const chatId = String(req?.chatId ?? "").trim();
+    const mrs = (Array.isArray(req?.mrs) ? req.mrs : []).filter(m => m && typeof m.url === "string" && /^https?:\/\//.test(m.url)).slice(0, 10);
+    if (!/^[\w.-]+$/.test(pk) || !/^\d+$/.test(wid)) return { ok: false, error: "需求工作项信息不全" };
+    if (!/^oc_[\w-]+$/.test(chatId)) return { ok: false, error: "还没有绑定需求群" };
+    if (!mrs.length) return { ok: false, error: "没有可发的 MR 链接" };
+    const { members, error } = await fetchTesterMembers(s.cfg, pk, wid).catch((e): { members: { name: string; email: string }[]; error?: string } => ({ members: [], error: e instanceof Error ? e.message : String(e) }));
+    if (!members.length) return { ok: false, error: error ?? "没找到测试负责人" };
+    const atLine = members.map(m => `<at email=${m.email}></at>`).join(" ");
+    const mrLines = mrs.map(m => `- ${m.label || "MR"} ${m.url}`).join("\n");
+    const card = { elements: [{ tag: "div", text: { tag: "lark_md", content: `${atLine} 已提测，请验收：\n${mrLines}` } }] };
+    const dir = path.join(os.tmpdir(), "mh-work");
+    let file = "";
+    try {
+      fs.mkdirSync(dir, { recursive: true });
+      file = path.join(dir, `tester-card-${Date.now()}.json`);
+      fs.writeFileSync(file, JSON.stringify(card), "utf8");
+      const out = await new Promise<string>((resolve, reject) => {
+        const child = spawnCli("lark-cli", ["--profile", MH_PROFILE, "im", "+messages-send", "--chat-id", chatId, "--as", "bot", "--msg-type", "interactive", "--content", `@${file}`]);
+        const chunks: Buffer[] = [];
+        child.stdout.on("data", (b: Buffer) => chunks.push(b));
+        const errs: Buffer[] = [];
+        child.stderr.on("data", (b: Buffer) => errs.length < 20 && errs.push(b));
+        child.on("error", reject);
+        child.on("close", code => (code === 0 ? resolve(Buffer.concat(chunks).toString("utf8")) : reject(new Error(Buffer.concat(errs).toString("utf8").trim().slice(0, 200) || `lark-cli 退出码 ${code}`))));
+      });
+      const mid = /"message_id"\s*:\s*"(om_[^"]+)"/.exec(out)?.[1];
+      if (!mid) return { ok: false, error: `发送回执异常：${out.replace(/\s+/g, " ").slice(0, 160)}` };
+      return { ok: true, names: members.map(m => m.name) };
+    } catch (e) {
+      return { ok: false, error: e instanceof Error ? e.message : String(e) };
+    } finally {
+      if (file) {
+        try {
+          fs.unlinkSync(file);
+        } catch {
+          /* 临时文件删不掉不影响主流程 */
+        }
+      }
+    }
   }
 
   async defectTransitions(key: string): Promise<DefectTransitions> {
