@@ -9,7 +9,7 @@ import { ReplyStream, type CardMeta, type StreamHandle, type StreamIO } from "./
 import type { ApprovalCardIO } from "./group-task";
 import { approvalCard, approvalDoneCard, askCard, askDoneCard, parseCardAction, progressCard, type CardAction } from "./cards";
 import type { AskCardIO } from "./ask-gate";
-import { MAX_FILES, MAX_IMAGES, TIMEOUT_CODE, withRetry, downloadResource, explainFeishuError, fetchChatContext, fetchMessage, parseAttachments, parseJsonLoose, quoteBlock, quoteLimiter, type Exec } from "./feishu-api";
+import { MAX_FILES, MAX_IMAGES, TIMEOUT_CODE, withRetry, downloadResource, explainFeishuError, fetchChatContext, fetchMessage, parseAttachments, parseJsonLoose, quoteBlock, quoteLimiter, type ChatContextAttachment, type Exec } from "./feishu-api";
 import { decodeCliText } from "../models/cli-check";
 import { MentionBook, convertMentions, extractAtIds, type ExpectEntry } from "./group-mentions";
 
@@ -264,6 +264,7 @@ export class LarkCliChannel {
     // 图片 / 文件：下载到本机，图片交给模型看，文件把路径告诉 AI
     const images: string[] = [];
     const notes: string[] = [];
+    let fileCount = 0;
     if ((att.images.length || att.files.length) && this.opts.attachDir) {
       const dir = this.opts.attachDir;
       let lost = 0;
@@ -274,31 +275,88 @@ export class LarkCliChannel {
       }
       for (const f of att.files.slice(0, MAX_FILES)) {
         const p = await downloadResource(this.exec, this.cfg.binArgs, dir, messageId, f.key, "file", f.name).catch(() => undefined);
-        if (p) notes.push(`【群里发来的文件】${f.name}：${p}`);
-        else lost++;
+        if (p) {
+          fileCount++;
+          notes.push(`【群里发来的文件】${f.name}：${p}`);
+        } else lost++;
       }
       lost += Math.max(0, att.images.length - MAX_IMAGES) + Math.max(0, att.files.length - MAX_FILES);
       if (lost) notes.push(`（有 ${lost} 个附件没能读到：太大、数量超限或下载失败）`);
     } else if (att.images.length || att.files.length) {
       notes.push("（消息里带有图片 / 文件，但当前没有可用的附件目录，没能读取）");
     }
-    if (images.length) notes.unshift(`【群里发来 ${images.length} 张图片，已附在这条消息里】`);
 
     // 引用（回复）的消息：把被引用的内容当参考数据带上
     const parent: string | undefined = typeof ev.parent_id === "string" && ev.parent_id ? ev.parent_id : undefined;
     let quote = "";
     if (parent && this.quoteOk()) {
       const q = await fetchMessage(this.exec, this.cfg.binArgs, parent).catch(() => undefined);
-      if (q) quote = quoteBlock(q, parent);
+      if (q) {
+        // 被引用的消息里带的图/文件一并下载：只带文字引用时图只剩 [图片] 占位符，模型看不到截图（回复图片消息 + @机器人就是这个场景，实测机器人只能回「看不到内容」）
+        const qa = parseAttachments(q.text, q.msgType);
+        if ((qa.images.length || qa.files.length) && this.opts.attachDir) {
+          const dir = this.opts.attachDir;
+          const roomImg = Math.max(0, MAX_IMAGES - images.length);
+          const roomFile = Math.max(0, MAX_FILES - Math.min(att.files.length, MAX_FILES));
+          let lostQ = Math.max(0, qa.images.length - roomImg) + Math.max(0, qa.files.length - roomFile);
+          for (const k of qa.images.slice(0, roomImg)) {
+            const f = await downloadResource(this.exec, this.cfg.binArgs, dir, parent, k, "image").catch(() => undefined);
+            if (f) images.push(f);
+            else lostQ++;
+          }
+          for (const f of qa.files.slice(0, roomFile)) {
+            const p = await downloadResource(this.exec, this.cfg.binArgs, dir, parent, f.key, "file", f.name).catch(() => undefined);
+            if (p) {
+              fileCount++;
+              notes.push(`【引用消息里的文件】${f.name}：${p}`);
+            } else lostQ++;
+          }
+          if (lostQ) notes.push(`（引用消息里有 ${lostQ} 个附件没能读到：太大、数量超限或下载失败）`);
+          quote = quoteBlock({ ...q, text: qa.text }, parent);
+        } else {
+          quote = quoteBlock(q, parent);
+        }
+      }
+    }
+    if (!text && !images.length && !notes.length && !quote) return;
+
+    // 群里的聊天记录：「这个 / 上面那个」这类话要结合前面的聊天才看得懂。读不到不影响回答。
+    // 记录里附的图片/文件一并下载（键就在列表输出的正文里）：否则模型只看到占位符、看不到「对话中的图片」（实测群里发图后追问，机器人只能说看不到）
+    const ctx = isGroup && typeof ev.chat_id === "string" ? await this.groupContext(ev.chat_id, messageId, sender) : { block: "", names: {}, attachments: [] as ChatContextAttachment[] };
+    let ctxBlock = ctx.block;
+    const ctxAtts = ctx.attachments ?? [];
+    if (ctxAtts.length) {
+      let lostCtx = 0;
+      for (let i = 0; i < ctxAtts.length; i++) {
+        const a = ctxAtts[i];
+        const token = `【附件${i + 1}】`;
+        let repl = a.type === "image" ? "【图片没能读取】" : "【文件没能读取】";
+        if (this.opts.attachDir && a.messageId && a.key) {
+          if (a.type === "image" && images.length < MAX_IMAGES) {
+            const f = await downloadResource(this.exec, this.cfg.binArgs, this.opts.attachDir, a.messageId, a.key, "image").catch(() => undefined);
+            if (f) {
+              images.push(f);
+              repl = `【图片已附在本条消息的第${images.length}张图】`;
+            }
+          } else if (a.type === "file" && fileCount < MAX_FILES) {
+            const p = await downloadResource(this.exec, this.cfg.binArgs, this.opts.attachDir, a.messageId, a.key, "file", a.name).catch(() => undefined);
+            if (p) {
+              fileCount++;
+              notes.push(`【聊天记录里的文件·${a.label}】${a.name ?? a.key}：${p}`);
+              repl = "【文件已下载，路径在正文说明里】";
+            }
+          }
+        }
+        if (repl.includes("没能读取")) lostCtx++;
+        ctxBlock = ctxBlock.split(token).join(repl);
+      }
+      if (lostCtx) notes.push(`（聊天记录里有 ${lostCtx} 个图片/文件没能读取；要看清哪张，请把那张图单独发一条并 @机器人）`);
     }
 
-    if (!text && !images.length && !notes.length && !quote) return;
+    if (images.length) notes.unshift(`【群里发来 ${images.length} 张图片，已附在这条消息里】`);
     if (!text) text = images.length ? "请看附图。" : "";
     text = [quote, text, ...notes].filter(Boolean).join("\n\n").trim();
     if (!text) return;
-
-    // 群里的聊天记录：「这个 / 上面那个」这类话要结合前面的聊天才看得懂。读不到不影响回答
-    const ctx = isGroup && typeof ev.chat_id === "string" ? await this.groupContext(ev.chat_id, messageId, sender) : { block: "", names: {} };
     // 群聊记录里的人（包括机器人）补进名册：之后回复正文里的「@名字」才能转真 @
     if (isGroup && ev.chat_id) {
       for (const [id, nm] of Object.entries(ctx.names)) this.mentions.learn(ev.chat_id, id, nm);
@@ -307,7 +365,7 @@ export class LarkCliChannel {
     const briefing = expectHit
       ? `【等的回复到了】你之前在这条回复里 @「${expectHit.targetName}」请它处理一件事${expectHit.fromName ? `（最初是 ${expectHit.fromName} 问的）` : ""}，你当时的回复节选：「${expectHit.task}」。它回的话就是下面最后那条提问。这是要等的结果：基于它把事情处理完，给最初提问的人一个结论（你的回复会自动 @ 他）；不用再 @ 对方机器人确认收到，除非确实还要它接着做。`
       : "";
-    const context = [briefing, ctx.block].filter(Boolean).join("\n\n");
+    const context = [briefing, ctxBlock].filter(Boolean).join("\n\n");
     const userName = ctx.name ?? (typeof ev.sender_name === "string" && ev.sender_name ? ev.sender_name : undefined);
 
     onMessage({
@@ -333,9 +391,9 @@ export class LarkCliChannel {
   }
 
   /** 读这个群最近的聊天记录，整理成给 AI 的一段；关了（groupContext=0）、限流、读不到都返回空串 */
-  private async groupContext(chatId: string, currentId: string, sender: string): Promise<{ block: string; name?: string; names: Record<string, string> }> {
+  private async groupContext(chatId: string, currentId: string, sender: string): Promise<{ block: string; name?: string; names: Record<string, string>; attachments: ChatContextAttachment[] }> {
     const limit = this.cfg.groupContext ?? DEFAULT_CONTEXT;
-    if (limit <= 0 || !this.contextOk()) return { block: "", names: {} };
+    if (limit <= 0 || !this.contextOk()) return { block: "", names: {}, attachments: [] };
     // 每个人的机器人权限不一样：机器人没开「读群消息」权限时会一直被拒，记住「改用你的登录身份读」，30 分钟后再试一次机器人（可能已经开了权限）
     const userOnly = Date.now() < this.botCtxRetryAt;
     const r = await fetchChatContext(this.exec, this.cfg.binArgs, chatId, { limit, excludeId: currentId, ...(userOnly ? { order: ["user" as const] } : {}) }).catch(e => ({ error: String(e?.message ?? e) }));
@@ -345,9 +403,9 @@ export class LarkCliChannel {
         this.contextWarned = true;
         this.log(`[feishu-cli] 读不到群里的聊天记录（不影响回答，只是 AI 看不到前文）：${r.error}\n  → 到飞书开放平台给机器人开通「获取群组中所有消息」权限（im:message.group_msg）并发布版本；或到设置 → 办公集成里重新点一次飞书「登录」，登录有效时会自动改用你的账号去读（只读这个群）`);
       }
-      return { block: "", names: {} };
+      return { block: "", names: {}, attachments: [] };
     }
-    return { block: r.block, names: r.names, ...(r.names[sender] ? { name: r.names[sender] } : {}) };
+    return { block: r.block, names: r.names, attachments: r.attachments ?? [], ...(r.names[sender] ? { name: r.names[sender] } : {}) };
   }
 
   /**

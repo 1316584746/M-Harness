@@ -1,3 +1,6 @@
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { fetchChatContext, formatChatContext } from "../src/channels/feishu-api";
 import { LarkCliChannel, type LarkCliCfg } from "../src/channels/lark-cli";
@@ -71,7 +74,32 @@ describe("群聊上下文：整理", () => {
   });
 
   it("没有可读的消息：空", () => {
-    expect(formatChatContext("{}", { limit: 5 })).toEqual({ block: "", count: 0, names: {} });
+    expect(formatChatContext("{}", { limit: 5 })).toEqual({ block: "", count: 0, names: {}, attachments: [] });
+  });
+
+  it("记录里的图片/文件：键解析出来按记录顺序标【附件N】，正文不再留 img key；卡片里的渲染图不算附件", () => {
+    const raw = JSON.stringify({
+      data: {
+        messages: [
+          { message_id: "om_now", content: "@机器人 看图", sender: { name: "梅国标", sender_type: "user" } },
+          { message_id: "om_img", msg_type: "post", content: "![Image](img_a1) ![Image](img_a2) 看这里", create_time: "2026-12-10 16:29", sender: { name: "王建", sender_type: "user" } },
+          { message_id: "om_file", msg_type: "file", content: '<file key="file_b1" name="err.log"/>', create_time: "2026-12-10 16:28", sender: { name: "王建", sender_type: "user" } },
+          { message_id: "om_card", msg_type: "interactive", content: "<card>![x](img_card)</card>", sender: { name: "M-码上到", sender_type: "app" } },
+        ],
+      },
+    });
+    const r = formatChatContext(raw, { limit: 20, excludeId: "om_now" });
+    // 最早在前：文件 → 两张图；卡片消息里的 img_card 不进附件
+    expect(r.attachments).toEqual([
+      { messageId: "om_file", type: "file", key: "file_b1", name: "err.log", label: "王建 2026-12-10 16:28" },
+      { messageId: "om_img", type: "image", key: "img_a1", label: "王建 2026-12-10 16:29" },
+      { messageId: "om_img", type: "image", key: "img_a2", label: "王建 2026-12-10 16:29" },
+    ]);
+    expect(r.block).not.toContain("img_a1");
+    expect(r.block).not.toContain("file_b1");
+    expect(r.block).toContain("【附件1】");
+    expect(r.block).toContain("【附件3】");
+    expect(r.block).toContain("看这里");
   });
 });
 
@@ -110,6 +138,38 @@ describe("群里被 @：带上聊天记录、回复 @ 提问人", () => {
     expect(m.text).toBe("这个怎么办");
     expect(m.context).toContain("原 5 项缺陷均已复测通过");
     expect(m.context).not.toContain("这个怎么办");
+  });
+
+  it("聊天记录里的图片也下载附上：context 里标成第几张图、不留 img key，图片计数包含它", async () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "mh-ctximg-"));
+    const hist = {
+      data: {
+        messages: [
+          { message_id: "om_now", content: "@机器人 这是什么", sender: { name: "梅国标", sender_type: "user" } },
+          { message_id: "om_img", msg_type: "post", content: "![Image](img_ctx1)", create_time: "2026-12-10 16:29", sender: { name: "王建", sender_type: "user" } },
+          { message_id: "om_file", msg_type: "file", content: '<file key="file_ctx1" name="结果.xlsx"/>', create_time: "2026-12-10 16:28", sender: { name: "王建", sender_type: "user" } },
+        ],
+      },
+    };
+    const exec = async (args: string[], _s?: string, cwd?: string) => {
+      if (args.includes("+chat-messages-list")) return { code: 0, stdout: JSON.stringify(hist), stderr: "" };
+      if (args.includes("+messages-resources-download")) {
+        fs.writeFileSync(path.join(cwd!, args[args.indexOf("--output") + 1]), "x");
+        return { code: 0, stdout: "", stderr: "" };
+      }
+      return { code: 0, stdout: JSON.stringify({ data: { open_id: "ou_bot", message_id: "om_x" } }), stderr: "" };
+    };
+    const ch = new LarkCliChannel(cfg(), () => {}, exec, { attachDir: dir });
+    const m = await run(ch, ev());
+    expect(m.images).toHaveLength(1);
+    expect(fs.existsSync(m.images![0])).toBe(true);
+    expect(m.context).toContain("第1张图");
+    expect(m.context).not.toContain("img_ctx1");
+    expect(m.context).not.toContain("file_ctx1");
+    expect(m.context).not.toContain("【附件1】");
+    expect(m.context).toContain("文件已下载");
+    expect(m.text).toContain("【聊天记录里的文件·王建 2026-12-10 16:28】结果.xlsx");
+    expect(m.text).toContain("发来 1 张图片");
   });
 
   it("单聊不读群记录；groupContext=0 也不读", async () => {

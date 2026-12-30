@@ -231,6 +231,25 @@ describe("通道：图片 / 文件 / 引用 / 卡片", () => {
     expect(got[0]).toContain("NPE at A.java:12");
     expect(got[0]).toContain("这个怎么修");
   });
+  it("引用的是图片消息：被引用的图也下载附上，不只剩占位符", async () => {
+    const dir = tmp();
+    const exec = async (args: string[], _s?: string, cwd?: string) => {
+      if (args.includes("+messages-mget")) return { code: 0, stdout: JSON.stringify({ data: { messages: [{ content: '{"image_key":"img_q1"}', msg_type: "image", sender: { name: "王建" } }] } }), stderr: "" };
+      if (args.includes("+messages-resources-download")) {
+        fs.writeFileSync(path.join(cwd!, args[args.indexOf("--output") + 1]), "x");
+        return { code: 0, stdout: "", stderr: "" };
+      }
+      return { code: 0, stdout: JSON.stringify({ data: { open_id: "ou_bot" } }), stderr: "" };
+    };
+    const ch = new LarkCliChannel(cfg(), () => {}, exec, { attachDir: dir });
+    const got: IncomingMessage[] = [];
+    await ch.handleEvent(ev({ chat_type: "group", parent_id: "om_parent", content: "@机器人 这是什么问题", mentions: [{ id: "ou_bot", key: "@_user_1", name: "机器人" }] }), m => got.push(m));
+    expect(got).toHaveLength(1);
+    expect(got[0].images).toHaveLength(1);
+    expect(fs.existsSync(got[0].images![0])).toBe(true);
+    expect(got[0].text).toContain("[引用消息·来自 王建·om_parent]");
+    expect(got[0].text).not.toContain("img_q1");
+  });
   it("流式回复默认用卡片：发 interactive、改走 PATCH；卡片发不出来退回文字", async () => {
     const calls: string[][] = [];
     const ch = new LarkCliChannel(cfg(), () => {}, async args => {
