@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { approvalWaitExtra, asksQuestion, artifactBlock, chatAnswer, groupStepIntent, isApprovalToApply, isPlainQuestion, isProductRevision, isPureProductReply, latestProductsFromTurns, productBody, productDisplayRound, productRevisionExtra, questionHoldExtra, resolveMentionedProduct, resolveProductRevision, stepKeyInfo, waitsForApproval } from "../desktop/renderer/src/lib/taskArtifacts";
+import { approvalWaitExtra, asksQuestion, artifactBlock, chatAnswer, chatStepIntent, groupStepIntent, isApprovalToApply, isPlainQuestion, isProductRevision, isPureProductReply, latestProductsFromTurns, productBody, productDisplayRound, productRevisionExtra, questionHoldExtra, resolveMentionedProduct, resolveProductRevision, stepKeyInfo, waitsForApproval } from "../desktop/renderer/src/lib/taskArtifacts";
 import { groupSystem, type TaskGroupBinding } from "../src/channels/group-task";
 import { GROUP_ANSWER_GUIDE, unboundGroupRules } from "../src/prompt/group";
 
@@ -17,6 +17,21 @@ describe("群里点名联调 / 提测：认成对应步骤", () => {
     expect(groupStepIntent("先联调再提测，一起做了")).toBe("ship");
     expect(groupStepIntent("部署一下")).toBeUndefined();
     expect(groupStepIntent("这个接口逻辑讲一下")).toBeUndefined();
+  });
+  it("对话框里明确指令才绑步骤：整句就是命令、或明说提交/发起/直接提测", () => {
+    expect(chatStepIntent("提测")).toBe("ship");
+    expect(chatStepIntent("提交提测")).toBe("ship");
+    expect(chatStepIntent("发起提测吧")).toBe("ship");
+    expect(chatStepIntent("做完直接提测")).toBe("ship");
+    expect(chatStepIntent("部署到测试环境")).toBe("ship");
+    expect(chatStepIntent("联调")).toBe("dev");
+    expect(chatStepIntent("开始联调")).toBe("dev");
+  });
+  it("对话框里的问句和讨论不劫持成执行：问为什么失败、聊提测流程都走普通对话", () => {
+    expect(chatStepIntent("提测为什么失败？")).toBeUndefined();
+    expect(chatStepIntent("能不能提测一下")).toBeUndefined();
+    expect(chatStepIntent("我觉得提测前应该先跑测试")).toBeUndefined();
+    expect(chatStepIntent("这个接口逻辑讲一下")).toBeUndefined();
   });
 });
 

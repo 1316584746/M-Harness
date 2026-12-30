@@ -23,6 +23,22 @@ describe("提测校验不提速的老坑：180s 上限 + 反复重试 + 干等",
     expect(s).toContain("curl -s --max-time 20");
   });
 
+  it("提测节点改代码不自动发测试：群通知只认用户明确提测，追问改代码只写产物不发群", () => {
+    const s = prompt("action-ship.md");
+    expect(s).toContain("仅限用户明确提测的这一轮");
+    expect(s).toContain("不算提测交卷");
+    expect(s).toContain("不要往群里发通知、不要 @ 测试或任何人");
+    const task = fs.readFileSync(path.resolve(process.cwd(), "desktop/renderer/src/pages/Task.tsx"), "utf8");
+    expect(task).toContain("往群里发消息只发用户明确要求发的");
+  });
+
+  it("群通知只给 MR 链接、不展开原因（修复类通知同样，原因写产物不写群通知）", () => {
+    const s = prompt("action-ship.md");
+    expect(s).toContain("只给 MR 链接，不展开原因");
+    expect(s).toContain("修复类通知");
+    expect(s).toContain("原因写进产物和对话回复里");
+  });
+
   it("联调（dev）不跑编译 / 单测（只沿用进行开发的结果），不会像提测那样卡在编译上", () => {
     const s = prompt("action-dev.md");
     expect(s).toContain("联调不跑编译 / 单测（沿用「进行开发」那一步的结果");

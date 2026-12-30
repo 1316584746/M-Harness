@@ -3,7 +3,7 @@ import type { AppState, AskRequest, FileChangeDTO, HarnessEvent, Msg } from "../
 import { api } from "../api";
 import { isStatusCheck, skipPluginsFor } from "./budget";
 import { type PasteRef, pasteBlock } from "./pasteText";
-import { applyQueuedEdit } from "./queueEdit";
+import { applyQueuedEdit, isQueuePaused, shouldAutoSendQueued, type QueueSettle } from "./queueEdit";
 import { groupCatchUp } from "./groupCatchUp";
 import { historyAfterRun } from "../../../../src/core/context";
 import { continuePrompt, lastRunFromTurns, parseContinue } from "../../../../src/prompt/continue";
@@ -295,6 +295,10 @@ export function useChatStore(state: AppState, storageKey = KEY) {
 
   /** 发送前被停止的一轮 key（任务页先上屏、准备工作期间点了停止）：runTurn 开跑前先看它，被停了就不真的发 */
   const abortedKeys = useRef<Set<string>>(new Set());
+  /** 已真正调起后台运行的一轮 key（runTurn 里登记）：没登记的还停在界面侧的准备阶段，点停止要立刻落中断态，点了才有反应 */
+  const startedKeys = useRef<Set<string>>(new Set());
+  /** 每会话上一轮的收尾原因：排队消息只在正常完成（final）后自动连发；中止/出错后保留在队列里等用户决定，绝不静默丢 */
+  const lastSettle = useRef(new Map<string, QueueSettle>());
 
   /** 只上屏不发送：把用户这条和「运行中」的 AI 占位加进对话框，返回开跑所需的上下文（任务页用它先让消息可见，不等准备工作） */
   const appendTurn = useCallback(
@@ -342,6 +346,7 @@ export function useChatStore(state: AppState, storageKey = KEY) {
       const off = ctx.disabledTools;
       const history = ctx.history;
       if (abortedKeys.current.delete(key)) {
+        lastSettle.current.set(sid, "aborted");
         setSessions(ss => ss.map(s => (s.id !== sid ? s : { ...s, turns: s.turns.map(t => (t.id === key ? { ...t, status: "aborted" as const, text: "已停止（发送前取消）" } : t)) })));
         onFinished?.();
         return;
@@ -351,6 +356,7 @@ export function useChatStore(state: AppState, storageKey = KEY) {
       // 同步到飞书智能体用的标题：任务里的对话用任务名 + 步骤，普通对话用对话标题
       const mirrorTitle = [cur?.title && (cur.turns.length > 0 || cur.fixedTitle) ? cur.title : text.replace(/\s+/g, " ").slice(0, 40), opts?.step?.name].filter(Boolean).join(" · ");
       let r: Awaited<ReturnType<typeof api.run>>;
+      startedKeys.current.add(key);
       try {
         // 群里别人 @ 机器人问过、答过的（上次运行之后新记的）：补给模型当背景，追问时接得上
         // 「继续」/ 点续跑：把上一轮做到哪了整理给模型，并带上已写入 history 的工具过程，接着做而不是重开
@@ -376,7 +382,9 @@ export function useChatStore(state: AppState, storageKey = KEY) {
         // 主进程那边崩了 / 通道断了：不能让这一轮永远停在「运行中」，按失败处理并给出原因
         r = { reason: "error", text: "", error: `和后台的连接出问题了：${e?.message ?? e}`, steps: 0, tokens: 0, messages: history, traceFile: "", runId: "" } as Awaited<ReturnType<typeof api.run>>;
       }
+      startedKeys.current.delete(key);
       const status = r.reason === "final" ? "done" : r.reason === "aborted" ? "aborted" : "error";
+      lastSettle.current.set(sid, r.reason === "final" ? "final" : r.reason === "aborted" ? "aborted" : "error");
       flushEvents.current(); // 还攒着的事件先落进去，再标记这一轮结束
       setSessions(ss =>
         ss.map(s =>
@@ -413,6 +421,8 @@ export function useChatStore(state: AppState, storageKey = KEY) {
   /** 准备工作失败时把已上屏的一轮落成失败（任务页在开跑前出错用，别让它永远停在「运行中」） */
   const failAppended = useCallback((ctx: AppendedTurn, message: string) => {
     abortedKeys.current.delete(ctx.key);
+    startedKeys.current.delete(ctx.key);
+    lastSettle.current.set(ctx.sid, "error");
     setSessions(ss => ss.map(s => (s.id !== ctx.sid ? s : { ...s, turns: s.turns.map(t => (t.id === ctx.key ? { ...t, status: "error" as const, text: message } : t)) })));
   }, []);
 
@@ -428,9 +438,12 @@ export function useChatStore(state: AppState, storageKey = KEY) {
     (sid: string) => {
       const s = ref.current.find(x => x.id === sid);
       const t = s?.turns.find(x => x.status === "running");
-      if (t) {
-        abortedKeys.current.add(t.id); // 已上屏还没开跑的轮次：记下取消，runTurn 开跑前拦住
-        void api.abort(t.id);
+      if (!t) return;
+      abortedKeys.current.add(t.id); // 已上屏还没开跑的轮次：记下取消，runTurn 开跑前拦住
+      void api.abort(t.id);
+      // 还没真的开跑（停在界面侧准备阶段：校分支 / 建工作区 / 查状态）：立刻落中断态——只记标记、等准备跑完才生效的话，准备慢时点停止看起来就像没点一样
+      if (!startedKeys.current.has(t.id)) {
+        setSessions(ss => ss.map(x => (x.id !== sid ? x : { ...x, turns: x.turns.map(y => (y.id === t.id ? { ...y, status: "aborted" as const, text: "已停止（发送前取消）" } : y)) })));
       }
     },
     [],
@@ -462,6 +475,10 @@ export function useChatStore(state: AppState, storageKey = KEY) {
   // AI 还在运行时按回车：消息先排队，这一轮结束后自动发出（每个对话各自排队，按顺序一条条发）
   const [queues, setQueues] = useState<Record<string, QueuedMsg[]>>({});
   const queued = activeId ? (queues[activeId] ?? []) : [];
+  const queuesRef = useRef(queues);
+  queuesRef.current = queues;
+  /** 上一轮中止/出错后队列被保留下来（不自动发）：界面据此提示「点立即发送逐条送达」 */
+  const queuePaused = isQueuePaused(activeId ? lastSettle.current.get(activeId) : undefined, queued.length, isRunning(active));
   const enqueue = useCallback(
     (text: string, onFinished?: () => void, runInput?: string, images?: string[], step?: StepRef, pastes?: PasteRef[], sid?: string, revise?: boolean, rework?: boolean, pendingStep?: StepRef) => {
       const id = sid ?? activeId;
@@ -496,27 +513,45 @@ export function useChatStore(state: AppState, storageKey = KEY) {
     },
     [activeId],
   );
+  /** 排队消息出队时带的发送选项：和入队时存的字段一一对应（自动连发 / 立即发送共用） */
+  const queuedOpts = (m: QueuedMsg): ChatSendOpts | undefined =>
+    m.images?.length || m.pastes?.length || m.step || m.revise || m.rework || m.pendingStep
+      ? {
+          ...(m.images?.length ? { images: m.images } : {}),
+          ...(m.pastes?.length ? { pastes: m.pastes } : {}),
+          ...(m.step ? { step: m.step } : {}),
+          ...(m.revise ? { revise: true } : {}),
+          ...(m.rework ? { rework: true } : {}),
+          ...(m.pendingStep ? { pendingStep: m.pendingStep } : {}),
+        }
+      : undefined;
   useEffect(() => {
     if (!activeId || isRunning(active)) return;
+    // 只有上一轮正常完成才自动连发下一条：中止（点了停止）/ 出错后排队消息保留在队列里、不替用户决定
+    //（自动连发会把攒的几条在不知不觉中全发出去，像被吞了一样没了）
+    if (!shouldAutoSendQueued(lastSettle.current.get(activeId))) return;
     const [first, ...rest] = queues[activeId] ?? [];
     if (!first) return;
     setQueues(q => ({ ...q, [activeId]: rest }));
-    void send(
-      first.text,
-      first.onFinished,
-      first.runInput,
-      first.images?.length || first.pastes?.length || first.step || first.revise || first.rework || first.pendingStep
-        ? {
-            ...(first.images?.length ? { images: first.images } : {}),
-            ...(first.pastes?.length ? { pastes: first.pastes } : {}),
-            ...(first.step ? { step: first.step } : {}),
-            ...(first.revise ? { revise: true } : {}),
-            ...(first.rework ? { rework: true } : {}),
-            ...(first.pendingStep ? { pendingStep: first.pendingStep } : {}),
-          }
-        : undefined,
-    );
+    void send(first.text, first.onFinished, first.runInput, queuedOpts(first));
   }, [queues, active, activeId, send]);
+
+  /** 立即发送队列里的某一条（队列项的「立即发送」）：没在跑就直接发；正在跑就挪到队首，等本轮正常收尾后先发它 */
+  const sendQueuedNow = useCallback(
+    (i: number) => {
+      const id = activeId;
+      if (!id) return;
+      const item = queuesRef.current[id]?.[i];
+      if (!item) return;
+      const running = isRunning(ref.current.find(s => s.id === id));
+      setQueues(q => {
+        const list = (q[id] ?? []).filter((_, k) => k !== i);
+        return { ...q, [id]: running ? [item, ...list] : list };
+      });
+      if (!running) void send(item.text, item.onFinished, item.runInput, queuedOpts(item));
+    },
+    [activeId, send],
+  );
 
   // Agent 设的定时到点（主进程里计时）：把它留的话发回设定时的那个对话；那一轮还在跑就排队，等结束后再发
   const sendRef = useRef(send);
@@ -578,7 +613,7 @@ export function useChatStore(state: AppState, storageKey = KEY) {
     return api.respondAsk(id, answers);
   }, []);
 
-  return { sessions, active, activeId, setActiveId, provider, workspace, model, effort, disabledTools, setProvider, setModel, setEffort, setDisabledTools, setWorkspace, setSessionWorkspace, newChat, newChatWith, send, appendTurn, runTurn, failAppended, abort, remove, patch, asks, answerAsk, queued, enqueue, dequeue, editQueued, recordGroup };
+  return { sessions, active, activeId, setActiveId, provider, workspace, model, effort, disabledTools, setProvider, setModel, setEffort, setDisabledTools, setWorkspace, setSessionWorkspace, newChat, newChatWith, send, appendTurn, runTurn, failAppended, abort, remove, patch, asks, answerAsk, queued, enqueue, dequeue, editQueued, sendQueuedNow, queuePaused, recordGroup };
 }
 
 export type ChatStore = ReturnType<typeof useChatStore>;

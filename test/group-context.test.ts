@@ -140,7 +140,7 @@ describe("群里被 @：带上聊天记录、回复 @ 提问人", () => {
     expect(m.context).not.toContain("这个怎么办");
   });
 
-  it("聊天记录里的图片也下载附上：context 里标成第几张图、不留 img key，图片计数包含它", async () => {
+  it("聊天记录里的图片/文件不下载附上：context 里标成未附上、不留 img key，本条无图时不挂任何附件（历史截图不混进当前轮）", async () => {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), "mh-ctximg-"));
     const hist = {
       data: {
@@ -151,9 +151,11 @@ describe("群里被 @：带上聊天记录、回复 @ 提问人", () => {
         ],
       },
     };
+    const downloads: string[][] = [];
     const exec = async (args: string[], _s?: string, cwd?: string) => {
       if (args.includes("+chat-messages-list")) return { code: 0, stdout: JSON.stringify(hist), stderr: "" };
       if (args.includes("+messages-resources-download")) {
+        downloads.push(args);
         fs.writeFileSync(path.join(cwd!, args[args.indexOf("--output") + 1]), "x");
         return { code: 0, stdout: "", stderr: "" };
       }
@@ -161,15 +163,15 @@ describe("群里被 @：带上聊天记录、回复 @ 提问人", () => {
     };
     const ch = new LarkCliChannel(cfg(), () => {}, exec, { attachDir: dir });
     const m = await run(ch, ev());
-    expect(m.images).toHaveLength(1);
-    expect(fs.existsSync(m.images![0])).toBe(true);
-    expect(m.context).toContain("第1张图");
+    expect(m.images).toBeUndefined();
+    expect(downloads).toHaveLength(0);
+    expect(m.context).toContain("记录里的图片未附上");
+    expect(m.context).toContain("记录里的文件未附上");
     expect(m.context).not.toContain("img_ctx1");
     expect(m.context).not.toContain("file_ctx1");
     expect(m.context).not.toContain("【附件1】");
-    expect(m.context).toContain("文件已下载");
-    expect(m.text).toContain("【聊天记录里的文件·王建 2026-12-10 16:28】结果.xlsx");
-    expect(m.text).toContain("发来 1 张图片");
+    expect(m.text).not.toContain("发来 1 张图片");
+    expect(m.text).toContain("聊天记录里有图片/文件未附上");
   });
 
   it("单聊不读群记录；groupContext=0 也不读", async () => {

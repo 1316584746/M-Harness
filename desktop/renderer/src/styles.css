@@ -8526,6 +8526,7 @@ h3 {
 
 /* 运行中回车排队的消息 */
 .queued-list { display: flex; flex-direction: column; gap: 4px; margin-bottom: 6px; }
+.queued-paused { color: var(--warn); font-size: 12px; line-height: 1.5; padding: 0 2px; }
 .queued-item { display: flex; align-items: center; gap: 8px; padding: 4px 6px 4px 10px; border: 1px dashed var(--border-strong); border-radius: var(--radius); background: var(--surface-2); font-size: 12.5px; color: var(--text-2); }
 .queued-tag { flex: none; color: var(--accent); font-weight: 600; }
 .queued-text.editable { cursor: text; }
@@ -9760,6 +9761,11 @@ button.ft-row.tool:not(.can):hover{background:none}
   content-visibility: auto;
   contain-intrinsic-size: auto 200px;
 }
+/* 数据库树：库里表多时上千行常驻 DOM，屏幕外的行不参与布局/绘制（与上面长对话同一招） */
+.dt-row {
+  content-visibility: auto;
+  contain-intrinsic-size: auto 28px;
+}
 
 /* 对话只挂最近 N 轮时的「显示更早的」按钮（简化版虚拟列表） */
 .flow-more {
@@ -9785,6 +9791,7 @@ button.ft-row.tool:not(.can):hover{background:none}
 .ft-row .ft-line + .ft-at, .ft-tool .ft-row .ft-line + .ft-ms + .ft-at { margin-left: 0; }
 .flow-ai-main { display: inline-flex; align-items: baseline; gap: 8px; min-width: 0; max-width: 100%; }
 .flow-ai-detail { color: var(--text-3); font-size: 11.5px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
+.flow-ai-stall { color: var(--warn); font-size: 11.5px; }
 
 /* 分支选择器底部：「拉取最新分支」（参照 Flowship） */
 .branch-foot { display: flex; align-items: center; gap: 8px; padding: 6px 8px 4px; border-top: 1px solid var(--border); margin-top: 4px; }

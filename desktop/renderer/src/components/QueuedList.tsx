@@ -3,10 +3,11 @@ import type { QueuedMsg } from "../lib/chatStore";
 import { Icon } from "./Icon";
 
 /**
- * AI 还在运行时按回车排队的消息：这一轮结束后自动按顺序发出。
+ * AI 还在运行时按回车排队的消息：这一轮正常结束后自动按顺序发出。
+ * 上一轮被中止/出错时不会自动发（paused）：消息保留在这里，可以改、可以取消、也可以点「立即发送」逐条送达——排队消息绝不静默消失。
  * 发出前可以改（点文字或铅笔：回车保存、Esc 放弃、点到别处也保存）、可以取消。
  */
-export function QueuedList({ items, onCancel, onEdit }: { items: QueuedMsg[]; onCancel: (i: number) => void; onEdit?: (i: number, text: string) => void }) {
+export function QueuedList({ items, onCancel, onEdit, onSendNow, paused }: { items: QueuedMsg[]; onCancel: (i: number) => void; onEdit?: (i: number, text: string) => void; onSendNow?: (i: number) => void; paused?: boolean }) {
   const [editing, setEditing] = useState<number | null>(null);
   // 正在改的那一条被发出 / 取消后，列表变短：别让编辑状态停在别的条上
   useEffect(() => {
@@ -15,6 +16,11 @@ export function QueuedList({ items, onCancel, onEdit }: { items: QueuedMsg[]; on
   if (!items.length) return null;
   return (
     <div className="queued-list" data-testid="queued-list">
+      {paused && (
+        <div className="queued-paused" data-testid="queued-paused">
+          上一轮没有正常完成，排队消息先保留在这里（不会自动发出）：点「立即发送」逐条送达，或编辑 / 取消。
+        </div>
+      )}
       {items.map((m, i) => (
         <div className="queued-item" key={i} data-testid="queued-item">
           <span className="queued-tag">排队中</span>
@@ -36,6 +42,11 @@ export function QueuedList({ items, onCancel, onEdit }: { items: QueuedMsg[]; on
           {onEdit && editing !== i && (
             <button className="icon-btn sm" title="修改这条" data-testid="queued-edit" onClick={() => setEditing(i)}>
               <Icon name="edit" size={13} />
+            </button>
+          )}
+          {onSendNow && editing !== i && (
+            <button className="icon-btn sm" title="立即发送这条" data-testid="queued-sendnow" onClick={() => onSendNow(i)}>
+              <Icon name="send" size={13} />
             </button>
           )}
           <button className="icon-btn sm" title="取消这条" data-testid="queued-cancel" onClick={() => onCancel(i)}>

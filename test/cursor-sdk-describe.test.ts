@@ -23,6 +23,18 @@ describe("describeMessage：工具调用要带上参数", () => {
     expect(out.map(x => x[0])).toEqual(["   ✓ shell → a"]);
   });
 
+  it("ask_user 的参数和回答放宽截断：长问题/长回答完整保留（要在对话里回显问答）", () => {
+    const seen = new Set<string>();
+    const longQ = "问".repeat(900);
+    const longA = "答".repeat(900);
+    const a = describeMessage({ type: "tool_call", call_id: "k1", name: "ask_user", status: "running", args: { questions: [{ question: longQ }] } }, seen);
+    expect(a[0][0]).toContain(longQ);
+    expect(a[0][0]).not.toContain("…");
+    const b = describeMessage({ type: "tool_call", call_id: "k1", name: "ask_user", status: "completed", result: { answered: true, answers: [{ question: longQ, answer: longA }] } }, seen);
+    expect(b[0][0]).toContain(longA);
+    expect(b[0][0]).not.toContain("…");
+  });
+
   it("没有 seen 时（旧调用方式）行为不崩", () => {
     expect(describeMessage({ type: "tool_call", name: "shell", status: "error", result: "boom" }).map(x => x[1])).toEqual(["error"]);
   });

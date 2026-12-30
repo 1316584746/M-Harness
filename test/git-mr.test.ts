@@ -1,6 +1,6 @@
 import path from "node:path";
 import { describe, expect, it } from "vitest";
-import { gitTools } from "../src/tools/git";
+import { gitTools, mergeBranchInfo, olderMergeBranch } from "../src/tools/git";
 import { createMergeRequest, manualMrUrl, mrTargetFor, parseRemote } from "../src/tools/git-hosts";
 
 type Call = { method: string; url: string; headers: Record<string, string>; body?: any };
@@ -111,6 +111,44 @@ describe("git_mr 工具", () => {
     if (out.error === "这个仓库没有 origin 远端") return; // 测试环境没配远端时到此为止
     expect(out).toEqual({ ok: true, url: "https://x/mr/1", existing: false });
     expect(seen.req).toEqual({ source: "feat/a", target: "master", title: "[联调] T", description: "D" });
+  });
+  it("规范强制：标题是合并提交原文直接拒绝（实测建出来的 MR 标题就是 merge … into …（提测））", async () => {
+    const repo = process.cwd();
+    const t = gitTools({ rw: { path: repo } }, undefined, async () => ({ ok: true, url: "u" })).find(x => x.name === "git_mr")!;
+    const ctx = { signal: new AbortController().signal, root: repo };
+    await expect(t.run({ source: "feature/x__merge-test-1.30.1", target: "test/1.30.1", title: "merge feature/x into test/1.30.1（提测）", repo: "rw" }, ctx)).rejects.toThrow(/不规范/);
+    await expect(t.run({ source: "feature/x__merge-test-1.30.1", target: "test/1.30.1", title: "Merge branch 'feature/x' into test/1.30.1", repo: "rw" }, ctx)).rejects.toThrow(/不规范/);
+  });
+  it("规范强制：目标是登记的测试分支时，feature 直连（非合流分支）直接拒绝", async () => {
+    const repo = process.cwd();
+    const t = gitTools({ rw: { path: repo, branches: { test: "test/1.30.1" } } }, undefined, async () => ({ ok: true, url: "u" })).find(x => x.name === "git_mr")!;
+    const ctx = { signal: new AbortController().signal, root: repo };
+    await expect(t.run({ source: "feature/x", target: "test/1.30.1", title: "【需求】x v1：说明", repo: "rw" }, ctx)).rejects.toThrow(/合流分支/);
+  });
+  it("规范强制：提测 MR 描述缺「合并方式」时自动补上，规范标题原样放行", async () => {
+    const repo = process.cwd();
+    let seen: any;
+    const t = gitTools({ rw: { path: repo, branches: { test: "test/1.30.1" } } }, undefined, async (_u: string, req: any) => {
+      seen = req;
+      return { ok: true, url: "https://x/mr/9", existing: false };
+    }).find(x => x.name === "git_mr")!;
+    const out = JSON.parse(await t.run({ source: "feature/x__merge-test-1.30.1", target: "test/1.30.1", title: "【需求】x v1：补标逻辑", description: "本次改动说明", repo: "rw" }, { signal: new AbortController().signal, root: repo }));
+    if (out.error === "这个仓库没有 origin 远端") return; // 测试环境没配远端时到此为止
+    expect(out).toMatchObject({ ok: true });
+    expect(seen.title).toBe("【需求】x v1：补标逻辑");
+    expect(seen.description).toContain("本次改动说明");
+    expect(seen.description).toContain("## 合并方式");
+    expect(seen.description).toContain("不要快进");
+  });
+  it("合流分支解析与更早同族判定：无后缀最优先、编号小的更早", () => {
+    expect(mergeBranchInfo("feature/x__merge-test-1.30.1")).toEqual({ base: "feature/x__merge-test-1.30.1", num: 1 });
+    expect(mergeBranchInfo("feature/x__merge-test-1.30.1-6")).toEqual({ base: "feature/x__merge-test-1.30.1", num: 6 });
+    expect(mergeBranchInfo("feature/plain")).toBeUndefined();
+    const fam = ["feature/x__merge-test-1.30.1-3", "feature/x__merge-test-1.30.1-5", "feature/x__merge-test-1.30.1-6"];
+    expect(olderMergeBranch("feature/x__merge-test-1.30.1-6", fam)).toBe("feature/x__merge-test-1.30.1-3");
+    expect(olderMergeBranch("feature/x__merge-test-1.30.1-3", fam)).toBeUndefined();
+    expect(olderMergeBranch("feature/x__merge-test-1.30.1", fam)).toBeUndefined();
+    expect(olderMergeBranch("feature/x", fam)).toBeUndefined();
   });
   it("没配创建函数：返回手动链接", async () => {
     const repo = process.cwd();

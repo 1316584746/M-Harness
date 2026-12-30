@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { applyQueuedEdit } from "../desktop/renderer/src/lib/queueEdit";
+import { applyQueuedEdit, isQueuePaused, shouldAutoSendQueued } from "../desktop/renderer/src/lib/queueEdit";
 
 describe("改排队中的消息", () => {
   it("只有文字：换成新的，前后空白去掉", () => {
@@ -31,5 +31,23 @@ describe("改排队中的消息", () => {
 
   it("没有 runInput：不会凭空造出来", () => {
     expect("runInput" in applyQueuedEdit({ text: "a" }, "b")).toBe(false);
+  });
+});
+
+describe("排队消息出队时机：正常完成才自动发，中止/出错保留", () => {
+  it("只有正常完成（final）才自动发下一条", () => {
+    expect(shouldAutoSendQueued("final")).toBe(true);
+    expect(shouldAutoSendQueued("aborted")).toBe(false);
+    expect(shouldAutoSendQueued("error")).toBe(false);
+    expect(shouldAutoSendQueued(undefined)).toBe(false);
+  });
+
+  it("中止/出错后队列保留（paused）：没正常完成、有排队、当前没跑才提示", () => {
+    expect(isQueuePaused("aborted", 2, false)).toBe(true);
+    expect(isQueuePaused("error", 1, false)).toBe(true);
+    expect(isQueuePaused("final", 2, false)).toBe(false);
+    expect(isQueuePaused("aborted", 0, false)).toBe(false);
+    expect(isQueuePaused("aborted", 2, true)).toBe(false);
+    expect(isQueuePaused(undefined, 2, false)).toBe(false);
   });
 });

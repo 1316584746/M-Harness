@@ -28,6 +28,27 @@ describe("会话存档瘦身", () => {
     expect(slimmed[0]).toMatchObject({ type: "agent_progress", kind: "text", line: "你好世界" });
   });
 
+  it("运行中不合并工具行：🔧 发起与 ✓ 完成各占一行，界面才配得上对（问答卡靠它回显）", () => {
+    const events: HarnessEvent[] = [
+      { type: "agent_progress", kind: "tool", line: '🔧 ask_user {"questions":[{"question":"选哪个？"}]}' },
+      { type: "agent_progress", kind: "tool", line: '   ✓ ask_user → {"answered":true,"answers":[{"question":"选哪个？","answer":"B"}]}' },
+      { type: "agent_progress", kind: "text", line: "你好" },
+      { type: "agent_progress", kind: "text", line: "世界" },
+    ];
+    const slimmed = slimEvents(events, true);
+    expect(slimmed.filter(e => e.type === "agent_progress" && e.kind === "tool")).toHaveLength(2);
+    expect(slimmed.some(e => e.type === "agent_progress" && e.kind === "text" && e.line === "你好世界")).toBe(true);
+  });
+
+  it("已结束的轮次保留提问的发起/完成行当记录，其余工具行照常丢", () => {
+    const events: HarnessEvent[] = [
+      { type: "agent_progress", kind: "tool", line: '🔧 ask_user {"questions":[]}' },
+      { type: "agent_progress", kind: "tool", line: '   ✓ ask_user → {"answered":true}' },
+      { type: "agent_progress", kind: "tool", line: '🔧 read {"path":"a"}' },
+    ];
+    expect(slimEvents(events, false)).toHaveLength(2);
+  });
+
   it("slim 会话时压 history.reasoning", () => {
     const ss = [
       {

@@ -134,6 +134,8 @@ export function DbTree({
   const [dbs, setDbs] = useState<Record<string, Node<string[]>>>({});
   const [schemas, setSchemas] = useState<Record<string, Node<DbSchemaInfo[]>>>({});
   const [tables, setTables] = useState<Record<string, Node<DbTableInfo[]>>>({});
+  /** 库节点 key → 已点「全部展开」（表太多时默认只列前 300 行，防上千 DOM 节点拖慢整页渲染） */
+  const [allTables, setAllTables] = useState<Set<string>>(new Set());
   const [exts, setExts] = useState<Record<string, Node<DbExtension[]>>>({});
   const [evts, setEvts] = useState<Record<string, Node<DbEventTrigger[]>>>({});
   const [saved, setSaved] = useState<SavedQuery[]>(listQueries);
@@ -460,7 +462,12 @@ export function DbTree({
     const pinKey = (name: string) => `${c.id}|${db ?? ""}|${schema ?? ""}|${name}`;
     const list = (n.data ?? []).filter(t => !q || t.name.toLowerCase().includes(q)).sort((a, b) => Number(pins.has(pinKey(b.name))) - Number(pins.has(pinKey(a.name))));
     if (!list.length) return <div className={`dt-row dim d${depth}`}>{q ? "没有匹配的表" : "没有表"}</div>;
-    return list.map(t => {
+    const nodeKey = `t:${c.id}|${db ?? ""}|${schema ?? ""}`;
+    const showAll = allTables.has(nodeKey);
+    const shown = showAll ? list : list.slice(0, 300);
+    return (
+      <>
+        {shown.map(t => {
       const key = pinKey(t.name);
       // MySQL 的树里库名放在 schema 这一格；做 SQL 时要换回「库」
       const here: Place = { c, db: c.fields.dbType === "postgresql" ? db : schema, schema: c.fields.dbType === "postgresql" ? schema : undefined, tbl: { name: t.name, kind: t.kind, tdb: db, tschema: schema } };
@@ -473,8 +480,15 @@ export function DbTree({
           {pins.has(key) && <span className="dt-pin" title="已置顶">●</span>}
           <span className="dt-rows">{compact(t.rows)}</span>
         </div>
-      );
-    });
+        );
+        })}
+        {!showAll && list.length > shown.length && (
+          <div className={`dt-row dim d${depth} tbl`} data-testid="dt-tables-more" onClick={() => setAllTables(s => new Set(s).add(nodeKey))}>
+            还有 {list.length - shown.length} 张表没列出，点这里全部展开（也可搜表名直接跳）
+          </div>
+        )}
+      </>
+    );
   };
 
   /** PostgreSQL 库下面的「扩展」「事件触发器」：只看，展开时才取 */

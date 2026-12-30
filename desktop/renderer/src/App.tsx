@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties } from "react";
+import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ComponentType, type CSSProperties } from "react";
 import type { AppState, GroupInboundDTO, TodoItemDTO } from "../../shared/api";
 import { api } from "./api";
 import { parseCfg } from "./lib/configEdit";
@@ -84,6 +84,16 @@ export function App() {
   );
 }
 
+/** 常驻挂载的页面切走只是 hidden：隐藏期间跳过父组件因会话流式事件（每 100ms 一次）带来的整页重渲染（首页/工作台/数据库/日志/对话/任务页/插件全都受其累）；回到该页时用最新 props 正常渲染，内部状态（输入框/滚动位置/已开的表）不丢 */
+const keepAlive = <P extends { active?: boolean }>(C: ComponentType<P>) => memo(C, (prev, next) => !prev.active && !next.active);
+const HomePage = keepAlive(Home);
+const WorkbenchPage = keepAlive(Workbench);
+const DatabasePage = keepAlive(Database);
+const LogsPage = keepAlive(Logs);
+const ChatPage = keepAlive(Chat);
+const TaskPageView = keepAlive(TaskPage);
+const PluginViewMemo = memo(PluginView);
+
 function Shell({ state, refresh }: { state: AppState; refresh: () => void }) {
   const store = useChatStore(state);
   const generalAssistant = useChatStore(state, "harness.assistant.v1");
@@ -94,9 +104,30 @@ function Shell({ state, refresh }: { state: AppState; refresh: () => void }) {
   const tasks = useTaskStore();
   // 绑定了需求群的任务同步给主进程：飞书群里的提问据此按这个需求答、能查关联仓库的代码
   const lastSync = useRef("");
+  const lastFp = useRef("");
   useEffect(() => {
-    const repoCfg = (parseCfg(state.configText)?.repos ?? {}) as Record<string, { path?: string; branches?: { base?: string; test?: string; integration?: string } }>;
+    // 指纹先行 + 防抖：会话流式事件每 100ms 变一次，但要同步给主进程的产物只在一轮做完才变。先用廉价指纹（配置哈希 + 每任务的轮次 id/状态/文本长度）挡掉绝大多数刷新，别每 100ms 对所有任务重跑 artifactBlock、逐个查 bug 清单、再整表 JSON.stringify；指纹真变了也等停稳 400ms 再建一次、发一次
+    let fpH = 5381;
+    const mix = (s: string) => {
+      for (let i = 0; i < s.length; i++) fpH = ((fpH * 33) ^ s.charCodeAt(i)) >>> 0;
+    };
+    mix(state.configText);
+    mix(state.larkBound ? "绑" : "未绑");
+    for (const t of tasks.tasks) {
+      if (t.done) continue;
+      mix(t.id); mix(t.title); mix(String(t.updated)); mix(t.groupId ?? ""); mix(t.chatId ?? ""); mix(t.groupReply ?? ""); mix(t.repos.join(","));
+      const sess = taskChat.sessions.find(s => s.id === t.sessionId);
+      if (sess) {
+        mix(sess.provider ?? ""); mix(sess.model ?? "");
+        for (const tn of sess.turns) { mix(tn.id); mix(tn.status ?? ""); mix(String(tn.text?.length ?? 0)); }
+      }
+    }
+    const fp = String(fpH);
+    if (fp === lastFp.current) return;
+    lastFp.current = fp;
     let alive = true;
+    const timer = setTimeout(() => {
+    const repoCfg = (parseCfg(state.configText)?.repos ?? {}) as Record<string, { path?: string; branches?: { base?: string; test?: string; integration?: string } }>;
     void (async () => {
       const list = await Promise.all(
         tasks.tasks
@@ -130,8 +161,10 @@ function Shell({ state, refresh }: { state: AppState; refresh: () => void }) {
       lastSync.current = sig;
       void api.syncTaskGroups(list).catch(() => {});
     })();
+    }, 400);
     return () => {
       alive = false;
+      clearTimeout(timer);
     };
   }, [tasks.tasks, taskChat.sessions, state.configText, state.larkBound]);
   // 飞书需求群里群主的消息：进这个任务自己的对话（带任务完整的上下文 / 产物 / 工具），和在任务页里发一条一样；
@@ -288,7 +321,7 @@ function Shell({ state, refresh }: { state: AppState; refresh: () => void }) {
   const [settingsSec, setSettingsSec] = useState<string | undefined>();
   const [settingsConnKind, setSettingsConnKind] = useState<ConnKind | undefined>();
   /** 去「设置 → 连接」，并直接停在对应类别（SSH 插件 → 服务器，数据库 → 数据库……） */
-  const manageConnections = (k?: ConnKind) => (setSettingsConnKind(k), setSettingsSec("connections"), setTab("settings"));
+  const manageConnections = useCallback((k?: ConnKind) => { setSettingsConnKind(k); setSettingsSec("connections"); setTab("settings"); }, []);
   /** 设置 / 回放再点一次、或点「返回」时回到的主页面（首页或对话） */
   const mainTab = useRef("home");
   useEffect(() => {
@@ -296,7 +329,7 @@ function Shell({ state, refresh }: { state: AppState; refresh: () => void }) {
   }, [tab]);
   const defects = useDefects();
 
-  // 右侧插件栏：带界面的已装插件；点开过的界面保持挂载，切走再回来不丢状态
+  // 右侧插件栏：带界面的已装插件；点开过的界面保持挂载（只留最近 3 个，防插件多了耗 CPU/内存），切走再回来不丢状态
   const [uiPlugins, setUiPlugins] = useState<UiPlugin[]>([]);
   const [openedPlugins, setOpenedPlugins] = useState<string[]>([]);
   const [activePlugin, setActivePlugin] = useState<string | null>(null);
@@ -324,7 +357,7 @@ function Shell({ state, refresh }: { state: AppState; refresh: () => void }) {
   }, [uiPlugins, activePlugin]);
   const openPlugin = (id: string) => {
     if (tab === "plugin" && activePlugin === id) return setTab(mainTab.current);
-    setOpenedPlugins(o => (o.includes(id) ? o : [...o, id]));
+    setOpenedPlugins(o => [...o.filter(x => x !== id), id]); // 移到末尾：插件界面只常驻最近 3 个（见下方渲染处），当前打开的永远在挂载的几个里
     setActivePlugin(id);
     setTab("plugin");
   };
@@ -370,7 +403,7 @@ function Shell({ state, refresh }: { state: AppState; refresh: () => void }) {
     void api.setTheme(theme, /^#[0-9a-f]{6}$/i.test(nav) ? nav : undefined);
   }, [theme]);
 
-  const sessions = [...store.sessions].sort((a, b) => b.updated - a.updated);
+  const sessions = useMemo(() => [...store.sessions].sort((a, b) => b.updated - a.updated), [store.sessions]);
   const defaultWs = state.workspace;
   const { pinned: pinnedChats, suspended: suspendedChats } = useMemo(() => splitSessionNav(sessions), [sessions]);
   const groups = useMemo(() => {
@@ -428,7 +461,8 @@ function Shell({ state, refresh }: { state: AppState; refresh: () => void }) {
       setTab("workbench");
     }
   };
-  const sessionOf = (t: Task) => taskChat.sessions.find(s => s.id === t.sessionId);
+  const sessionById = useMemo(() => new Map(taskChat.sessions.map(s => [s.id, s])), [taskChat.sessions]);
+  const sessionOf = (t: Task) => sessionById.get(t.sessionId);
   const taskTime = (t: Task) => Math.max(t.updated, sessionOf(t)?.updated ?? 0);
   const { pinned: pinnedTasks, open: openTasks, suspended: suspendedTasks, done: doneTasks } = useMemo(() => splitTaskNav(tasks.tasks), [tasks.tasks]);
   const taskedKeys = useMemo(() => new Set(tasks.tasks.map(t => t.source + t.itemId)), [tasks.tasks]);
@@ -875,36 +909,37 @@ function Shell({ state, refresh }: { state: AppState; refresh: () => void }) {
           {state.configError && <div className="topbanner">配置文件有误，已使用上一次可用配置：{state.configError}</div>}
           {/* 首页、对话页常驻挂载，切换标签不丢输入与滚动位置，也不用重复加载天气 */}
           <div className="page-host" hidden={tab !== "home"}>
-            <Home active={tab === "home"} onOpenPlugin={id => uiPlugins.some(p => p.id.toLowerCase() === id) && openPlugin(uiPlugins.find(p => p.id.toLowerCase() === id)!.id)} />
+            <HomePage active={tab === "home"} onOpenPlugin={id => uiPlugins.some(p => p.id.toLowerCase() === id) && openPlugin(uiPlugins.find(p => p.id.toLowerCase() === id)!.id)} />
           </div>
           <div className="page-host" hidden={tab !== "workbench"}>
-            <Workbench state={state} store={store} active={tab === "workbench"} tasked={taskedKeys} onTask={taskFromItem} onOpenSettings={() => setTab("settings")} />
+            <WorkbenchPage state={state} store={store} active={tab === "workbench"} tasked={taskedKeys} onTask={taskFromItem} onOpenSettings={() => setTab("settings")} />
           </div>
           {/* 数据库页：第一次打开后常驻，切走再回来不丢打开的表和写了一半的 SQL */}
           {dbMounted && (
             <div className="page-host" hidden={tab !== "database"}>
-              <Database active={tab === "database"} onManage={() => manageConnections("database")} onFocus={setDbFocus} run={dbRun} />
+              <DatabasePage active={tab === "database"} onManage={() => manageConnections("database")} onFocus={setDbFocus} run={dbRun} />
             </div>
           )}
           {logsMounted && (
             <div className="page-host" hidden={tab !== "logs"}>
-              <Logs active={tab === "logs"} onManage={() => manageConnections("sls")} />
+              <LogsPage active={tab === "logs"} onManage={() => manageConnections("sls")} />
             </div>
           )}
           {tab === "plugins" && <Plugins state={state} onChanged={refresh} onOpenSettings={() => (setSettingsSec("skills"), setTab("settings"))} />}
           {curTask && (
             <div className="page-host" hidden={tab !== "task"}>
-              <TaskPage key={curTask.id} state={state} task={curTask} chat={taskChat} tasks={tasks} onChanged={refresh} onBack={() => setTab("workbench")} groupWaiting={groupQ.current.filter(q => q.taskId === curTask.id)} />
+              <TaskPageView key={curTask.id} active={tab === "task"} state={state} task={curTask} chat={taskChat} tasks={tasks} onChanged={refresh} onBack={() => setTab("workbench")} groupWaiting={groupQ.current.filter(q => q.taskId === curTask.id)} />
             </div>
           )}
           <div className="page-host" hidden={tab !== "chat"}>
-            <Chat state={state} store={store} onChanged={refresh} prefill={prefill} />
+            <ChatPage active={tab === "chat"} state={state} store={store} onChanged={refresh} prefill={prefill} />
           </div>
-          {openedPlugins.map(id => {
+          {/* 只常驻最近打开的 3 个插件界面：插件多了每个都是一个完整页面在后台跑（还可能轮询），全留着白白耗 CPU/内存；被挤掉的在插件栏再点一次重新加载 */}
+          {openedPlugins.slice(-3).map(id => {
             const p = uiPlugins.find(x => x.id === id);
             return p && (
               <div key={`${p.id}@${p.version}`} className="page-host" hidden={!(tab === "plugin" && activePlugin === id)}>
-                <PluginView plugin={p} theme={theme} active={tab === "plugin" && activePlugin === id} onManageConnections={manageConnections} />
+                <PluginViewMemo plugin={p} theme={theme} active={tab === "plugin" && activePlugin === id} onManageConnections={manageConnections} />
               </div>
             );
           })}

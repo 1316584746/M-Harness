@@ -69,4 +69,13 @@ describe("事件流里的提问", () => {
     const r = parseAsked(tool.arg, tool.output);
     expect(r.result?.answers?.[0].answer).toBe("B");
   });
+
+  it("存档里拼成一行的「🔧 发起 ✓ 完成」也能配对并取出回答", () => {
+    const segs = buildFlow([p('🔧 ask_user {"questions":[{"question":"选哪个？"}]}   ✓ ask_user → {"answered":true,"answers":[{"question":"选哪个？","answer":"B"}]}', "tool")], undefined);
+    const tool = segs[0].items[0] as any;
+    expect(tool.status).toBe("ok");
+    const r = parseAsked(tool.arg, tool.output);
+    expect(r.asked).toEqual(["选哪个？"]);
+    expect(r.result?.answers?.[0].answer).toBe("B");
+  });
 });

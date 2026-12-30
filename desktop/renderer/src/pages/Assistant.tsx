@@ -191,7 +191,7 @@ export function Assistant({ state, store, wide, onToggleWide, onClose, db }: { s
 
       <div className="assistant-composer">
         {info?.problem && <div className="inline-warn">{info.problem}</div>}
-        <QueuedList items={store.queued} onCancel={store.dequeue} onEdit={store.editQueued} />
+        <QueuedList items={store.queued} onCancel={store.dequeue} onEdit={store.editQueued} onSendNow={store.sendQueuedNow} paused={store.queuePaused} />
         <div className="composer assistant-box">
           {inDb && <AiContextBar focus={db!.focus} conns={dbConns} onChange={setDbScope} />}
           <textarea

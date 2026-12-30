@@ -166,6 +166,32 @@ export function guestQueryAllowed(tool: Tool, args: any): boolean {
   return true;
 }
 
+/** 准备阶段（连 MCP / 备插件工具）总预算：超了就跳过没就绪的先开跑，绝不让一轮永远停在「准备中」连整轮时限都够不着 */
+const PREPARE_BUDGET_MS = 90_000;
+
+/**
+ * 等准备工作在预算内完成：到时（或被停止）就切断等待、返回 false；准备在预算内完事返回 true。
+ * 准备本身的各子项（MCP 连接、插件进程启动/取工具清单）各自已有超时，但串行叠加、或某次等待超出预期会突破单项上限——这一层是总兜底。
+ * 被切断后原 promise 继续在后台跑完（连接/缓存照常生效给下一轮），本轮只是不等它。
+ */
+export async function awaitPrepareBudget(p: Promise<unknown>, signal: AbortSignal | undefined, ms: number): Promise<boolean> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  let onAbort: (() => void) | undefined;
+  const cut = new Promise<"cut">(res => {
+    timer = setTimeout(() => res("cut"), ms);
+    timer.unref?.();
+    onAbort = () => res("cut");
+    if (signal?.aborted) res("cut");
+    else signal?.addEventListener("abort", onAbort, { once: true });
+  });
+  try {
+    return (await Promise.race([p.then(() => "done" as const, () => "done" as const), cut])) === "done";
+  } finally {
+    if (timer) clearTimeout(timer);
+    if (signal && onAbort) signal.removeEventListener("abort", onAbort);
+  }
+}
+
 /** 装配好的运行时：配置 + provider 注册表 + 护栏 + trace，CLI / 通道 / 桌面端共用 */
 export class Runtime {
   readonly registry: ProviderRegistry;
@@ -199,10 +225,16 @@ export class Runtime {
     return scanSkills({ root, extraRoots, home: this.home, dirs: this.config.skills.dirs, userDirs: this.config.skills.scanUserDirs }).map(s => ({ ...s, enabled: !off.has(s.name) }));
   }
 
-  /** 连接 MCP 服务（已连接的不会重复连） */
-  async prepare(): Promise<void> {
-    await this.mcp.ensure();
-    await this.extra?.prepare().catch(() => {});
+  /** 连接 MCP 服务（已连接的不会重复连）；带总预算兜底，返回 false 表示预算内没准备完（本轮跳过没就绪的先开跑） */
+  async prepare(signal?: AbortSignal): Promise<boolean> {
+    return awaitPrepareBudget(
+      (async () => {
+        await this.mcp.ensure();
+        await this.extra?.prepare().catch(() => {});
+      })(),
+      signal,
+      PREPARE_BUDGET_MS,
+    );
   }
 
   async dispose(): Promise<void> {
@@ -265,7 +297,8 @@ export class Runtime {
     const extraRoots = req.workspaceRoots?.some(r => typeof r === "string" && r.trim())
       ? [...new Set(req.workspaceRoots.filter(r => typeof r === "string" && r.trim()).map(r => path.resolve(r)).filter(r => r !== root))]
       : undefined;
-    await this.prepare();
+    const prepReady = await this.prepare(req.signal);
+    if (!prepReady && !req.signal?.aborted) emit({ type: "agent_progress", line: `准备超时（${Math.round(PREPARE_BUDGET_MS / 1000)} 秒）：部分 MCP / 插件还没就绪，这轮先跳过它们开跑`, kind: "status" });
     const skills = caps.driven ? this.allSkills(root, extraRoots).filter(s => s.enabled) : [];
     // 只读本机工具：本机运行照旧；访客通道也提供（它们本身就是只读查询工具，访客查询放开）
     const localRead = (req.guest || mode === "local") ? (this.extra?.readTools?.() ?? []) : [];

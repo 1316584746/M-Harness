@@ -4,7 +4,7 @@ import os from "node:os";
 import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { parseConfig } from "../src/config";
-import { Runtime } from "../src/runtime";
+import { Runtime, awaitPrepareBudget } from "../src/runtime";
 
 let dir: string;
 let srv: http.Server;
@@ -124,5 +124,22 @@ describe("Runtime：规则 / 技能 / MCP 进入模型请求", () => {
     } finally {
       await rt.dispose();
     }
+  });
+});
+
+describe("awaitPrepareBudget：准备阶段总兜底（不许永远停在「准备中」）", () => {
+  const never = () => new Promise<void>(() => {});
+
+  it("预算内完成返回 true，挂死的准备到时切断返回 false", async () => {
+    await expect(awaitPrepareBudget(Promise.resolve(), undefined, 1000)).resolves.toBe(true);
+    await expect(awaitPrepareBudget(never(), undefined, 30)).resolves.toBe(false);
+  });
+
+  it("被停止立刻切断（不等满预算）；准备自己报错也算完事（内部已吞错）", async () => {
+    const ac = new AbortController();
+    const p = awaitPrepareBudget(never(), ac.signal, 60_000);
+    ac.abort();
+    await expect(p).resolves.toBe(false);
+    await expect(awaitPrepareBudget(Promise.reject(new Error("x")), undefined, 1000)).resolves.toBe(true);
   });
 });

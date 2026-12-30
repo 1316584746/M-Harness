@@ -213,7 +213,7 @@ export const RECONNECT_PROMPT = "（系统消息：刚才连接中断，你上�
 
 /** 连接类操作超过这么久还没动静就当断线处理：不再干等 SDK 内部重试到超时（实测光等就等了 68 秒，用户只看到「等待开始处理」、不知道是在重连还是卡死） */
 export const CONNECT_TIMEOUT_MS = 30_000;
-/** 流式输出停滞这么久没有任何事件：取消这一轮、走上面的自动重连（重连时能看到进度、能续接） */
+/** 流式输出停滞这么久没有任何事件、且没有工具在跑：取消这一轮、走自动重连（重连时能看到进度、能续接）。工具正在执行（长命令）时流静默是正常的，不算停滞（见 consume 里的 openTools 豁免，与 Flowship / 自驱 loop 对 pendingTools 的豁免同口径） */
 const STALL_MS = 60_000;
 
 export function withTimeout<T>(p: Promise<T>, ms: number, label: string): Promise<T> {
@@ -225,6 +225,13 @@ export function withTimeout<T>(p: Promise<T>, ms: number, label: string): Promis
   return Promise.race([p, t]).finally(() => {
     if (timer) clearTimeout(timer);
   });
+}
+
+/** 一行过程文本对「正在执行的工具」计数的影响：🔧 发起 +1、✓/✗ 结束 -1，其余 0。用来认「流静默是因为工具还在跑（长命令），不是断线」 */
+export function toolLineDelta(line: string): number {
+  if (/^🔧\s*\S+/.test(line)) return 1;
+  if (/^\s*[✓✗]\s*\S+/.test(line)) return -1;
+  return 0;
 }
 
 /**
@@ -369,6 +376,8 @@ export function cursorSdk(o: CursorSdkOptions): AgentBackend {
             // 长时间没有任何流事件（连接假死 / SDK 内部干等密钥交换）：取消这一轮，按连接超时走自动重连（界面能看到重连进度），不再无声干等到 SDK 自己超时
             const it = cur.stream()[Symbol.asyncIterator]();
             let pendingNext: Promise<IteratorResult<any>> | undefined;
+            // 已发出还没回结果的工具调用数：>0 时流静默是「长命令还在跑」（编译/测试几分钟无事件很正常），不算断线（见下面停滞豁免）
+            let openTools = 0;
             for (;;) {
               let nxt: IteratorResult<any>;
               const nextP = pendingNext ?? it.next();
@@ -379,7 +388,8 @@ export function cursorSdk(o: CursorSdkOptions): AgentBackend {
               } catch (e) {
                 // 本进程工具正等操作人（答题 / 批准）：没有流事件是正常的，不算断线——继续等同一个事件，
                 // 等到操作人答完为止（没回答完绝不取消本轮、绝不按「跳过」往下执行；要停由用户点停止）
-                if (waiting.n > 0 && e instanceof Error && e.message.startsWith("connect timeout")) continue;
+                // Cursor 自带工具（shell 长命令）执行期间同样静默：openTools>0 时取消这一轮只会把命令杀掉再白白重连——先等它跑完（真挂死有整轮时限兜底）
+                if (e instanceof Error && e.message.startsWith("connect timeout") && (waiting.n > 0 || openTools > 0)) continue;
                 try {
                   await cur.cancel?.();
                 } catch {
@@ -390,6 +400,7 @@ export function cursorSdk(o: CursorSdkOptions): AgentBackend {
               if (nxt.done) break;
               for (const [line, kind] of describeMessage(nxt.value, seen)) {
                 if (kind === "tool" || kind === "status" || kind === "error") {
+                  if (kind === "tool" || kind === "error") openTools = Math.max(0, openTools + toolLineDelta(line));
                   textMerge.reset();
                   thinkMerge.reset();
                   onProgress?.(line, kind);
@@ -477,8 +488,8 @@ const clip = (v: unknown, n: number, tool?: string): string => {
     s = String(v);
   }
   s = s.replace(/\s+/g, " ").trim();
-  // 外部 MCP 里的提问工具（如 custom-user-tools 的 ask_user）：问题和回答要完整显示在对话里，放宽截断
-  if (tool === "mcp" && /ask_user|answered/.test(s)) n = Math.max(n, 4000);
+  // 提问工具（自带 ask_user / 外部 MCP 的 ask_user）：问题和回答要完整显示在对话里当记录，放宽截断
+  if (/ask_user/.test(tool ?? "") || /"answered"\s*:\s*(?:true|false)/.test(s) || (tool === "mcp" && /ask_user/.test(s))) n = Math.max(n, 8000);
   return s.length > n ? s.slice(0, n) + "…" : s;
 };
 

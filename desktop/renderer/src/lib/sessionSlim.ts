@@ -18,10 +18,15 @@ export function slimEvents(events: HarnessEvent[], running: boolean): HarnessEve
       continue;
     }
     if (e.type === "agent_progress") {
-      // 已结束：正文在 turn.text / model_reply，思考在 model_reply.reasoning，不必留流式碎片
-      if (!running) continue;
+      // 已结束：正文在 turn.text / model_reply，思考在 model_reply.reasoning，不必留流式碎片；但提问的发起/完成行要留着，答完后靠它在对话里回显问答（其余工具行照常丢，完整过程看 trace）
+      if (!running) {
+        if (e.kind === "tool" && /ask_user|answered/.test(e.line)) out.push(e);
+        continue;
+      }
       const last = out[out.length - 1];
-      if (last?.type === "agent_progress" && (last.kind ?? "text") === (e.kind ?? "text")) {
+      // 工具行（🔧 发起 / ✓ 完成）是离散的一对，相邻绝不能拼成一行：拼了界面配不上对、状态一直停在「运行中」，提问的问答卡就是这么回显不出来的。只合并正文/思考的流式碎片
+      const TOOL_LINE = /^\s*(🔧|✓|✗)/;
+      if (last?.type === "agent_progress" && (last.kind ?? "text") === (e.kind ?? "text") && e.kind !== "tool" && !TOOL_LINE.test(e.line) && !TOOL_LINE.test(last.line)) {
         out[out.length - 1] = { ...last, line: last.line + e.line };
         continue;
       }

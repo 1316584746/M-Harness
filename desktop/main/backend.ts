@@ -176,6 +176,8 @@ export class Backend {
   private schedules = new ScheduleBook(it => this.host.send("run:scheduled", { sessionKey: it.sessionKey, id: it.id, title: it.title, text: firedPrompt(it) }));
   private configError?: string;
   private runs = new Map<string, AbortController>();
+  /** 点停止但这一轮还没在 runs 里登记（停止比开跑先到）的一轮：run() 登记时立刻中止它，堵住「点了停止却拦不住、整轮跑完」 */
+  private abortTomb = new Map<string, number>();
   /** 还有对话 / 任务在运行（自动更新要等它们跑完再重启） */
   get busy(): boolean {
     return this.runs.size > 0;
@@ -1785,6 +1787,12 @@ export class Backend {
   async run(req: RunRequest): Promise<RunOutcome> {
     const ac = new AbortController();
     this.runs.set(req.runKey, ac);
+    // 停止比这轮开跑先到（界面点了停止、登记还没到）：信号直接置为已中止，这轮起来就停
+    const tomb = this.abortTomb.get(req.runKey);
+    if (tomb) {
+      this.abortTomb.delete(req.runKey);
+      if (Date.now() - tomb < 120_000) ac.abort();
+    }
     // 这一轮是群里问的：过程 / 结果发回群里；写 / 执行要不要继续在群里问群主（不是等界面上点）；不向群主「提问」，因为人可能不在电脑前
     const g = req.groupReq ? this.groupPending.get(req.groupReq) : undefined;
     if (req.groupReq) this.groupPending.delete(req.groupReq);
@@ -1883,6 +1891,7 @@ export class Backend {
       return { reason: "error", text: "", error: e?.message ?? String(e), steps: 0, tokens: 0, messages: req.history, traceFile: "", runId: "" };
     } finally {
       this.runs.delete(req.runKey);
+      this.abortTomb.delete(req.runKey);
       this.groupActive.delete(req.runKey);
       this.denyPending(req.runKey);
     }
@@ -2109,6 +2118,9 @@ export class Backend {
   abort(runKey: string): void {
     this.runs.get(runKey)?.abort();
     this.denyPending(runKey);
+    const now = Date.now();
+    this.abortTomb.set(runKey, now);
+    for (const [k, t] of this.abortTomb) if (now - t > 120_000) this.abortTomb.delete(k);
   }
 
   private askApproval(runKey: string, tool: Tool, args: unknown, reason: string): Promise<boolean> {

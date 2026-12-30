@@ -16,6 +16,14 @@ describe("AI 写代码要自己讲解：执行流程 / 边界条件 / 异常分�
     expect(AGENT_GUARDS).toContain("没有涉及的维度写「无」不要硬编");
   });
 
+  it("通用守则（AGENT_GUARDS）：改代码前先列全触发路径逐条核对，改提示词要核对代码路由接上，按路径清单验证不要只跑编译单测", () => {
+    expect(AGENT_GUARDS).toContain("改代码前先列全所有触发路径 / 调用方并逐条核对");
+    expect(AGENT_GUARDS).toContain("这边改好那边出问题");
+    expect(AGENT_GUARDS).toContain("提示词写了、入口没绑步骤等于没写");
+    expect(AGENT_GUARDS).toContain("不要只跑编译 + 单测交差");
+    expect(AGENT_GUARDS).toContain("宁可把触发面收窄到明确指令");
+  });
+
   it("进行开发（build）改动记录模板里有「代码讲解」一节，按文件/方法逐个讲", () => {
     expect(build).toContain("## 代码讲解（自己写的代码自己讲一遍）");
     expect(build).toContain("**执行流程**（入口→关键步骤→出口/返回）");

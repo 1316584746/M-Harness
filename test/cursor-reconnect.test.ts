@@ -2,7 +2,7 @@ import { describe, it, expect, afterEach } from "vitest";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { friendlyConnError, isRetryable, sessionDel, sessionGet, sessionInfo, sessionSet, sessionsResetMemory, sessionSigFor, toolsetSig, withTimeout, RECONNECT_DELAYS } from "../src/models/cursor-sdk";
+import { describeMessage, friendlyConnError, isRetryable, sessionDel, sessionGet, sessionInfo, sessionSet, sessionsResetMemory, sessionSigFor, toolLineDelta, toolsetSig, withTimeout, RECONNECT_DELAYS } from "../src/models/cursor-sdk";
 import { PROMPT_RULES_VERSION } from "../src/prompt/agent-safety";
 
 const dirs: string[] = [];
@@ -131,5 +131,28 @@ describe("连接超时与连不上时的错误文案", () => {
     await expect(withTimeout(new Promise(() => {}), 20, "续接 Cursor 会话")).rejects.toThrow(/connect timeout/);
     await expect(withTimeout(new Promise(() => {}), 20, "续接 Cursor 会话")).rejects.toSatisfy((e: Error) => isRetryable(e));
     await expect(withTimeout(Promise.resolve(42), 1000, "x")).resolves.toBe(42);
+  });
+});
+
+describe("流静默豁免：工具正在跑（长命令）不算断线", () => {
+  it("toolLineDelta：🔧 发起 +1、✓/✗ 结束 -1、其余 0", () => {
+    expect(toolLineDelta('🔧 shell {"command":"mvn test"}')).toBe(1);
+    expect(toolLineDelta("   ✓ shell → ok")).toBe(-1);
+    expect(toolLineDelta("   ✗ shell 失败：boom")).toBe(-1);
+    expect(toolLineDelta("正在思考")).toBe(0);
+  });
+
+  it("长命令全程：running 后计数>0（停滞看门狗豁免、不取消），完成行回来才归零", () => {
+    const seen = new Set<string>();
+    let open = 0;
+    const feed = (m: Record<string, unknown>) => {
+      for (const [line, kind] of describeMessage(m, seen)) {
+        if (kind === "tool" || kind === "error") open = Math.max(0, open + toolLineDelta(line));
+      }
+    };
+    feed({ type: "tool_call", call_id: "s1", name: "shell", status: "running", args: { command: "mvn test" } });
+    expect(open).toBe(1); // 命令还在跑：这段时间的流静默不是断线，不能取消这一轮
+    feed({ type: "tool_call", call_id: "s1", name: "shell", status: "completed", args: { command: "mvn test" }, result: "BUILD SUCCESS" });
+    expect(open).toBe(0);
   });
 });

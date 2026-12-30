@@ -327,6 +327,19 @@ export function groupStepIntent(text: string): "dev" | "ship" | undefined {
   return undefined;
 }
 
+/**
+ * 任务页对话框里直接打「提测 / 联调」的明确指令：和群消息同一处理——按对应步骤模板跑（应用内确认提交、合流分支复用、MR 规范），
+ * 不然自由对话里 Agent 临场拼提交和 MR，不符合规范会直接失败（实测对话框说「提测」就是这么翻车的）。
+ * 比群消息那条严：整句基本就是命令本身才算数，问句（「提测为什么失败？」）绝不劫持成执行。
+ */
+export function chatStepIntent(text: string): "dev" | "ship" | undefined {
+  const t = text.replace(/\s+/g, " ").trim();
+  if (!t || asksQuestion(t) || isPlainQuestion(t)) return undefined;
+  if (/^(请|麻烦|直接|开始|现在|做完直接|提交|发起)?\s*(提测|部署到测试环境|部署到测试|上测试|发测试)\s*(吧|一下|了)?[。.!！]*$/.test(t) || /(提交提测|发起提测|开始提测|直接提测|做完直接提测|现在提测)/.test(t)) return "ship";
+  if (/^(请|麻烦|直接|开始|现在|做完直接)?\s*(联调|部署到开发环境|上开发)\s*(吧|一下|了)?[。.!！]*$/.test(t) || /(开始联调|直接联调|做完直接联调|现在联调)/.test(t)) return "dev";
+  return undefined;
+}
+
 export function resolveProductRevision(text: string, products: ProductArtifact[]): ProductArtifact | undefined {
   if (!products.length || !isProductRevision(text)) return undefined;
   const t = text.replace(/\s+/g, " ");

@@ -321,36 +321,17 @@ export class LarkCliChannel {
     if (!text && !images.length && !notes.length && !quote) return;
 
     // 群里的聊天记录：「这个 / 上面那个」这类话要结合前面的聊天才看得懂。读不到不影响回答。
-    // 记录里附的图片/文件一并下载（键就在列表输出的正文里）：否则模型只看到占位符、看不到「对话中的图片」（实测群里发图后追问，机器人只能说看不到）
+    // 记录里的文字照带；记录里附的图片/文件不下载挂附件——这一轮只认本条消息和被引用消息的附件（实测：群里只打「@机器人 提测」，历史里的两张无关截图被顺带带进了提测轮；要机器人看某张记录里的图，引用那条消息再 @ 即可）
     const ctx = isGroup && typeof ev.chat_id === "string" ? await this.groupContext(ev.chat_id, messageId, sender) : { block: "", names: {}, attachments: [] as ChatContextAttachment[] };
     let ctxBlock = ctx.block;
     const ctxAtts = ctx.attachments ?? [];
     if (ctxAtts.length) {
-      let lostCtx = 0;
       for (let i = 0; i < ctxAtts.length; i++) {
-        const a = ctxAtts[i];
         const token = `【附件${i + 1}】`;
-        let repl = a.type === "image" ? "【图片没能读取】" : "【文件没能读取】";
-        if (this.opts.attachDir && a.messageId && a.key) {
-          if (a.type === "image" && images.length < MAX_IMAGES) {
-            const f = await downloadResource(this.exec, this.cfg.binArgs, this.opts.attachDir, a.messageId, a.key, "image").catch(() => undefined);
-            if (f) {
-              images.push(f);
-              repl = `【图片已附在本条消息的第${images.length}张图】`;
-            }
-          } else if (a.type === "file" && fileCount < MAX_FILES) {
-            const p = await downloadResource(this.exec, this.cfg.binArgs, this.opts.attachDir, a.messageId, a.key, "file", a.name).catch(() => undefined);
-            if (p) {
-              fileCount++;
-              notes.push(`【聊天记录里的文件·${a.label}】${a.name ?? a.key}：${p}`);
-              repl = "【文件已下载，路径在正文说明里】";
-            }
-          }
-        }
-        if (repl.includes("没能读取")) lostCtx++;
+        const repl = ctxAtts[i].type === "image" ? "【记录里的图片未附上】" : "【记录里的文件未附上】";
         ctxBlock = ctxBlock.split(token).join(repl);
       }
-      if (lostCtx) notes.push(`（聊天记录里有 ${lostCtx} 个图片/文件没能读取；要看清哪张，请把那张图单独发一条并 @机器人）`);
+      notes.push("（聊天记录里有图片/文件未附上；本轮只附了消息本身和引用里的附件，要看记录里的某张图，请引用那条消息再 @机器人）");
     }
 
     if (images.length) notes.unshift(`【群里发来 ${images.length} 张图片，已附在这条消息里】`);

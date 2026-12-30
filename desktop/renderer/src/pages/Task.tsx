@@ -34,7 +34,7 @@ import { useAtBottom, useStickBottom } from "../lib/useStickBottom";
 import { parseGroupTag } from "../../../../src/channels/group-task";
 import { isRunning, type ChatStore, type StepRef, type Turn } from "../lib/chatStore";
 import { blockedSteps, branchNote, composeStep, flowSteps, landingStepName, visibleSteps } from "../lib/actionSteps";
-import { answerFirstExtra, approvalWaitExtra, asksQuestion, chatAnswer, hasProductEditIntent, isApprovalToApply, isPlainQuestion, isProductRevision, isPureProductReply, latestProductsFromTurns, productBody, productDisplayRound, productRevisionExtra, questionHoldExtra, resolveMentionedProduct, resolveProductRevision, stepKeyInfo, waitsForApproval } from "../lib/taskArtifacts";
+import { answerFirstExtra, approvalWaitExtra, asksQuestion, chatAnswer, chatStepIntent, hasProductEditIntent, isApprovalToApply, isPlainQuestion, isProductRevision, isPureProductReply, latestProductsFromTurns, productBody, productDisplayRound, productRevisionExtra, questionHoldExtra, resolveMentionedProduct, resolveProductRevision, stepKeyInfo, waitsForApproval } from "../lib/taskArtifacts";
 import { isAutoTurnText } from "../lib/turnRail";
 import { parseContinue } from "../../../../src/prompt/continue";
 import { verifyAdvance } from "../lib/advance";
@@ -47,6 +47,24 @@ import { bugFingerprint, bugListText, extractMrLinks, feishuBugHint, isolationNo
 import { PROMPT_RULES_VERSION } from "../../../../src/prompt/agent-safety";
 import { defaultWorkspaceMode, inRepoNote, isInRepo, isolatedDriftNote, toggleWorkspaceMode } from "../lib/workspaceMode";
 import { docKind, PHASE_TEXT, taskPhase, taskUrl, type Task, type TaskPhase, type TaskStore } from "../lib/taskStore";
+
+/** 流式事件每 100ms 刷一次：历史轮次的 buildRunView / stepKeyInfo 按 events / turn 身份缓存，已完成轮次不再每帧重算（events 大时解析 + JSON.stringify 很贵） */
+const runViewCache = new WeakMap<Parameters<typeof buildRunView>[0], { times?: Parameters<typeof buildRunView>[1]; view: ReturnType<typeof buildRunView> }>();
+function cachedRunView(events: Parameters<typeof buildRunView>[0], times?: Parameters<typeof buildRunView>[1]): ReturnType<typeof buildRunView> {
+  const hit = runViewCache.get(events);
+  if (hit && hit.times === times) return hit.view;
+  const view = buildRunView(events, times);
+  runViewCache.set(events, { times, view });
+  return view;
+}
+const keyInfoCache = new WeakMap<Turn, string[]>();
+function stepKeyLines(ai: Turn, step: Turn["step"]): string[] {
+  const hit = keyInfoCache.get(ai);
+  if (hit) return hit;
+  const lines = stepKeyInfo(step, ai.text ?? "", JSON.stringify(ai.events ?? []));
+  keyInfoCache.set(ai, lines);
+  return lines;
+}
 
 export const SOURCE_TEXT: Record<Task["source"], string> = { feishu: "飞书项目", dingtalk: "钉钉待办", manual: "手动新建" };
 
@@ -123,7 +141,7 @@ export function preamble(t: Task, repos: Array<{ name: string; path: string; sta
     const g = gid;
     const L = "lark-cli --profile m-harness";
     lines.push(
-      `飞书需求群（群 ID ${g}）：群主在群里 @ 机器人说的话会进这个对话，你这一轮的回复会自动发回群里，不用再手动发。需要往群里同步本任务的进展、通知 / @某人交接，或查群里聊了什么时，直接用下面的命令发到本群，不用先把文案交给用户复制（都用 M-Harness 自己的机器人，别换 profile；直接用，不要先跑 --help）：\n- 往群里发消息：先把内容写进**系统临时目录**下的文件（Windows 如 $env:TEMP\\mh-msg.txt，不要写进仓库 / .mhtmp），再 ${L} im +messages-send --chat-id ${g} --as bot --text @$env:TEMP\\mh-msg.txt（或该文件的绝对路径），发完删掉。@人在文件里写成 <at user_id="ou_xxx">名字</at>，名字必须和群里显示名一字不差、多一个空格会原样显示整串标签（open_id 用下面两条命令查）；任务正常回复里不要手写这个标签，写 @显示名 由系统转真 @。不要把带 @ 的内容直接写在命令行 --text "..." 里：命令行会吞掉标签里的双引号，群里就会显示成一串 <at user_id=ou_xxx> 的原文、也不会真的 @ 到人；发完看群里是不是真 @ 了，不对就改用文件方式重发\n- 群里最近的消息 / 群里出现过的人（发过言的 + 被 @ 过的，带姓名和 open_id）：${L} im +chat-messages-list --chat-id ${g} --as user --order desc --page-size 50 --no-reactions --format json\n- 需求工作项的测试人员（姓名 + 邮箱）：meegle url decode --url <PRD 链接> 拿 simple_name / work_item_id，再 meegle workitem get --project-key <simple_name> --work-item-id <work_item_id> --format json 看 work_item_attribute.role_members 里 name 是 QA / 测试 / 测试人员的成员\n- 查部门 / 认测试（姓名 → open_id + department）：${L} contact +search-user --queries "张三,李四" --as user（department 含「质量保障 / 测试 / QA」的就是测试人员；重名会返回多条，要核对）\n- 只有邮箱、换不出 open_id 时发卡片：{"elements":[{"tag":"div","text":{"tag":"lark_md","content":"<at email=xxx@wukongsch.com></at> …"}}]} 写进临时文件 card.json，再 ${L} im +messages-send --chat-id ${g} --as bot --msg-type interactive --content @card.json\n- ❗机器人身份没有 im:chat.members:read 权限，别用 ${L} im +chat-members-list --as bot（一定报 99991672）`,
+      `飞书需求群（群 ID ${g}）：群主在群里 @ 机器人说的话会进这个对话，你这一轮的回复会自动发回群里，不用再手动发。需要往群里同步本任务的进展、通知 / @某人交接，或查群里聊了什么时，直接用下面的命令发到本群，不用先把文案交给用户复制（都用 M-Harness 自己的机器人，别换 profile；直接用，不要先跑 --help）：\n- 往群里发消息：先把内容写进**系统临时目录**下的文件（Windows 如 $env:TEMP\\mh-msg.txt，不要写进仓库 / .mhtmp），再 ${L} im +messages-send --chat-id ${g} --as bot --text @$env:TEMP\\mh-msg.txt（或该文件的绝对路径），发完删掉。@人在文件里写成 <at user_id="ou_xxx">名字</at>，名字必须和群里显示名一字不差、多一个空格会原样显示整串标签（open_id 用下面两条命令查）；任务正常回复里不要手写这个标签，写 @显示名 由系统转真 @。不要把带 @ 的内容直接写在命令行 --text "..." 里：命令行会吞掉标签里的双引号，群里就会显示成一串 <at user_id=ou_xxx> 的原文、也不会真的 @ 到人；发完看群里是不是真 @ 了，不对就改用文件方式重发\n- 群里最近的消息 / 群里出现过的人（发过言的 + 被 @ 过的，带姓名和 open_id）：${L} im +chat-messages-list --chat-id ${g} --as user --order desc --page-size 50 --no-reactions --format json\n- 需求工作项的测试人员（姓名 + 邮箱）：meegle url decode --url <PRD 链接> 拿 simple_name / work_item_id，再 meegle workitem get --project-key <simple_name> --work-item-id <work_item_id> --format json 看 work_item_attribute.role_members 里 name 是 QA / 测试 / 测试人员的成员\n- 查部门 / 认测试（姓名 → open_id + department）：${L} contact +search-user --queries "张三,李四" --as user（department 含「质量保障 / 测试 / QA」的就是测试人员；重名会返回多条，要核对）\n- 只有邮箱、换不出 open_id 时发卡片：{"elements":[{"tag":"div","text":{"tag":"lark_md","content":"<at email=xxx@wukongsch.com></at> …"}}]} 写进临时文件 card.json，再 ${L} im +messages-send --chat-id ${g} --as bot --msg-type interactive --content @card.json\n- ❗机器人身份没有 im:chat.members:read 权限，别用 ${L} im +chat-members-list --as bot（一定报 99991672）\n- ❗往群里发消息只发用户明确要求发的：用户本轮只是让改代码（追问修订 / 自由对话）、没说提测也没说发群时，改完只把结果和 MR 链接写回对话与产物，不要自己往群里发通知、不要 @ 测试或任何人（实测在提测节点改代码后被模型自作主张把新 MR 发给了测试，用户没说要发）；只有用户明说「发群 / 通知测试 / @谁」或点「提测」推进完成时才按提测流程发。`,
     );
   }
   lines.push("回复里提到需求、文档、网页时，请用 Markdown 链接写成 [标题](完整网址)，界面里才能直接点开；只有标题没有网址的，请在后面补上网址。");
@@ -174,6 +192,8 @@ export function TaskPage({
   onChanged: () => void;
   /** 群里来的消息、这个任务还忙着没来得及处理的那几条（App 的群消息队列；只展示不能改，开始处理后自动消失） */
   groupWaiting?: GroupInboundDTO[];
+  /** 当前是否可见（App 的 keepAlive 跳过隐藏期重渲染用，页内不用） */
+  active?: boolean;
 }) {
   const session = chat.sessions.find(s => s.id === task.sessionId) ?? null;
   const turns = session?.turns ?? [];
@@ -188,14 +208,29 @@ export function TaskPage({
     if (chat.activeId !== task.sessionId) chat.setActiveId(task.sessionId);
   }, [chat, task.sessionId]);
 
+  // 轮次包装对象按 user/ai 身份复用：流式时 turns 数组每 100ms 是新的，但已完成轮次的 user/ai 对象没变，包装也别跟着变——否则下面对话列表每帧整列重建，上面的按身份缓存也命不中
+  const roundCache = useRef(new Map<string, { user: Turn; ai?: Turn; round: { n: number; user: Turn; ai?: Turn } }>());
   const rounds = useMemo(() => {
     const out: Array<{ n: number; user: Turn; ai?: Turn }> = [];
+    const cache = roundCache.current;
+    const seen = new Set<string>();
     for (let i = 0; i < turns.length; i++) {
-      if (turns[i].role === "user") out.push({ n: out.length + 1, user: turns[i], ai: turns[i + 1]?.role === "assistant" ? turns[i + 1] : undefined });
+      if (turns[i].role !== "user") continue;
+      const user = turns[i];
+      const ai = turns[i + 1]?.role === "assistant" ? turns[i + 1] : undefined;
+      seen.add(user.id);
+      const hit = cache.get(user.id);
+      if (hit && hit.user === user && hit.ai === ai && hit.round.n === out.length + 1) out.push(hit.round);
+      else {
+        const round = { n: out.length + 1, user, ai };
+        cache.set(user.id, { user, ai, round });
+        out.push(round);
+      }
     }
+    for (const k of cache.keys()) if (!seen.has(k)) cache.delete(k);
     return out;
   }, [turns]);
-  // 提测交卷自动 @ 测试（宿主触发，不靠模型自觉）：ship 步完成、回复带 MR 链接、任务绑了群时，后端按工作项角色找测试负责人往群里发卡片；按回合防重（成功落任务字段，失败本会话内不连环重试）
+  // 提测交卷自动 @ 测试（宿主触发，不靠模型自觉）：ship 步完成、回复带 MR 链接、任务绑了群时，后端按工作项角色找测试负责人往群里发卡片；按回合防重（成功落任务字段，失败本会话内不连环重试）。只认点「提测」推进的那一轮（step 且非 revise）：在提测节点追问改代码产生的新 MR 不触发，用户没说发就不替他发给测试
   const testerFiring = useRef<string | null>(null);
   useEffect(() => {
     const last = [...rounds].reverse().find(r => r.user.step?.id === "ship" && !r.user.revise && r.ai?.status === "done" && r.ai.text);
@@ -740,6 +775,15 @@ export function TaskPage({
       ...(o?.resume || !!contOnly ? { resume: true } : {}),
     };
     const { extra: runExtra, readOnly: readOnlyStep, ...sendOpts } = opts as typeof opts & { readOnly?: boolean };
+    // 对话框里直接打「提测 / 联调」（纯文字明确指令、当前空闲、还没绑步骤）：走推进那条路——composeStep 模板 + 应用内提交确认 + 合流/MR 规范。不走的话自由对话里 Agent 临场拼提交和 MR，不符合规范会直接失败（群消息早有这条绑步骤的路，对话框这条漏了）；带图/带粘贴文本、问句讨论不劫持，仍走普通对话
+    const intentStep = !running && !step && !slashAction && override === undefined && !imgs.length && !pst.length ? chatStepIntent(userText) : undefined;
+    if (intentStep && task.repos.length) {
+      const def = [...steps.builtins, ...steps.custom].find(a => a.id === intentStep);
+      if (def) {
+        void advance(composeStep(def, text, stepVars), { fresh: false, stepId: def.id, instruction: text });
+        return;
+      }
+    }
     // AI 还在运行：先排队，这一轮结束后自动发
     // 一律带上这个任务自己的对话 id：不依赖「当前打开的是哪个对话」，切换任务时不会发到别人的对话里
     if (running && liveAsk && liveAsk.questions.length === 1 && !imgs.length && !pst.length) {
@@ -772,10 +816,17 @@ export function TaskPage({
     };
     // 本需求关联的 bug 清单和准备工作并行先发出去（后端 5 分钟缓存；冷查要等飞书接口，下面等它时带超时）
     const bugP = task.source === "feishu" && task.projectKey ? api.taskBugs({ projectKey: task.projectKey, title: task.title }).catch(() => null) : Promise.resolve(null);
+    // 准备超时兜底（60 秒）：校分支 / 建工作区都是 git 调用，慢起来没有上限——超时就用已有的工作区先开跑并注明跳过了校对，别让这条永远停在「准备中」
+    const prepFallback = (): { note: string; ws?: string; wt?: Record<string, { path: string; branch?: string }> } => {
+      const wt: Record<string, { path: string; branch?: string }> = {};
+      for (const [k, v] of Object.entries(task.worktrees ?? {})) if (v.path) wt[k] = { path: v.path, ...(v.branch ? { branch: v.branch } : {}) };
+      const first = Object.values(wt)[0]?.path ?? task.repos.map(n => repos.find(r => r.name === n)?.path).find((x): x is string => !!x);
+      return { note: "发送前准备超时（60 秒）：跳过分支校对先开跑；隔离工作区若还没建好，这轮用原仓目录", ...(first ? { ws: first } : {}), ...(Object.keys(wt).length ? { wt } : {}) };
+    };
     // 先（可能懒建工作区、校回任务分支 / 原仓取当前分支），再拼 preamble（隔记工作区的路径/分支要在里面）再发
     void (async () => {
       try {
-      const prep = await prepareWorkspace(!readOnlyStep);
+      const prep = (await timeoutNull(prepareWorkspace(!readOnlyStep), 60_000)) ?? prepFallback();
       // 分支配置（设置里登记的基线/测试/集成）贴到仓库行上：提测合并时不用再猜分支名
       const cfgRepos = (parseCfg(state.configText)?.repos ?? {}) as Record<string, { branches?: { base?: string; test?: string; integration?: string } }>;
       const preReposBase = prep.wt
@@ -885,7 +936,12 @@ export function TaskPage({
     // 只读步骤（分析 / 方案 / CR / 上线检查）直接用原仓读，不提前铺隔离工作区；要动代码的步骤（开发 / 联调 / 提测）才懒建 worktree + 任务分支
     let stepDirs: Record<string, string> = { ...dirs };
     if (!inRepo && o.stepId && !READ_ONLY_STEPS.has(o.stepId) && task.repos.length) {
-      const wt = await ensureWorktrees();
+      // 建工作区整体兜底 60 秒：超时先用已有的工作区目录往下走（这一步真正的准备在 send() 里还会再校对一遍），别卡在点完「推进」没下文
+      let wt = await timeoutNull(ensureWorktrees(), 60_000);
+      if (!wt) {
+        wt = {};
+        for (const [k, v] of Object.entries(task.worktrees ?? {})) if (v.path) wt[k] = { path: v.path, ...(v.branch ? { branch: v.branch } : {}) };
+      }
       stepDirs = Object.fromEntries(Object.entries(wt).map(([k, v]) => [k, v.path]));
     }
     // 联调 / 提测：工作区还有未提交改动 → 先在应用里弹框确认提交（列出文件 + 提交说明，可改），
@@ -1007,7 +1063,7 @@ export function TaskPage({
   useStickBottom(flow, { follow: [last?.events.length, last?.status, chat.asks.length, approvals.list.length], force: `${task.id}|${turns.length}` });
   const atBottom = useAtBottom(flow, [last?.events.length, last?.status, turns.length]);
 
-  const view = useMemo(() => (cur?.ai ? buildRunView(cur.ai.events, cur.ai.times?.length === cur.ai.events.length ? cur.ai.times : undefined) : null), [cur?.ai?.events, cur?.ai?.times]);
+  const view = useMemo(() => (cur?.ai ? cachedRunView(cur.ai.events, cur.ai.times?.length === cur.ai.events.length ? cur.ai.times : undefined) : null), [cur?.ai?.events, cur?.ai?.times]);
   // 追问 / 重跑还在跑或失败时，左边继续显示上一次成功的产物，避免整栏空白
   const shown = useMemo(() => productDisplayRound(cur, rounds), [cur, rounds]);
   const updating = !!(cur && shown && cur !== shown && cur.ai?.status === "running");
@@ -1051,7 +1107,7 @@ export function TaskPage({
   const roundsView = useMemo(
     () =>
       visibleRounds.map(r => {
-        const v = r.ai ? buildRunView(r.ai.events, r.ai.times?.length === r.ai.events.length ? r.ai.times : undefined) : null;
+        const v = r.ai ? cachedRunView(r.ai.events, r.ai.times?.length === r.ai.events.length ? r.ai.times : undefined) : null;
         const st = r.ai?.status;
         const grp = parseGroupTag(r.user.text); // 飞书群里 @ 机器人问的：标出是谁问的
         const autoTurn = !!r.user.auto || isAutoTurnText(r.user.text); // 系统自动补答：不挂用户名（旧版存下来的按原句认）
@@ -1098,10 +1154,10 @@ export function TaskPage({
                     </div>
                   )}
                   {/* 联调/提测的关键结果（MR 链接、部署环境）每次都在对话里露出来，不随产物全文收进左侧 */}
-                  {r.user.step && st === "done" && stepKeyInfo(r.user.step, r.ai.text ?? "", JSON.stringify(r.ai.events ?? [])).length > 0 && (
+                  {r.user.step && st === "done" && stepKeyLines(r.ai, r.user.step).length > 0 && (
                     <div className="step-key-info" data-testid="flow-step-key-info">
                       <b>{r.user.step.name}结果</b>
-                      {stepKeyInfo(r.user.step, r.ai.text ?? "", JSON.stringify(r.ai.events ?? [])).map((line, i) => (
+                      {stepKeyLines(r.ai, r.user.step).map((line, i) => (
                         <Markdown key={i} text={tidyReply(line)} />
                       ))}
                     </div>
@@ -1528,7 +1584,7 @@ export function TaskPage({
                 ))}
               </div>
             )}
-            <QueuedList items={chat.queued} onCancel={chat.dequeue} onEdit={chat.editQueued} />
+            <QueuedList items={chat.queued} onCancel={chat.dequeue} onEdit={chat.editQueued} onSendNow={chat.sendQueuedNow} paused={chat.queuePaused} />
             <div className="composer" data-testid="task-composer">
               <div className="composer-grip" data-testid="task-input-grip" title="拖动调整输入框高度" onMouseDown={startInputResize} />
               <ImageStrip images={pics.images} error={pics.error} onRemove={pics.remove} />

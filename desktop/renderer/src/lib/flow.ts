@@ -153,7 +153,12 @@ function buildFlowUncached(events: HarnessEvent[], times: number[] | undefined, 
             const tool = findRunning(ok[1]);
             if (tool) Object.assign(tool, { status: "ok", ms: Math.max(0, t - tool.at), output: ok[2] });
             else cur(t).items.push({ kind: "tool", at: t, name: ok[1], arg: "", status: "ok", output: ok[2] });
-          } else if (start) cur(t).items.push({ kind: "tool", at: t, name: start[1], arg: start[2], status: "running" });
+          } else if (start) {
+            // 旧存档可能已把「🔧 发起」和「✓ 完成」拼成一行（瘦身合并过的）：尾部带同名 ✓ 结果就直接按完成收，问答记录才画得出来
+            const m = /\s*✓\s*(\S+)\s*→\s*([\s\S]*)$/.exec(start[2]);
+            if (m && m[1] === start[1]) cur(t).items.push({ kind: "tool", at: t, name: start[1], arg: start[2].slice(0, m.index), status: "ok", output: m[2] });
+            else cur(t).items.push({ kind: "tool", at: t, name: start[1], arg: start[2], status: "running" });
+          }
         } else if (kind === "error") {
           const f = TOOL_FAIL.exec(e.line);
           const tool = f && findRunning(f[1]);

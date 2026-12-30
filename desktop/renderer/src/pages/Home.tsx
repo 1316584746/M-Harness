@@ -33,12 +33,14 @@ function fallbackBg(date: string): string {
   return `linear-gradient(135deg, hsl(${h} 55% 38%), hsl(${(h + 50) % 360} 60% 28%))`;
 }
 
-function useNow(): Date {
+function useNow(active = true): Date {
   const [now, setNow] = useState(() => new Date());
   useEffect(() => {
+    if (!active) return; // 页面隐藏（常驻挂载）时停表，回到首页立刻刷新一次
+    setNow(new Date());
     const t = setInterval(() => setNow(new Date()), 30_000);
     return () => clearInterval(t);
-  }, []);
+  }, [active]);
   return now;
 }
 
@@ -316,7 +318,7 @@ function TodayTodos({ active, onOpenPlugin }: { active: boolean; onOpenPlugin?: 
 // ───────────── 首页 ─────────────
 
 export function Home({ active = true, onOpenPlugin }: { active?: boolean; onOpenPlugin?: (id: string) => void }) {
-  const now = useNow();
+  const now = useNow(active);
   const [daily, setDaily] = useState<DailyDTO | null>(null);
   const loadDaily = useCallback(() => void api.homeDaily().then(setDaily), []);
   useEffect(loadDaily, [loadDaily]);

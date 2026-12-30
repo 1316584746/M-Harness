@@ -6,6 +6,7 @@ import { tidyReply } from "../lib/flatMarkdown";
 import { AskedCard } from "./AskCard";
 import { Icon } from "./Icon";
 import { Markdown } from "./Markdown";
+import { STALL_MS } from "./RunLive";
 
 const hhmm = (t: number) => (t ? new Date(t).toLocaleTimeString("zh-CN", { hour: "2-digit", minute: "2-digit", hour12: false }) : "");
 
@@ -188,6 +189,8 @@ export const ProcessSteps = memo(function ProcessSteps({ events, times, startedA
 export function FlowLive({ events, times, startedAt }: { events: HarnessEvent[]; times?: number[]; startedAt?: number }) {
   const now = useNow(true);
   const { text, since, detail } = liveStatus(events, times, startedAt);
+  // 长时间没有任何新输出：转圈不说明会不会结束、什么时候结束——明说一声（和 RunLive 的停滞提醒同一阈值），别让用户对着「准备中…」干等到天荒地老
+  const stallText = since && now - since > STALL_MS ? `已 ${sec(now - since)} 没有新输出（长命令执行时正常，一直没动静就点右下角「停止」停下重发）` : undefined;
   return (
     <>
       <span className="spinner" />
@@ -198,6 +201,7 @@ export function FlowLive({ events, times, startedAt }: { events: HarnessEvent[];
         </b>
         {detail && <span className="flow-ai-detail mono">{detail}</span>}
       </span>
+      {stallText && <span className="flow-ai-stall">{stallText}</span>}
     </>
   );
 }

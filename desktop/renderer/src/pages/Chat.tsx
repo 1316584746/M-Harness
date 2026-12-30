@@ -40,7 +40,7 @@ const SUGGESTIONS = [
   { icon: "spark", text: "用三句话解释什么是 Agent Harness" },
 ] as const;
 
-export function Chat({ state, store, onChanged, prefill }: { state: AppState; store: ChatStore; onChanged: () => void; prefill?: { text: string; n: number } | null }) {
+export function Chat({ state, store, onChanged, prefill }: { state: AppState; store: ChatStore; onChanged: () => void; prefill?: { text: string; n: number } | null; /** 当前是否可见（App 的 keepAlive 跳过隐藏期重渲染用，页内不用） */ active?: boolean }) {
   const { active, provider, workspace } = store;
   const [input, setInput] = useState("");
   // 打字卡顿探针：记录一次按键的「渲染+布局」与首帧耗时，慢了就记到数据目录 perf.log
@@ -276,7 +276,7 @@ export function Chat({ state, store, onChanged, prefill }: { state: AppState; st
       <div className="composer-wrap">
         <div className="composer-inner">
           {info?.problem && <div className="inline-warn">{info.problem}</div>}
-          <QueuedList items={store.queued} onCancel={store.dequeue} onEdit={store.editQueued} />
+          <QueuedList items={store.queued} onCancel={store.dequeue} onEdit={store.editQueued} onSendNow={store.sendQueuedNow} paused={store.queuePaused} />
           <div className="composer" data-testid="composer" onDragOver={e => e.preventDefault()} onDrop={onDrop}>
             {slash.menu}
             <div className="composer-grip" title="拖动调整输入框高度" onMouseDown={startResize} />

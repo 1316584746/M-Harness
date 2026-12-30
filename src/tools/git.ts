@@ -204,6 +204,27 @@ function fmt(r: { code: number | null; out: string; err: string }): string {
   return `git 退出码 ${r.code}\n${(r.err || r.out).trim()}`;
 }
 
+/**
+ * 合流分支名解析：`<feature>__merge-<测试分支短名>`（原名，编号记 1）或带编号 `-2`/`-3`…
+ * 提测复用制靠它认同族分支（实测同仓开到 -6、几个 MR 并存，就是每次都新开编号没复用）。
+ */
+export function mergeBranchInfo(name: string): { base: string; num: number } | undefined {
+  const m = /^(.+__merge-.+?)(?:-(\d+))?$/.exec(name.trim());
+  if (!m) return undefined;
+  return { base: m[1], num: m[2] ? parseInt(m[2], 10) : 1 };
+}
+
+/** 远端分支名列表里有没有比 source 更早的同族合流分支（更早的该复用，别另开新编号） */
+export function olderMergeBranch(source: string, remoteNames: string[]): string | undefined {
+  const mine = mergeBranchInfo(source);
+  if (!mine) return undefined;
+  return remoteNames.find(n => {
+    if (n === source) return false;
+    const o = mergeBranchInfo(n);
+    return !!o && o.base === mine.base && o.num < mine.num;
+  });
+}
+
 /** authEnv：按远端地址给出认证用的环境变量（令牌来自设置里的托管平台账号） */
 export function gitTools(
   repos: Record<string, RepoConfig> = {},
@@ -294,10 +315,38 @@ export function gitTools(
         if (ro?.[1].readOnly) throw new Error(`仓库「${ro[0]}」被设为只读，不能为它创建合并请求`);
         for (const b of [source, target]) if (!validBranchName(b)) throw new Error(`分支名不合法：${b}`);
         if (source === target) throw new Error("来源分支和目标分支相同，没法建合并请求");
+        // 提测 MR 规范在工具层强制（不靠 Agent 自觉——实测标题写成合并提交原文、合流分支开到 -6、feature 直连测试分支，反复犯）：
+        // ① 标题不准用合并提交原文（merge … into …（提测）这种建出来必不符合规范）
+        if (/^(merge|revert)\s.+?\sinto\s/i.test(title.trim()) || /^merge branch\b/i.test(title.trim())) {
+          throw new Error(`合并请求标题不规范：「${title}」是合并提交原文，不能直接拿它当标题。请按规范定标题：先查该仓上一次提测 MR 的标题格式保持一致（同一 feature 再次提测加 v2、v3），查不到就用「【需求名】需求名：本次增量说明」的格式`);
+        }
+        // ② 目标是该仓登记的测试分支时，来源必须是合流分支（feature 直连测试分支绕过了合流分支复用制）
+        const testBranch = ro?.[1].branches?.test;
+        if (testBranch && target === testBranch && !source.includes("__merge-")) {
+          throw new Error(`提测不能用 feature 分支直连测试分支建合并请求（来源 ${source} → 目标 ${target}）：请先按合流分支复用制定位/创建合流分支（<feature>__merge-<测试分支短名>，已存在就复用它往后更新、不要新开编号分支），推齐后以合流分支为来源再建合并请求`);
+        }
         const origin = (await runGit(["remote", "get-url", "origin"], cwd, ctx.signal, 15)).out.trim() || ro?.[1].url || "";
         if (!origin) return JSON.stringify({ ok: false, error: "这个仓库没有 origin 远端" });
         if (!createMr) return JSON.stringify({ ok: false, error: "当前环境不能自动创建合并请求", manualUrl: manualMrUrl(detectPlatform(origin), (() => { const r = parseRemote(origin); return r ? `${r.proto}//${r.host}` : undefined; })(), parseRemote(origin)?.project, source, target) });
-        return JSON.stringify(await createMr(origin, { source, target, title, description }));
+        // ③ 合流分支复用核对：远端已有更早的同族合流分支时，拒绝用新编号分支另开一个（查不到远端列表就放行，网络/权限问题别把提测拦死，仍靠提示词兜底）
+        const mb = mergeBranchInfo(source);
+        if (mb) {
+          try {
+            const lr = await runGit(["ls-remote", "--heads", "origin", `${mb.base}*`], cwd, ctx.signal, 30, authEnv?.(origin));
+            const names = lr.out.split("\n").map(l => l.trim().split(/\s+/).pop() ?? "").filter(n => n.startsWith("refs/heads/")).map(n => n.slice("refs/heads/".length));
+            const older = olderMergeBranch(source, names);
+            if (older) throw new Error(`远端已存在更早的同族合流分支 ${older}，请复用它往后更新（先合最新测试分支、再合 feature，正常推送后用它建/更新合并请求），不要用 ${source} 另开一个`);
+          } catch (e: any) {
+            if (e instanceof Error && e.message.includes("请复用它")) throw e;
+          }
+        }
+        // ④ 描述缺「合并方式」段时自动补（提测目标才补）：手写合流提交缺 See merge request 尾巴，快进合入整条流水线会红
+        const isTestTarget = (!!testBranch && target === testBranch) || /(^|[^a-z])test([^a-z]|$)/i.test(target);
+        let desc = description;
+        if (isTestTarget && !(desc && desc.includes("合并提交") && desc.includes("快进"))) {
+          desc = `${desc ?? ""}${desc && !desc.endsWith("\n") ? "\n" : ""}\n\n## 合并方式\n请用「合并提交」方式合入，**不要快进（Fast-forward）合并**：合流分支顶端是本地手写的合流提交，若快进合入，它会原样进入目标分支历史且缺少 \`See merge request !编号\` 尾巴，下游按提交信息提取合并请求的脚本/审计关联会断（实测整条流水线红）。`;
+        }
+        return JSON.stringify(await createMr(origin, { source, target, title, description: desc }));
       },
     },
   ];
