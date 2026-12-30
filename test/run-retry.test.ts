@@ -46,6 +46,12 @@ describe("isRetryableRunError：只有连接 / 服务端临时问题值得重试
     expect(isRetryableRunError(undefined)).toBe(false);
     // 下层标了 fatal（如非 JSON 响应、参数错误）：里面的字眼再像网络问题也不重试
     expect(isRetryableRunError(Object.assign(new Error("fetch failed"), { fatal: true }))).toBe(false);
+    // 结构化标记优先于文案正则（借鉴 Flowship 错误分类）：明确标可重试才算，明确标不可重试直接否决；gRPC 16/7 是鉴权类确定性失败
+    expect(isRetryableRunError(Object.assign(new Error("内部细节"), { isRetryable: true }))).toBe(true);
+    expect(isRetryableRunError(Object.assign(new Error("fetch failed"), { isRetryable: false }))).toBe(false);
+    expect(isRetryableRunError(Object.assign(new Error("401 unauthorized"), { isRetryable: true }))).toBe(false);
+    expect(isRetryableRunError(Object.assign(new Error("network unreachable"), { code: 16 }))).toBe(false);
+    expect(isRetryableRunError(Object.assign(new Error("network unreachable"), { code: 7 }))).toBe(false);
   });
 });
 
@@ -202,6 +208,30 @@ async function runDelegate(backend: AgentBackend, caps?: Provider["caps"]) {
 }
 
 describe("loop（外部 Agent）：没产出时自动重试，产出后按能否续接决定", () => {
+  it("外部 Agent 返回空内容且没流出任何过程：判为失败，不当完成", async () => {
+    const backend: AgentBackend = {
+      id: "ext",
+      async run() {
+        return { text: "" };
+      },
+    };
+    const { result } = await runDelegate(backend);
+    expect(result.reason).toBe("error");
+    expect(result.error).toContain("没有返回任何内容");
+  });
+
+  it("外部 Agent 流出过工具行、收尾正文为空：仍算完成（工具过程已展示）", async () => {
+    const backend: AgentBackend = {
+      id: "ext",
+      async run(o: any) {
+        o.onProgress?.("🔧 read_file a.txt", "tool");
+        return { text: "" };
+      },
+    };
+    const { result } = await runDelegate(backend);
+    expect(result.reason).toBe("final");
+  });
+
   it("启动阶段就连接失败：自动重试后成功（第几次写进过程流）", async () => {
     let calls = 0;
     const backend: AgentBackend = {

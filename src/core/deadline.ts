@@ -36,7 +36,7 @@ export class PausableDeadline {
       this.timer = undefined;
       this.ctrl.abort(new DOMException("The operation timed out.", "TimeoutError"));
     }, Math.max(0, this.left));
-    this.timer.unref?.();
+    // 不用 unref：整轮时限是硬兜底，定时器在 dispose/resume 时统一清理，ref 不会拖住进程退出
   }
 
   private stop() {
@@ -53,7 +53,6 @@ export class PausableDeadline {
       this.pausedAt = Date.now();
       const budget = this.maxPauseMs - this.pausedTotal;
       this.capTimer = setTimeout(() => this.resumeAll(), Math.max(0, budget));
-      this.capTimer.unref?.();
     }
     let used = false;
     return () => {

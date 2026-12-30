@@ -19,6 +19,15 @@ describe("advance_next 工具", () => {
     expect(got).toEqual([{ action: "review", instruction: "重点看并发", userWords: "做完复核" }]);
   });
 
+  it("user_words / instruction 超长被拒绝：只留依据那句、写要点", () => {
+    const long = parseAdvanceArgs({ user_words: "词".repeat(301), action: "review" });
+    expect(typeof long).toBe("string");
+    expect(long as string).toContain("user_words 太长");
+    const long2 = parseAdvanceArgs({ user_words: "做完复核", action: "review", instruction: "细".repeat(4001) });
+    expect(typeof long2).toBe("string");
+    expect(long2 as string).toContain("instruction 太长");
+  });
+
   it("parseAdvanceArgs：非字符串字段当空处理", () => {
     expect(typeof parseAdvanceArgs({ user_words: 1, action: "x" })).toBe("string");
   });

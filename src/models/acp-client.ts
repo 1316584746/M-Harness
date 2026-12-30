@@ -23,6 +23,8 @@ export interface AcpClientOptions {
   env?: Record<string, string>;
   /** 单测注入：替换 spawn */
   spawnFn?: typeof spawn;
+  /** initialize / session/new 等短 RPC 的超时（毫秒）；不填默认 30 秒。session/prompt 是整轮请求、不设本地超时 */
+  handshakeTimeoutMs?: number;
 }
 
 export interface AcpSessionResult {
@@ -39,13 +41,17 @@ export class AcpClient {
   private child: ChildProcessWithoutNullStreams | null = null;
   private buf = "";
   private nextId = 1;
-  private pending = new Map<number | string, { resolve: (v: any) => void; reject: (e: Error) => void }>();
+  private pending = new Map<number | string, { resolve: (v: any) => void; reject: (e: Error) => void; timer?: NodeJS.Timeout }>();
   private onUpdate: AcpUpdateHandler | undefined;
   private closed = false;
   private stderrChunks: Buffer[] = [];
   private stderrBytes = 0;
 
   constructor(private readonly opts: AcpClientOptions) {}
+
+  private handshakeTimeoutMs(): number {
+    return this.opts.handshakeTimeoutMs ?? 30_000;
+  }
 
   /** 启动子进程并完成 initialize；未登录时会带上 authMethods 提示 */
   async start(signal?: AbortSignal): Promise<{ agentInfo?: any; authMethods?: any[]; agentCapabilities?: any }> {
@@ -101,7 +107,7 @@ export class AcpClient {
           // 不挂终端能力：工具由 CLI 自己跑；权限请求我们自动选 Allow
         },
         clientInfo: { name: "m-harness", title: "M-Harness", version: "0.2.64" },
-      });
+      }, this.handshakeTimeoutMs());
       return {
         agentInfo: init?.agentInfo,
         authMethods: init?.authMethods,
@@ -115,7 +121,7 @@ export class AcpClient {
   }
 
   async newSession(cwdAbs: string, mcpServers: unknown[] = []): Promise<AcpSessionResult> {
-    const r = await this.request("session/new", { cwd: cwdAbs, mcpServers });
+    const r = await this.request("session/new", { cwd: cwdAbs, mcpServers }, this.handshakeTimeoutMs());
     const sessionId = String(r?.sessionId ?? "");
     if (!sessionId) throw new Error("ACP session/new 未返回 sessionId");
     return { sessionId, configOptions: Array.isArray(r?.configOptions) ? r.configOptions : undefined };
@@ -126,13 +132,13 @@ export class AcpClient {
     const m = model.trim();
     if (!m) return;
     try {
-      await this.request("session/set_config_option", { sessionId, configId: "model", value: m });
+      await this.request("session/set_config_option", { sessionId, configId: "model", value: m }, this.handshakeTimeoutMs());
       return;
     } catch {
       /* 部分实现用别的方法名 */
     }
     try {
-      await this.request("session/set_config_option", { sessionId, id: "model", value: m });
+      await this.request("session/set_config_option", { sessionId, id: "model", value: m }, this.handshakeTimeoutMs());
     } catch {
       /* 模型透传失败不挡对话：CLI 用自己的默认模型 */
     }
@@ -154,6 +160,7 @@ export class AcpClient {
     };
     this.onUpdate = wrap;
     try {
+      // 整轮请求不设本地超时（可跑很久）：靠上层 signal（停滞看门狗 / 整轮时限 / 用户停止）触发 close → failAll 拒绝本请求
       const r = await this.request("session/prompt", {
         sessionId,
         prompt: [{ type: "text", text }],
@@ -219,6 +226,7 @@ export class AcpClient {
       const p = this.pending.get(msg.id);
       if (!p) return;
       this.pending.delete(msg.id);
+      if (p.timer) clearTimeout(p.timer);
       if (msg.error) p.reject(new Error(formatAcpError(msg.error)));
       else p.resolve(msg.result);
       return;
@@ -276,12 +284,26 @@ export class AcpClient {
     if (kind === "user_message_chunk") return;
   }
 
-  private request(method: string, params?: unknown): Promise<any> {
+  private request(method: string, params?: unknown, timeoutMs?: number): Promise<any> {
     if (this.closed || !this.child) return Promise.reject(new Error("ACP 未启动或已关闭"));
     const id = this.nextId++;
     return new Promise((resolve, reject) => {
-      this.pending.set(id, { resolve, reject });
-      this.write({ jsonrpc: "2.0", id, method, params });
+      // 短 RPC（握手 / 建会话 / 设模型）给本地超时：子进程活着却不应答时不等整轮时限（借鉴 Flowship 的逐 RPC 超时）；整轮 prompt 不传 timeoutMs
+      const timer =
+        timeoutMs && timeoutMs > 0
+          ? setTimeout(() => {
+              this.pending.delete(id);
+              reject(new Error(`connect timeout: ACP ${method}（${Math.round(timeoutMs / 1000)}s 无响应），子进程可能卡死或在等登录`));
+            }, timeoutMs)
+          : undefined;
+      this.pending.set(id, { resolve, reject, timer });
+      try {
+        this.write({ jsonrpc: "2.0", id, method, params });
+      } catch (e) {
+        if (timer) clearTimeout(timer);
+        this.pending.delete(id);
+        reject(e instanceof Error ? e : new Error(String(e)));
+      }
     });
   }
 
@@ -303,7 +325,10 @@ export class AcpClient {
   }
 
   private failAll(err: Error): void {
-    for (const [, p] of this.pending) p.reject(err);
+    for (const [, p] of this.pending) {
+      if (p.timer) clearTimeout(p.timer);
+      p.reject(err);
+    }
     this.pending.clear();
   }
 }

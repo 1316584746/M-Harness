@@ -71,20 +71,40 @@ export function pickModelSelection(item: ModelItem, o: { effort?: Effort; fast?:
 
 /** 模型目录每个 Key + 模型只取一次（取不到就用默认档，不能因此挡住对话） */
 const PICKS = new Map<string, Promise<ModelPick>>();
+/** 目录拿不到时冷却多久不重试（借鉴 Flowship 模型目录的失败冷却）：冷却期直接用默认档，别每轮都干等 8 秒 */
+export const PICK_FAIL_COOLDOWN_MS = 60_000;
+const PICK_COOLDOWN = new Map<string, number>();
 export async function resolvePick(mod: any, o: CursorSdkOptions, id: string): Promise<ModelPick> {
   // 没设思考强度时默认 medium：模型的默认档通常是 high，简单问题（在吗/好的/确认一下）也按高强度推理，体感就是「想很久」。设了 effort 的（含配置里写明的）尊重原值；模型没有思考强度参数时 pickModelSelection 自然忽略。
   const effo: CursorSdkOptions = o.effort ? o : { ...o, effort: "medium" };
   const key = `${o.apiKey.slice(-8)}|${id}|${effo.effort ?? ""}|${o.fast ?? ""}`;
   let p = PICKS.get(key);
+  if (!p && (PICK_COOLDOWN.get(key) ?? 0) > Date.now()) return { id };
   if (!p) {
     const load = (async () => {
       const list: ModelItem[] = await mod.Cursor.models.list({ apiKey: o.apiKey });
       const item = list.find(m => m.id === id);
       return item ? pickModelSelection(item, effo) : { id };
     })();
-    p = Promise.race([load, new Promise<ModelPick>(res => setTimeout(() => res({ id }), 8000).unref?.())]).catch(() => ({ id }));
+    // 8 秒拿不到目录就用默认档：定时器不用 unref（要可靠触发），竞速结束后统一清理
+    let pickTimer: ReturnType<typeof setTimeout> | undefined;
+    const pickTimeout = new Promise<ModelPick>(res => {
+      pickTimer = setTimeout(() => res({ id }), 8000);
+    });
+    p = Promise.race([load, pickTimeout])
+      .catch(() => ({ id }))
+      .finally(() => {
+        if (pickTimer) clearTimeout(pickTimer);
+      });
     PICKS.set(key, p);
-    void p.then(r => r.params || PICKS.delete(key)); // 没挑到（超时 / 网络错误）下次再试
+    void p.then(r => {
+      // 挑到有参数的选择才长期缓存；没挑到（超时 / 网络错误 / 目录里没有这个模型）先冷却 60 秒再试，别每轮干等 8 秒
+      if (r.params) PICK_COOLDOWN.delete(key);
+      else {
+        PICKS.delete(key);
+        PICK_COOLDOWN.set(key, Date.now() + PICK_FAIL_COOLDOWN_MS);
+      }
+    });
   }
   return p;
 }
@@ -219,8 +239,8 @@ const STALL_MS = 60_000;
 export function withTimeout<T>(p: Promise<T>, ms: number, label: string): Promise<T> {
   let timer: ReturnType<typeof setTimeout> | undefined;
   const t = new Promise<never>((_, rej) => {
+    // 不用 unref：连接类兜底必须在宿主里可靠触发（finally 里统一清理，ref 不会拖住退出）
     timer = setTimeout(() => rej(new Error(`connect timeout: ${label}（${Math.round(ms / 1000)}s 无响应）`)), ms);
-    timer.unref?.();
   });
   return Promise.race([p, t]).finally(() => {
     if (timer) clearTimeout(timer);
@@ -274,8 +294,10 @@ export function cursorSdk(o: CursorSdkOptions): AgentBackend {
       const pkg = "@cursor/sdk";
       let mod: any;
       try {
-        mod = await import(/* @vite-ignore */ pkg);
-      } catch {
+        // 导入也设限时：某些环境下首次加载（包文件被扫描/解压）可能迟迟不返回，之前这里没有任何兜底，会让整轮永远停在第一条状态之前
+        mod = await withTimeout(import(/* @vite-ignore */ pkg), CONNECT_TIMEOUT_MS, "加载 @cursor/sdk");
+      } catch (e: any) {
+        if (String(e?.message ?? e).includes("connect timeout")) throw new Error(`加载 @cursor/sdk 超时（${CONNECT_TIMEOUT_MS / 1000} 秒没加载完）：多半是本机文件扫描慢或刚更新完，稍等再试一次`);
         throw new Error("未安装 @cursor/sdk，请先执行 npm i @cursor/sdk（需要 Node >= 22.13）");
       }
       // settingSources: []：不加载本机 Cursor 里的用户 / 团队规则、技能、hooks（比如「多调度 subagents」「必须调用 xxx」这类账号级规则）。
@@ -324,8 +346,11 @@ export function cursorSdk(o: CursorSdkOptions): AgentBackend {
         try {
           agent = await withTimeout(mod.Agent.resume(known, agentOpts), CONNECT_TIMEOUT_MS, "续接 Cursor 会话");
           resumed = true;
-        } catch {
-          sessionDel(keyId!, file); // 旧会话找不到了（过期 / 被清理）：新开一个
+        } catch (e) {
+          // 续接失败分类处理（对齐 Flowship runner）：网络/超时类保留会话锚点、直接报「稍等再试」，下一轮还续这个会话，
+          // 别因为一次抖动就删掉好会话再被迫新开；确定性失败（过期/被清理/鉴权）才删锚点、下面新开一个
+          if (signal.aborted || isRetryableRunError(e)) throw friendlyConnError(e);
+          sessionDel(keyId!, file);
         }
       }
       if (!agent) {
@@ -410,7 +435,8 @@ export function cursorSdk(o: CursorSdkOptions): AgentBackend {
                 if (merged) onProgress?.(merged, kind);
               }
             }
-            return cur.wait();
+            // 流已结束但 wait() 本身不返回（SDK 假死）时给它封顶：超时按连接问题走已有自动重连，不无声干等到整轮时限
+            return await withTimeout(cur.wait(), CONNECT_TIMEOUT_MS * 4, "等待 Cursor 本轮结束");
           };
           // 自动重连（借鉴 Flowship）：连接 / 服务端临时问题导致这一轮中断时，resume 同一个 Agent，
           // 告诉它「刚才断了、接着干」，而不是把错误直接甩给用户；最多 RECONNECT_DELAYS.length 次，每次等久一点
@@ -503,8 +529,12 @@ const STATUS_TEXT: Record<string, string> = {
 };
 
 /** 把 Cursor SDK 流里的一条消息翻译成界面能展示的过程行（思考 / 回复 / 工具 / 状态 / 错误） */
+let describeFailures = 0;
+
 export function describeMessage(m: any, seen?: Set<string>): Array<[string, "thinking" | "text" | "tool" | "status" | "error"]> {
   const out: Array<[string, "thinking" | "text" | "tool" | "status" | "error"]> = [];
+  // SDK 偶尔发形状怪异的消息（版本漂移）：跳过这一条事件即可，不让一整轮因为一条过程行翻译失败而死掉；前几条留痕方便定位
+  try {
   switch (m?.type) {
     case "thinking":
       // 流式增量里换行、空格这种纯空白的片段不能丢：段落、列表的换行就靠它们，丢了整段回复会糊成一团
@@ -545,6 +575,9 @@ export function describeMessage(m: any, seen?: Set<string>): Array<[string, "thi
       if (m.status === "running") out.push(["Cursor 正在压缩对话上下文…", "status"]);
       else if (m.status === "error") out.push(["Cursor 压缩上下文失败（对话保持原样）", "error"]);
       break;
+  }
+  } catch (e) {
+    if (++describeFailures <= 3) console.error(`[cursor-sdk] 事件翻译失败、已跳过一条流事件：${e instanceof Error ? e.message : String(e)}`);
   }
   return out;
 }

@@ -36,6 +36,9 @@ export function parseAdvanceArgs(args: Record<string, unknown> | undefined): Adv
   const instruction = typeof args?.["instruction"] === "string" ? args["instruction"].trim() : "";
   if (!userWords) return "缺少 user_words：必须逐字引用用户授权推进的那句话。用户没说过就不要调用本工具。";
   if (!action) return "缺少 action：说明要进入哪一步。";
+  // 长度上限（借鉴 Flowship 推进工具校验）：原话只留依据的那一句、指令写要点；整段对话粘进来既核对失效又白烧 token
+  if (userWords.length > 300) return "user_words 太长：只写授权这次推进的那一句原话，不要整段粘贴。";
+  if (instruction.length > 4000) return "instruction 太长：写要点即可，细节让下一步自己读产物，不要整段粘贴。";
   return { action, instruction, userWords };
 }
 

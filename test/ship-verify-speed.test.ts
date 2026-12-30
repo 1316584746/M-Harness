@@ -39,6 +39,13 @@ describe("提测校验不提速的老坑：180s 上限 + 反复重试 + 干等",
     expect(s).toContain("原因写进产物和对话回复里");
   });
 
+  it("群通知发送结果不明（超时/断连）先查群再重发，明确报错不空重试", () => {
+    const s = prompt("action-ship.md");
+    expect(s).toContain("结果不明");
+    expect(s).toContain("先去群里看一眼确认没发出去");
+    expect(s).toContain("明确报错");
+  });
+
   it("联调（dev）不跑编译 / 单测（只沿用进行开发的结果），不会像提测那样卡在编译上", () => {
     const s = prompt("action-dev.md");
     expect(s).toContain("联调不跑编译 / 单测（沿用「进行开发」那一步的结果");

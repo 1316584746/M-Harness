@@ -12,8 +12,14 @@ export interface TraceLine {
 export function createJsonlTrace(dir: string, runId: string): { emit: Emit; file: string } {
   fs.mkdirSync(dir, { recursive: true });
   const file = path.join(dir, `${runId}.jsonl`);
+  let writeErrors = 0;
   const emit: Emit = event => {
-    fs.appendFileSync(file, JSON.stringify({ ts: Date.now(), runId, event } satisfies TraceLine) + "\n");
+    try {
+      fs.appendFileSync(file, JSON.stringify({ ts: Date.now(), runId, event } satisfies TraceLine) + "\n");
+    } catch (e) {
+      // 记录写失败不能影响运行（fanout 也会兜住），但绝不能再静默：留痕可见，方便定位是目录/权限问题
+      if (++writeErrors <= 3) console.error(`[trace] 写入运行记录失败（${file}）：${e instanceof Error ? e.message : String(e)}`);
+    }
   };
   return { emit, file };
 }

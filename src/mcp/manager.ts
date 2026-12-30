@@ -99,7 +99,8 @@ export class McpManager {
   async ensure(maxWaitMs = 20_000): Promise<void> {
     const pending = [...this.entries.entries()].filter(([, e]) => e.state === "idle" || e.state === "connecting").map(([n, e]) => e.connecting ?? this.start(n, e));
     if (!pending.length) return;
-    await Promise.race([Promise.allSettled(pending), new Promise(r => setTimeout(r, maxWaitMs))]);
+    let timer: NodeJS.Timeout | undefined;
+    await Promise.race([Promise.allSettled(pending), new Promise(r => { timer = setTimeout(r, maxWaitMs); })]).finally(() => { if (timer) clearTimeout(timer); });
   }
 
   async reconnect(name: string): Promise<void> {
@@ -133,13 +134,26 @@ export class McpManager {
   /** 已连接服务里已启用的工具，包装成 harness 的 Tool（名字为 mcp__服务__工具） */
   tools(): Tool[] {
     const out: Tool[] = [];
+    const used = new Set<string>();
     for (const [server, e] of this.entries) {
       if (e.state !== "ready" || !e.client) continue;
       for (const t of e.tools) {
         if (e.cfg.disabledTools.includes(t.name)) continue;
         const client = e.client;
+        // 同名后到者改名（借鉴 Flowship 的桥接去重）：工具原名经清洗 / 截断（64 字）后可能跟已有工具撞名，静默覆盖会让模型调错工具
+        const base = `mcp__${safe(server)}__${safe(t.name)}`.slice(0, 64);
+        let name = base;
+        if (used.has(name)) {
+          let n = 2;
+          while (used.has(name)) {
+            const suffix = `_${n++}`;
+            name = base.slice(0, 64 - suffix.length) + suffix;
+          }
+          console.warn(`[mcp] 工具名冲突：服务 ${server} 的工具 ${t.name} 与已有工具同名（${base}），已改名为 ${name}`);
+        }
+        used.add(name);
         out.push({
-          name: `mcp__${safe(server)}__${safe(t.name)}`.slice(0, 64),
+          name,
           description: `[MCP · ${server}] ${t.description}`.trim(),
           risk: this.riskOf(e, t),
           schema: z.preprocess(v => v ?? {}, z.record(z.string(), z.unknown())),

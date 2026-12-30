@@ -221,7 +221,7 @@ export class Backend {
       const j = JSON.parse(fs.readFileSync(this.configFile, "utf8").replace(/^\uFEFF/, ""));
       if (j?.limits && typeof j.limits === "object" && j.limits.maxSteps === 20) {
         j.limits.maxSteps = 0;
-        fs.writeFileSync(this.configFile, JSON.stringify(j, null, 2) + "\n", "utf8");
+        writeFileAtomic(this.configFile, JSON.stringify(j, null, 2) + "\n", { encoding: "utf8" });
       }
       fs.writeFileSync(marker, "1", "utf8");
     } catch {
@@ -240,7 +240,7 @@ export class Backend {
       const j = JSON.parse(fs.readFileSync(this.configFile, "utf8").replace(/^\uFEFF/, ""));
       if (j?.limits && typeof j.limits === "object" && j.limits.contextTokens === 24000) {
         j.limits.contextTokens = 48000;
-        fs.writeFileSync(this.configFile, JSON.stringify(j, null, 2) + "\n", "utf8");
+        writeFileAtomic(this.configFile, JSON.stringify(j, null, 2) + "\n", { encoding: "utf8" });
       }
       fs.writeFileSync(marker, "1", "utf8");
     } catch {
@@ -259,7 +259,7 @@ export class Backend {
       const j = JSON.parse(fs.readFileSync(this.configFile, "utf8").replace(/^\uFEFF/, ""));
       if (j?.limits && typeof j.limits === "object" && j.limits.timeoutSec === 300) {
         j.limits.timeoutSec = 1800;
-        fs.writeFileSync(this.configFile, JSON.stringify(j, null, 2) + "\n", "utf8");
+        writeFileAtomic(this.configFile, JSON.stringify(j, null, 2) + "\n", { encoding: "utf8" });
       }
       fs.writeFileSync(marker, "1", "utf8");
     } catch {
@@ -286,7 +286,7 @@ export class Backend {
           j.limits.agentTimeoutSec = 3600;
           changed = true;
         }
-        if (changed) fs.writeFileSync(this.configFile, JSON.stringify(j, null, 2) + "\n", "utf8");
+        if (changed) writeFileAtomic(this.configFile, JSON.stringify(j, null, 2) + "\n", { encoding: "utf8" });
       }
       fs.writeFileSync(marker, "1", "utf8");
     } catch {
@@ -314,7 +314,7 @@ export class Backend {
           changed = true;
         }
       }
-      if (changed) fs.writeFileSync(this.configFile, JSON.stringify(j, null, 2) + "\n", "utf8");
+      if (changed) writeFileAtomic(this.configFile, JSON.stringify(j, null, 2) + "\n", { encoding: "utf8" });
       fs.writeFileSync(marker, "1", "utf8");
     } catch {
       // 配置文件本身有问题时交给 reload() 去报；下次启动再试
@@ -325,7 +325,7 @@ export class Backend {
   private dropMockFromFile(): void {
     try {
       const j = JSON.parse(fs.readFileSync(this.configFile, "utf8").replace(/^\uFEFF/, ""));
-      if (dropRemovedProviders(j)) fs.writeFileSync(this.configFile, JSON.stringify(j, null, 2) + "\n", "utf8");
+      if (dropRemovedProviders(j)) writeFileAtomic(this.configFile, JSON.stringify(j, null, 2) + "\n", { encoding: "utf8" });
     } catch {
       // 配置文件本身有问题时交给 reload() 去报
     }

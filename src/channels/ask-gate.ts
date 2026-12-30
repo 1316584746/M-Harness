@@ -138,7 +138,6 @@ export class AskGate {
         p.finish(null, "⏱ 超时未回答，按跳过处理");
         if (!hadCard) void io.send("⏱ 10 分钟没收到回答，我按自己的判断继续。").catch(() => {});
       }, this.timeoutMs);
-      timer.unref?.();
       this.pending.set(conv, p);
 
       const text = () =>

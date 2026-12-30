@@ -178,8 +178,8 @@ export async function awaitPrepareBudget(p: Promise<unknown>, signal: AbortSigna
   let timer: ReturnType<typeof setTimeout> | undefined;
   let onAbort: (() => void) | undefined;
   const cut = new Promise<"cut">(res => {
+    // 不用 unref：桌面端主进程有窗口常驻、ref 定时器不会拖住退出（且 finally 里统一清理）；实测个别宿主下 unref 的一次性定时器可能不触发，兜底就失效了
     timer = setTimeout(() => res("cut"), ms);
-    timer.unref?.();
     onAbort = () => res("cut");
     if (signal?.aborted) res("cut");
     else signal?.addEventListener("abort", onAbort, { once: true });
@@ -229,8 +229,10 @@ export class Runtime {
   async prepare(signal?: AbortSignal): Promise<boolean> {
     return awaitPrepareBudget(
       (async () => {
-        await this.mcp.ensure();
-        await this.extra?.prepare().catch(() => {});
+        // MCP 连接与插件准备互不依赖，并行做省掉冷启动时串行叠加的等待（各自已有超时，预算仍是总兜底）
+        const jobs: Promise<unknown>[] = [this.mcp.ensure()];
+        if (this.extra) jobs.push(this.extra.prepare().catch(() => {}));
+        await Promise.all(jobs);
       })(),
       signal,
       PREPARE_BUDGET_MS,

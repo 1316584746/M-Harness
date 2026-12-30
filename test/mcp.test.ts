@@ -65,4 +65,31 @@ describe("McpManager", () => {
     await rt.dispose();
     expect(rt.mcp.status()).toHaveLength(0);
   }, 60_000);
+
+  it("工具名撞名时后者改名，不静默覆盖", async () => {
+    mgr = new McpManager();
+    const called: string[] = [];
+    const fakeClient = {
+      callTool: async (req: { name: string }) => {
+        called.push(req.name);
+        return { content: [{ type: "text", text: "ok" }] };
+      },
+    };
+    (mgr as any).entries.set("echo", {
+      cfg: { enabled: true, disabledTools: [] },
+      key: "k",
+      state: "ready",
+      client: fakeClient,
+      tools: [
+        { name: "a.b", description: "", inputSchema: { type: "object" }, readOnly: true },
+        { name: "a_b", description: "", inputSchema: { type: "object" }, readOnly: true },
+      ],
+      stderr: Buffer.alloc(0),
+    });
+    const tools = mgr.tools();
+    expect(tools.map(t => t.name)).toEqual(["mcp__echo__a_b", "mcp__echo__a_b_2"]);
+    const ctx = { signal: new AbortController().signal, root: "." };
+    expect(await tools[1].run({}, ctx)).toBe("ok");
+    expect(called).toEqual(["a_b"]);
+  });
 });

@@ -77,17 +77,45 @@ export function runGit(
       }
     });
     child.stderr.on("data", (b: Buffer) => err.length < 200 && err.push(b));
-    const timer = setTimeout(() => child.kill(), timeoutSec * 1000);
-    const onAbort = () => child.kill();
+    // 超时/中止后必须能兑现结果：只杀 git 本体时，它拉起的子进程（ssh / 凭据助手）可能还攥着输出管道，
+    // close 事件迟迟不来、承诺永远悬着，界面侧就一直转圈。办法：杀整棵进程树（Windows 上 taskkill /T）；
+    // 再给 2 秒宽限，close 还不来就强制按超时结算（已到的输出保留，错误里写明超时）。
+    let settled = false;
+    let grace: ReturnType<typeof setTimeout> | undefined;
+    const done = (v: { code: number | null; out: string; err: string }) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      if (grace) clearTimeout(grace);
+      signal?.removeEventListener("abort", onAbort);
+      resolve(v);
+    };
+    const killTree = () => {
+      try {
+        child.kill("SIGKILL");
+      } catch {
+        /* 已退出就无所谓 */
+      }
+      if (process.platform === "win32" && child.pid) {
+        try {
+          spawn("taskkill", ["/pid", String(child.pid), "/t", "/f"], { windowsHide: true, stdio: "ignore" }).unref();
+        } catch {
+          /* 杀本体已够，整树杀不到也不影响结算 */
+        }
+      }
+    };
+    const forceAfterKill = (note: string) => {
+      killTree();
+      if (!grace) grace = setTimeout(() => done({ code: null, out: decode(Buffer.concat(out)), err: `${decode(Buffer.concat(err)).trim()}${note}`.trim() }), 2000);
+    };
+    const timer = setTimeout(() => forceAfterKill(`\ngit 执行超时（${timeoutSec} 秒），已停止`), timeoutSec * 1000);
+    const onAbort = () => forceAfterKill("\n已停止");
     signal?.addEventListener("abort", onAbort, { once: true });
     child.on("error", e => {
-      clearTimeout(timer);
-      resolve({ code: -1, out: "", err: `无法启动 git：${e.message}（请确认已安装 Git 并在 PATH 里）` });
+      done({ code: -1, out: "", err: `无法启动 git：${e.message}（请确认已安装 Git 并在 PATH 里）` });
     });
     child.on("close", code => {
-      clearTimeout(timer);
-      signal?.removeEventListener("abort", onAbort);
-      resolve({ code, out: decode(Buffer.concat(out)), err: decode(Buffer.concat(err)) });
+      done({ code, out: decode(Buffer.concat(out)), err: decode(Buffer.concat(err)) });
     });
   });
 }

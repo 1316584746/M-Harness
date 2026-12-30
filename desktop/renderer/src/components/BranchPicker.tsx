@@ -3,6 +3,9 @@ import type { BranchInfoDTO } from "../../../shared/api";
 import { api } from "../api";
 import { Icon } from "./Icon";
 
+/** 界面侧超时兜底：后台调用迟迟不回（主进程/网络卡住）时不要让按钮永远转圈——到时按失败处理并告诉用户 */
+const timeoutNull = <T,>(p: Promise<T>, ms: number): Promise<T | null> => Promise.race([p, new Promise<null>(r => setTimeout(() => r(null), ms))]);
+
 /**
  * 聊天输入框里的分支选择：工作区是 Git 仓库时显示当前分支，点开可以切到别的分支（git switch）。
  * 不是仓库就不显示；切换失败（比如未提交的改动和目标分支冲突）把 git 的原因原样显示出来，不会强切。
@@ -18,7 +21,7 @@ export function BranchPicker({ dir, disabled, refreshKey, compact, down, initial
   const box = useRef<HTMLDivElement>(null);
 
   const load = useCallback(async () => {
-    const r = await api.branchInfo(dir).catch(() => null);
+    const r = await timeoutNull(api.branchInfo(dir).catch(() => null), 20_000);
     setInfo(r);
   }, [dir]);
 
@@ -53,7 +56,7 @@ export function BranchPicker({ dir, disabled, refreshKey, compact, down, initial
     if (b === info.current) return setOpen(false);
     setBusy(true);
     setErr("");
-    const r = await api.switchBranch(dir, b);
+    const r = (await timeoutNull(api.switchBranch(dir, b).catch((e: any) => ({ ok: false, error: String(e?.message ?? e) }) as { ok: boolean; error?: string }), 90_000)) ?? { ok: false, error: "切换超时：后台长时间没响应（可能 git 卡住），请稍后重试；反复出现请重启应用" };
     setBusy(false);
     if (!r.ok) {
       const e = r.error ?? "切换失败";
@@ -68,7 +71,7 @@ export function BranchPicker({ dir, disabled, refreshKey, compact, down, initial
   const fetchLatest = async () => {
     setFetching(true);
     setErr("");
-    const r = await api.fetchRepo(dir).catch((e: any) => ({ ok: false, error: String(e?.message ?? e) }));
+    const r = (await timeoutNull(api.fetchRepo(dir).catch((e: any) => ({ ok: false, error: String(e?.message ?? e) })), 150_000)) ?? { ok: false, error: "拉取超时：后台长时间没响应，请稍后重试" };
     setFetching(false);
     if (!r.ok) return setErr(`拉取最新分支失败：${r.error ?? "未知原因"}`);
     await load();

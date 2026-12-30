@@ -51,10 +51,16 @@ const RETRYABLE =
  * 已中断、鉴权/登录、额度、模型或命令不存在、明确标了 fatal 的，都直接失败。
  */
 export function isRetryableRunError(err: unknown): boolean {
-  if ((err as { fatal?: unknown } | null)?.fatal === true) return false;
+  const o = err as { fatal?: unknown; isRetryable?: unknown; code?: unknown } | null;
+  if (o?.fatal === true) return false;
+  // 结构化标记优先于文案正则（借鉴 Flowship 的错误分类）：下层明确标了不可重试就别翻案；
+  // gRPC 16=UNAUTHENTICATED、7=PERMISSION_DENIED 是鉴权类确定性失败，文案再像网络问题也不重试
+  if (o?.isRetryable === false) return false;
+  if (o?.code === 16 || o?.code === 7) return false;
   const s = errorMessage(err);
   if (!s) return false;
   if (NON_RETRYABLE.test(s)) return false;
+  if (o?.isRetryable === true) return true;
   return RETRYABLE.test(s);
 }
 

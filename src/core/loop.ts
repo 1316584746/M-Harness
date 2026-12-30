@@ -109,7 +109,7 @@ export async function run(opts: RunOptions): Promise<RunResult> {
         stallCtrl.abort(err);
       }
     }, tick);
-    timer.unref?.();
+    // 不用 unref：停滞看门狗是防挂死的兜底，定时器在 finally 里统一清理
   }
   try {
     return opts.provider.kind === "model"
@@ -182,6 +182,7 @@ export async function runAgent(
   ];
   let steps = 0;
   let tokens = 0;
+  let ranAnyTool = false;
 
   const finish = (reason: RunResult["reason"], text = "", error?: string, retries?: number): RunResult => {
     emit({ type: "done", reason, text, error, ...(retries ? { retries } : {}) });
@@ -231,6 +232,7 @@ export async function runAgent(
     tokens += used;
     // 终局才把思考结论提升进 content；中途要调工具只拆 think 标签
     const toolCalls = reply.toolCalls;
+    if (toolCalls?.length) ranAnyTool = true;
     const terminal = !toolCalls?.length;
     reply = { ...reply, message: materializeAssistantMessage(reply.message, { promote: terminal }) };
     emit({ type: "model_reply", step, reply, ms: Date.now() - t0, tokens: used });
@@ -238,7 +240,12 @@ export async function runAgent(
     const assistant: Msg = { ...reply.message, role: "assistant", toolCalls };
     messages.push(assistant);
 
-    if (terminal) return finish("final", displayText(reply.message));
+    if (terminal) {
+      const text = displayText(reply.message);
+      // 空回复判错（借鉴 Flowship 的结算口径）：没调过任何工具、也没写出一句话就「完成」，多半是接口地址填错 / 网关吞了正文 / 模型拒答，报明确错误不要假成功
+      if (!text.trim() && !ranAnyTool) return finish("error", "", "模型返回了空回复（没有正文也没有工具调用），可能是接口地址填错或网关吞了回复，请检查配置后重试");
+      return finish("final", text);
+    }
 
     type Planned =
       | { id: string; kind: "immediate"; output: string }
@@ -494,6 +501,9 @@ export async function runDelegate(
   const retryNote = "（系统消息：刚才这次运行失败，系统正在自动重试。请从中断的地方继续——已经完成的不用重做、已经说过的不用重复，接着往下做完。）";
   // 这次运行是否已经产出实质过程（思考/正文/工具）：决定失败后能不能安全地自动重跑整单
   let sawWork = false;
+  // 工具行 / 正文行是否出现：判「空回复」用（只想了不算产出，与 Flowship 的 sawOutput 口径一致）
+  let sawToolProgress = false;
+  let sawTextProgress = false;
   const attemptOnce = async (attempt: number) => {
     // 中断要立刻生效：外部 Agent 在「准备中」（创建会话、提交任务）阶段往往不响应 signal，
     // 所以这里不能干等 backend.run 自己返回，而是让「中断」和「运行结束」赛跑（每次尝试各挂一回）。
@@ -523,12 +533,19 @@ export async function runDelegate(
         signal,
         onProgress: (line, kind) => {
           if (kind === "text" || kind === "thinking" || kind === "tool") sawWork = true;
+          if (kind === "tool") sawToolProgress = true;
+          if (kind === "text" && line.trim()) sawTextProgress = true;
           if (!signal.aborted) prog.push(line, kind);
         },
       });
       running.catch(() => {}); // 赛跑输了之后它再失败也不算未处理异常
       const r = await Promise.race([running, aborted$]);
       prog.flush();
+      // 空回复判错（借鉴 Flowship）：没调工具、界面上也没出现过正文就结束，多半是接口返回空回复 / 网关吞了正文，报明确错误不要当完成收尾。
+      // 报错文案不含可重试关键词，不会被 withRetry 再绕一轮（是否重试由 shouldRetry 按 sawWork/续接能力决定，这里事实性为空、再跑一遍多半还是空）
+      if (!String(r.text ?? "").trim() && !sawToolProgress && !sawTextProgress) {
+        throw new Error("外部 Agent 没有返回任何内容（接口可能返回了空回复或网关吞了正文），请稍后点「继续」重试或换个模型");
+      }
       return r;
     } finally {
       if (onAbort) signal.removeEventListener("abort", onAbort);

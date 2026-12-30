@@ -37,6 +37,17 @@ describe("agent loop", () => {
     expect(result).toMatchObject({ reason: "final", text: "你好", steps: 1 });
   });
 
+  it("模型空回复（无正文无工具调用）判为错误，不假装完成", async () => {
+    const { result } = await go([say("")]);
+    expect(result.reason).toBe("error");
+    expect(result.error).toContain("空回复");
+  });
+
+  it("调过工具之后收尾正文为空仍算完成（过程已展示，不误报）", async () => {
+    const { result } = await go([call("read_file", { path: "nope.txt" }), say("")], { root: tmp() });
+    expect(result.reason).toBe("final");
+  });
+
   it("危险命令被护栏拦截，并把拒绝原因回填给模型", async () => {
     const { result, events } = await go(
       [call("run_command", { command: "rm -rf /" }), say("已放弃")],

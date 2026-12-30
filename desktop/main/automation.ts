@@ -44,8 +44,18 @@ export class AutomationEngine {
     try {
       const arr = JSON.parse(fs.readFileSync(this.file, "utf8").replace(/^\uFEFF/, ""));
       this.items = Array.isArray(arr) ? arr.filter(x => x && typeof x.id === "string" && x.schedule) : [];
-    } catch {
+    } catch (e) {
       this.items = [];
+      // 文件存在却解析不了（损坏 / 写了一半）：先改名备份再当新的开始，别让随后的 save() 直接覆写、把恢复机会也抹掉（借鉴 Flowship 的定时存储损坏处理）；文件不存在（首次运行）则不用备份
+      try {
+        if (fs.existsSync(this.file)) {
+          const bak = `${this.file}.corrupt-${new Date(this.now()).toISOString().replace(/[:.]/g, "-")}`;
+          fs.renameSync(this.file, bak);
+          console.error(`[automation] 定时任务文件损坏，已备份到 ${bak} 后重新开始（${e instanceof Error ? e.message : String(e)}）`);
+        }
+      } catch {
+        /* 连备份都失败就算了，按新文件开始 */
+      }
     }
     const t = this.now();
     for (const a of this.items) {

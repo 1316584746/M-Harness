@@ -39,3 +39,12 @@ describe("describeMessage：工具调用要带上参数", () => {
     expect(describeMessage({ type: "tool_call", name: "shell", status: "error", result: "boom" }).map(x => x[1])).toEqual(["error"]);
   });
 });
+
+describe("describeMessage：怪异形状的事件跳过不抛错", () => {
+  it("字段类型不对的事件返回空、不炸掉整轮（SDK 版本漂移兜底）", () => {
+    expect(describeMessage({ type: "task", text: 123 })).toEqual([]);
+    expect(describeMessage({ type: "assistant", message: { content: 42 } })).toEqual([]);
+    expect(describeMessage(null)).toEqual([]);
+    expect(describeMessage({ type: "task", text: "你好" })).toEqual([["你好", "status"]]);
+  });
+});

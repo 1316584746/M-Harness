@@ -74,6 +74,20 @@ describe("自动化引擎", () => {
     expect(eng.saveItem({ ...base, name: "" }).ok).toBe(false);
   });
 
+  it("存盘文件损坏：先改名备份再重新开始，不直接覆写抹掉恢复机会", () => {
+    const clock = { t: L(2026, 11, 18, 8) };
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "auto-"));
+    dirs.push(dir);
+    const file = path.join(dir, "automations.json");
+    fs.writeFileSync(file, "{损坏的JSON", "utf8");
+    const eng = new AutomationEngine(file, async () => ({ status: "done", text: "" }), () => {}, () => clock.t);
+    expect(eng.list()).toEqual([]);
+    const bak = fs.readdirSync(dir).find(n => n.includes(".corrupt-"));
+    expect(bak).toBeTruthy();
+    expect(fs.readFileSync(path.join(dir, bak!), "utf8")).toBe("{损坏的JSON");
+    expect(eng.saveItem(base).ok).toBe(true); // 新文件已接管，还能正常新建
+  });
+
   it("到点才运行，运行后记录结果并算下一次", async () => {
     const clock = { t: L(2026, 11, 18, 8) };
     const calls: string[] = [];

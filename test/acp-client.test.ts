@@ -40,6 +40,14 @@ describe("ACP 客户端", () => {
     expect(contentText([{ text: "a" }, { text: "b" }])).toBe("ab");
   });
 
+  it("initialize 不回应时短 RPC 超时拒绝（不等整轮时限），连接被关掉", async () => {
+    const { child } = fakeChild();
+    const spawnFn = vi.fn(() => child) as any;
+    const client = new AcpClient({ command: "agy", args: ["acp"], spawnFn, handshakeTimeoutMs: 30 });
+    await expect(client.start()).rejects.toThrow("connect timeout");
+    expect(client.alive).toBe(false);
+  });
+
   it("initialize → session/new → session/prompt，并自动允许 permission、收集文本", async () => {
     const { child, stdinChunks, stdout } = fakeChild();
     const spawnFn = vi.fn(() => child) as any;
