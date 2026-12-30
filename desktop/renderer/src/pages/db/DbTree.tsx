@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { isWritableEnv, quoteIdent, type DbDialect, type DbEventTrigger, type DbExtension, type DbFocus, type DbResp, type DbSchemaInfo, type DbStructure, type DbTableInfo } from "../../../../shared/db";
+import { isWritableEnv, quoteIdent, type DbDialect, type DbEventTrigger, type DbExtension, type DbFocus, type DbResp, type DbSchemaInfo, type DbStructure, type DbTableHit, type DbTableInfo } from "../../../../shared/db";
 import type { Connection } from "../../../../shared/connections";
 import { api } from "../../api";
 import { Icon, type IconName } from "../../components/Icon";
@@ -210,6 +210,34 @@ export function DbTree({
   };
 
   const q = filter.trim().toLowerCase();
+
+  // 输入表名 = 在所有连接的所有库里搜（后端现查）：树只展开加载过的地方有表，不展开就搜不到，用户正是不知道表在哪个库才按表名搜的
+  const [search, setSearch] = useState<{ st: "loading" | "ok" | "err"; hits: DbTableHit[]; truncated?: boolean; failed?: string[]; err?: string } | null>(null);
+  const searchSeq = useRef(0);
+  useEffect(() => {
+    if (q.length < 2) {
+      searchSeq.current++;
+      setSearch(null);
+      return;
+    }
+    const seq = ++searchSeq.current;
+    setSearch({ st: "loading", hits: [] });
+    const t = setTimeout(() => {
+      if (typeof api.dbSearchTables !== "function") {
+        setSearch({ st: "err", hits: [], err: "这个版本还没有全局搜表名，请升级到新版" });
+        return;
+      }
+      api
+        .dbSearchTables(q)
+        .then(r => {
+          if (searchSeq.current === seq) setSearch(r.ok ? { st: "ok", ...r.data } : { st: "err", hits: [], err: r.error });
+        })
+        .catch(e => {
+          if (searchSeq.current === seq) setSearch({ st: "err", hits: [], err: e instanceof Error ? e.message : String(e) });
+        });
+    }, 350);
+    return () => clearTimeout(t);
+  }, [q]);
 
   const readClip = async (): Promise<string> => {
     try {
@@ -541,6 +569,62 @@ export function DbTree({
     );
   };
 
+  /** 输入表名后的全局搜索结果：跨所有连接、所有库，点一条直接打开那张表（右键菜单和树里点表的一样） */
+  const renderSearch = () => {
+    if (q.length < 2) return <div className="dt-row dim d0">继续输入，至少 2 个字符开始在所有库里搜表名</div>;
+    const rank = (h: DbTableHit) => {
+      const n = h.name.toLowerCase();
+      return n === q ? 0 : n.startsWith(q) ? 1 : 2;
+    };
+    const hits = [...(search?.hits ?? [])].sort((a, b) => rank(a) - rank(b) || a.name.localeCompare(b.name));
+    const hitKey = (h: DbTableHit) => `${h.connectionId}|${h.database ?? ""}|${h.schema ?? ""}|${h.name}`;
+    return (
+      <>
+        <div className="dt-search-h">
+          {search?.st === "loading" ? (
+            <>
+              <span className="spinner" /> 正在所有库里搜索「{q}」…（连接多时要等一会儿）
+            </>
+          ) : search?.st === "ok" ? (
+            <>找到 {hits.length} 张表</>
+          ) : null}
+        </div>
+        {hits.map(h => {
+          const c = conns.find(x => x.id === h.connectionId);
+          if (!c) return null;
+          const path = [c.name, h.database, h.schema].filter(Boolean).join(" · ");
+          const place: Place = { c, db: h.database, schema: h.schema, tbl: { name: h.name, kind: h.kind, tdb: h.database, tschema: h.schema } };
+          return (
+            <div
+              key={hitKey(h)}
+              className={`dt-row d0 tbl ${activeKey === hitKey(h) ? "active" : ""}`}
+              data-testid="dt-hit"
+              data-table={h.name}
+              title={`${path} — ${h.name}${h.comment ? ` — ${h.comment}` : ""}`}
+              onClick={e => ((pickTbl.current = h.name), setSel({ c, db: h.database, schema: h.schema }), onTable(c, h.database, h.schema, h.name, e.altKey ? { newTab: true } : undefined))}
+              onContextMenu={e => openMenu(e, place)}
+            >
+              <span className={`dt-ico k-${h.kind}`}>
+                <Icon name={h.kind === "view" ? "eye" : "grid"} size={13} />
+              </span>
+              <span className="dt-name">{h.name}</span>
+              <span className="dt-hit-path">{path}</span>
+              <span className="dt-rows">{compact(h.rows)}</span>
+            </div>
+          );
+        })}
+        {search?.st === "err" && (
+          <div className="dt-row bad d0" title={search.err}>
+            {search.err}
+          </div>
+        )}
+        {search?.st === "ok" && hits.length === 0 && <div className="dt-row dim d0">所有连接的所有库都查过了，没有「{q}」</div>}
+        {search?.truncated && <div className="dt-search-note">结果太多，只显示前 200 条——表名写全一点再搜</div>}
+        {!!search?.failed?.length && <div className="dt-search-note">没查到的：{search.failed.join("、")}（可能连不上或没权限）</div>}
+      </>
+    );
+  };
+
   return (
     <aside
       className="dt"
@@ -564,10 +648,10 @@ export function DbTree({
       </div>
       <div className="dt-search">
         <Icon name="search" size={13} />
-        <input data-testid="dt-filter" value={filter} placeholder="过滤表名" spellCheck={false} onChange={e => setFilter(e.target.value)} />
+        <input data-testid="dt-filter" value={filter} placeholder="搜表名（所有库）" title="在所有连接的所有库里按表名搜，不用先打开对应的库" spellCheck={false} onChange={e => setFilter(e.target.value)} />
       </div>
       <div className="dt-list">
-        {conns.map(c => {
+        {q ? renderSearch() : conns.map(c => {
           const ck = `c:${c.id}`;
           const isOpen = open.has(ck);
           const dn = dbs[ck];

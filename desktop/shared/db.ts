@@ -284,6 +284,24 @@ export interface DbTableInfo {
   comment?: string;
 }
 
+/** 跨连接搜表名的一条命中：database / schema 沿用 DbTree 的约定（MySQL 库名放 schema、database 为空；PostgreSQL database 是库名、schema 是 schema 名） */
+export interface DbTableHit {
+  connectionId: string;
+  database?: string;
+  schema?: string;
+  name: string;
+  kind: "table" | "view";
+  rows?: number | null;
+  comment?: string;
+}
+
+/** 全库搜表名的结果：命中的表 + 是不是被上限截断 + 没查到的连接 / 库（连不上、没权限等，界面上要明说，别装作「查过了没有」） */
+export interface DbSearchResult {
+  hits: DbTableHit[];
+  truncated: boolean;
+  failed: string[];
+}
+
 export interface DbStructureColumn {
   name: string;
   dataType: string;

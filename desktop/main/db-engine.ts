@@ -24,6 +24,8 @@ import {
   type DbSchemaInfo,
   type DbQueryResult,
   type DbScopeRef,
+  type DbSearchResult,
+  type DbTableHit,
   type DbStructure,
   type DbTableInfo,
   type DbTableRef,
@@ -178,10 +180,10 @@ export class DbEngine {
   }
 
   /** 查元数据：直接走驱动（只读事务），不经过用户 SQL 的检查 */
-  private async meta(id: string, session: string | undefined, sql: string, params: unknown[], who: string): Promise<unknown[][]> {
+  private async meta(id: string, session: string | undefined, sql: string, params: unknown[], who: string, timeoutMs = 15_000): Promise<unknown[][]> {
     const t0 = Date.now();
     try {
-      const r = await this.run(id, session, who, drv => drv.query(sql, { maxRows: DB_MAX_ROWS, timeoutMs: 15_000, params }), 15_000);
+      const r = await this.run(id, session, who, drv => drv.query(sql, { maxRows: DB_MAX_ROWS, timeoutMs, params }), timeoutMs);
       this.audit({ who, id, sql: `-- ${sql.replace(/\s+/g, " ").slice(0, 120)}`, ok: true, rows: r.rows.length, ms: Date.now() - t0 });
       return r.rows;
     } catch (e) {
@@ -240,6 +242,79 @@ export class DbEngine {
       who,
     );
     return rows.map(r => ({ name: String(r[0]), kind: r[1] === "v" || r[1] === "m" ? "view" : "table", rows: num(r[2]), comment: r[3] ? String(r[3]) : undefined }));
+  }
+
+  /**
+   * 按表名在所有数据库连接里搜（不用先打开对应的库 / 连接）：MySQL 在 information_schema 里一次查遍服务器上的所有库；
+   * PostgreSQL 不能跨库查，逐库在 pg_class 里查。关键词用 LOCATE / position 做「包含」匹配（不走 LIKE，% 和 _ 按字面字符搜，不用转义）。
+   * 某个连接 / 库查不到（连不上、没权限）只记进 failed，不让整次搜索失败——界面要把「没查到的」和「查过了没有」分开显示。
+   */
+  async searchTables(keyword: string, who = "ui"): Promise<DbSearchResult> {
+    const kw = typeof keyword === "string" ? keyword.trim() : "";
+    if (kw.length < 2) return { hits: [], truncated: false, failed: [] };
+    const MAX = 200;
+    const num = (v: unknown): number | null => (v === null || v === undefined || !Number.isFinite(Number(v)) || Number(v) < 0 ? null : Number(v));
+    const timeoutMs = 8_000;
+    const conns = this.d.connections.list().filter(c => c.kind === "database" && c.enabled && isDialect(c.fields.dbType));
+
+    const perConn = async (c: Connection): Promise<{ hits: DbTableHit[]; failed: string[] }> => {
+      if (c.fields.dbType === "mysql") {
+        const rows = await this.meta(
+          c.id,
+          undefined,
+          `SELECT TABLE_SCHEMA, TABLE_NAME, TABLE_TYPE, TABLE_ROWS, TABLE_COMMENT FROM information_schema.TABLES WHERE TABLE_SCHEMA NOT IN ('information_schema','mysql','performance_schema','sys') AND LOCATE(LOWER(?), LOWER(TABLE_NAME)) > 0 ORDER BY TABLE_NAME, TABLE_SCHEMA LIMIT ${MAX}`,
+          [kw],
+          who,
+          timeoutMs,
+        );
+        return {
+          hits: rows.map(r => ({ connectionId: c.id, schema: String(r[0]), name: String(r[1]), kind: /VIEW/i.test(String(r[2])) ? "view" : "table", rows: num(r[3]), comment: r[4] ? String(r[4]) : undefined })),
+          failed: [],
+        };
+      }
+      const out: DbTableHit[] = [];
+      const failed: string[] = [];
+      for (const db of await this.listDatabases(c.id, who)) {
+        if (out.length >= MAX) break;
+        try {
+          const rows = await this.meta(
+            c.id,
+            db,
+            `SELECT n.nspname, c.relname, c.relkind, c.reltuples::bigint, obj_description(c.oid, 'pg_class') FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace WHERE c.relkind IN ('r','p','v','m','f') AND NOT c.relispartition AND n.nspname NOT LIKE 'pg\\_%' AND n.nspname <> 'information_schema' AND has_schema_privilege(n.nspname, 'USAGE') AND position(lower($1) in lower(c.relname)) > 0 ORDER BY c.relname, n.nspname LIMIT ${MAX}`,
+            [kw],
+            who,
+            timeoutMs,
+          );
+          out.push(...rows.map(r => ({ connectionId: c.id, database: db, schema: String(r[0]), name: String(r[1]), kind: (r[2] === "v" || r[2] === "m" ? "view" : "table") as "view" | "table", rows: num(r[3]), comment: r[4] ? String(r[4]) : undefined })));
+        } catch {
+          failed.push(`${c.name}/${db}`);
+        }
+      }
+      return { hits: out, failed };
+    };
+
+    const hits: DbTableHit[] = [];
+    const failed: string[] = [];
+    let truncated = false;
+    // 连接之间并行查（每个连接可能要现连，串行等不起），一次最多 8 个，别一下把几十个连接全压上去
+    for (let i = 0; i < conns.length; i += 8) {
+      const batch = conns.slice(i, i + 8);
+      const rs = await Promise.allSettled(batch.map(perConn));
+      rs.forEach((r, j) => {
+        if (r.status === "fulfilled") {
+          failed.push(...r.value.failed);
+          if (r.value.hits.length >= MAX) truncated = true;
+          hits.push(...r.value.hits);
+        } else {
+          failed.push(batch[j].name);
+        }
+      });
+      if (hits.length >= MAX) {
+        truncated = true;
+        break;
+      }
+    }
+    return { hits: hits.slice(0, MAX), truncated: truncated || hits.length > MAX, failed };
   }
 
   async structure(req: DbTableRef, who = "ui"): Promise<DbStructure> {

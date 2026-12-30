@@ -20,6 +20,11 @@ export interface GuardConfig {
   allowPrivateNetwork?: boolean;
   /** http_request 允许的域名白名单；为空表示不限 */
   allowHosts?: string[];
+  /**
+   * 查询例外（访客通道用）：write/exec 类工具满足此判定时按放行——用来放开插件/MCP 的查询类工具（查库、查日志、读接口），
+   * 写类工具仍由判定方按名字/参数筛掉。危险命令硬拦与 http 的 SSRF/白名单检查都在它之前先跑，不被绕过。
+   */
+  queryExecAllow?: (tool: Tool, args: any) => boolean;
 }
 
 /** 无论是否审批都必须拦截的命令（跨 Windows / Unix） */
@@ -90,6 +95,7 @@ export class Guardrails {
     }
 
     const p = this.policy[tool.risk];
+    if (p !== "allow" && c.queryExecAllow?.(tool, args)) return { action: "allow" };
     if (p === "deny") return { action: "deny", reason: `策略禁止 ${tool.risk} 类工具` };
     if (p === "ask") return { action: "ask", reason: `${tool.risk} 类工具需要审批` };
     return { action: "allow" };

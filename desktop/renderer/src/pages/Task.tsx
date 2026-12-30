@@ -151,6 +151,9 @@ export function storyIdOf(t: Pick<Task, "itemId" | "reqId">): string | undefined
   return req ? req.replace(/[^\w.-]+/g, "-") : undefined;
 }
 
+/** 发送前预查的超时兜底：等太久就这轮先不带（清单下一轮缓存就热了；状态文本只是参考），不让消息迟迟不上屏 */
+const timeoutNull = <T,>(p: Promise<T>, ms: number): Promise<T | null> => Promise.race([p, new Promise<null>(r => setTimeout(() => r(null), ms))]);
+
 type Pop = "info" | "ctx" | "mcp" | "repo" | "group" | null;
 
 export function TaskPage({
@@ -607,27 +610,34 @@ export function TaskPage({
    */
   const prepareWorkspace = async (ensure: boolean): Promise<{ note: string; ws?: string; wt?: Record<string, { path: string; branch?: string }> }> => {
     if (inRepo) {
-      const rows: Array<{ name: string; dir: string; branch?: string; dirty?: boolean }> = [];
-      for (const n of task.repos) {
-        const d = repos.find(r => r.name === n)?.path;
-        if (!d) continue;
-        const bi = await api.branchInfo(d).catch(() => null);
-        if (!bi?.isRepo) continue;
-        rows.push({ name: n, dir: d, ...(bi.current ? { branch: bi.current } : {}), ...(bi.dirty ? { dirty: true } : {}) });
-      }
+      // 逐仓并行查（原来串行await：多仓时每仓一次 git 调用组，消息要等几秒才上屏）
+      const rows = (
+        await Promise.all(
+          task.repos.map(async n => {
+            const d = repos.find(r => r.name === n)?.path;
+            if (!d) return null;
+            const bi = await api.branchInfo(d).catch(() => null);
+            if (!bi?.isRepo) return null;
+            return { name: n, dir: d, ...(bi.current ? { branch: bi.current } : {}), ...(bi.dirty ? { dirty: true } : {}) };
+          }),
+        )
+      ).filter((r): r is { name: string; dir: string; branch?: string; dirty?: boolean } => !!r);
       return { note: inRepoNote(rows), ...(rows[0]?.dir ? { ws: rows[0].dir } : {}) };
     }
     // 只读步骤（ensure=false）：不建 worktree；已有工作区就校对分支，没有就用原仓读
     let wt: Record<string, { path: string; branch?: string }> = {};
     if (ensure) wt = await ensureWorktrees();
     else for (const [k, v] of Object.entries(task.worktrees ?? {})) if (v.path) wt[k] = { path: v.path, ...(v.branch ? { branch: v.branch } : {}) };
-    const bad: string[] = [];
-    for (const n of task.repos) {
-      const w = wt[n];
-      if (!w?.path || !w.branch) continue; // 只读仓（detached）没有任务分支，跳过
-      const r = await api.ensureTaskBranch(w.path, w.branch).catch((e: any) => ({ ok: false, error: String(e?.message ?? e) }) as { ok: boolean; current?: string; error?: string });
-      if (!r.ok) bad.push(`${n}（${w.path}）任务分支是 ${w.branch}，当前在 ${r.current ?? "未知"}（${r.error ?? "没自动切回"}）`);
-    }
+    // 逐仓并行校分支（原来串行await：多仓时消息迟迟不上屏）
+    const bads = await Promise.all(
+      task.repos.map(async n => {
+        const w = wt[n];
+        if (!w?.path || !w.branch) return null; // 只读仓（detached）没有任务分支，跳过
+        const r = await api.ensureTaskBranch(w.path, w.branch).catch((e: any) => ({ ok: false, error: String(e?.message ?? e) }) as { ok: boolean; current?: string; error?: string });
+        return r.ok ? null : `${n}（${w.path}）任务分支是 ${w.branch}，当前在 ${r.current ?? "未知"}（${r.error ?? "没自动切回"}）`;
+      }),
+    );
+    const bad = bads.filter((b): b is string => !!b);
     const firstEll = task.repos.map(n => wt[n]?.path).find((x): x is string => !!x);
     // 还没建隔离工作区（只读步骤懒建前）：这一轮直接读原仓目录
     const first = firstEll ?? task.repos.map(n => repos.find(r => r.name === n)?.path).find((x): x is string => !!x);
@@ -739,23 +749,32 @@ export function TaskPage({
       tasks.update(task.id, { ctxSent: sigOf(task) });
       return;
     }
+    // 先上屏：消息立刻出现在对话框，不等下面的准备工作（逐仓校分支、查 bug 清单、多仓状态串起来能拖几秒）；准备完再开跑，准备失败把这条落成失败
+    const appended = running ? undefined : chat.appendTurn(text, { ...sendOpts, sid: task.sessionId, ...(imgs.length ? { images: imgs } : {}), ...(pst.length ? { pastes: pst } : {}) });
     const sendNow = (input: string, ws?: string, wt?: Record<string, { path: string; branch?: string }>, roots?: string[]) => {
+      const runOpts = {
+        ...sendOpts,
+        sid: task.sessionId,
+        ...(ws ? { workspace: ws } : {}),
+        // 任务的关联仓库有几个就绑几个可写根（主根是第一个仓的目录，其余仓的工作区/原仓目录一并放行）
+        ...(roots?.length ? { workspaceRoots: roots } : {}),
+        ...(imgs.length ? { images: imgs } : {}),
+        ...(pst.length ? { pastes: pst } : {}),
+      };
       if (running) chat.enqueue(text, onChanged, input, imgs, sendOpts.step, pst, task.sessionId, !!sendOpts.revise, !!sendOpts.rework, sendOpts.pendingStep);
-      else
-        void chat.send(text, onChanged, input, {
-          ...sendOpts,
-          sid: task.sessionId,
-          ...(ws ? { workspace: ws } : {}),
-          // 任务的关联仓库有几个就绑几个可写根（主根是第一个仓的目录，其余仓的工作区/原仓目录一并放行）
-          ...(roots?.length ? { workspaceRoots: roots } : {}),
-          ...(imgs.length ? { images: imgs } : {}),
-          ...(pst.length ? { pastes: pst } : {}),
-        });
+      else {
+        const ctx = appended ?? chat.appendTurn(text, runOpts);
+        if (ctx) void chat.runTurn(ctx, text, onChanged, input, runOpts);
+        else chat.enqueue(text, onChanged, input, imgs, sendOpts.step, pst, task.sessionId, !!sendOpts.revise, !!sendOpts.rework, sendOpts.pendingStep);
+      }
       // 盖章要把刚懒建好的工作区算进去（和 preamble 用的是同一个 taskForPreamble）：否则下一轮签名突然多了工作区目录，会误判成任务说明变了、把整份说明重发一遍
       tasks.update(task.id, { ctxSent: sigOf(taskForPreamble(task, wt)) });
     };
+    // 本需求关联的 bug 清单和准备工作并行先发出去（后端 5 分钟缓存；冷查要等飞书接口，下面等它时带超时）
+    const bugP = task.source === "feishu" && task.projectKey ? api.taskBugs({ projectKey: task.projectKey, title: task.title }).catch(() => null) : Promise.resolve(null);
     // 先（可能懒建工作区、校回任务分支 / 原仓取当前分支），再拼 preamble（隔记工作区的路径/分支要在里面）再发
     void (async () => {
+      try {
       const prep = await prepareWorkspace(!readOnlyStep);
       // 分支配置（设置里登记的基线/测试/集成）贴到仓库行上：提测合并时不用再猜分支名
       const cfgRepos = (parseCfg(state.configText)?.repos ?? {}) as Record<string, { branches?: { base?: string; test?: string; integration?: string } }>;
@@ -772,7 +791,7 @@ export function TaskPage({
       // 本轮刚懒建出新工作区时也要重发任务说明：用“合并新工作区之后”的任务算签名，和已盖章的比——对不上就重发，说明里才带各仓隔离工作区路径。
       // 旧逻辑在准备工作区之前就算好签名、盖章却把新工作区算进去：新仓工作区建好那一轮恰好不重发，之后签名已对齐就永远不再发，AI 上下文里只剩第一个仓的工作区。
       // 本需求关联的 bug 清单宿主侧预查（带 5 分钟缓存）：清单变了（新提进来 / 关掉了）同样重发任务说明，第一轮就带最新清单
-      const bugList = task.source === "feishu" && task.projectKey ? await api.taskBugs({ projectKey: task.projectKey, title: task.title }).catch(() => null) : null;
+      const bugList = await timeoutNull(bugP, 2000);
       const bugFp = bugList?.ok ? bugFingerprint(bugList.items) : undefined;
       if (bugFp !== undefined && task.bugFp !== bugFp) tasks.update(task.id, { bugFp });
       const needNow = turns.length === 0 || task.ctxSent !== sigOf(taskForPreamble(task, prep.wt)) || !!sendOpts.fresh || (bugFp !== undefined && task.bugFp !== bugFp);
@@ -781,7 +800,7 @@ export function TaskPage({
       const runInput = runExtra ? `${base ?? text}\n\n${runExtra}` : base;
       // 多仓现状宿主预查：状态每轮都可能变，不进任务说明（免得为它重发整份），每轮拼在本轮输入尾部——模型第一眼就知道其它仓还有没有未提交的活
       const repoDirs = Object.fromEntries(preRepos.filter(r => r?.path).map(r => [r!.name, r!.path!]));
-      const repoStat = task.repos.length > 1 && Object.keys(repoDirs).length ? await api.repoStatusMulti(repoDirs).catch(() => null) : null;
+      const repoStat = task.repos.length > 1 && Object.keys(repoDirs).length ? await timeoutNull(api.repoStatusMulti(repoDirs).catch(() => null), 1500) : null;
       const repoText = repoStat ? repoStatusText(repoStat) : "";
       const withNote = [runInput ?? text, prep.note, repoText].filter(Boolean).join("\n\n");
       const roots = prep.wt
@@ -790,6 +809,9 @@ export function TaskPage({
           ? task.repos.map(n => repos.find(r => r.name === n)?.path).filter((p): p is string => !!p)
           : undefined;
       sendNow(withNote, prep.ws, prep.wt, roots);
+      } catch (e) {
+        if (appended) chat.failAppended(appended, `发送准备失败：${e instanceof Error ? e.message : String(e)}`);
+      }
     })();
   };
   // 联调 / 提测开始前：「先把未提交的改动提交掉」——工作区有改动时弹框确认，应用自己 commit，不靠 AI 弹卡片

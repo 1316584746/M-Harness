@@ -78,6 +78,7 @@ const api: HarnessApi = {
   dbExtensions: ref => ipcRenderer.invoke("db:extensions", ref),
   dbEventTriggers: ref => ipcRenderer.invoke("db:event-triggers", ref),
   dbTables: ref => ipcRenderer.invoke("db:tables", ref),
+  dbSearchTables: keyword => ipcRenderer.invoke("db:search-tables", keyword),
   dbStructure: ref => ipcRenderer.invoke("db:structure", ref),
   dbData: req => ipcRenderer.invoke("db:data", req),
   dbCount: req => ipcRenderer.invoke("db:count", req),

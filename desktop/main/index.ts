@@ -327,6 +327,7 @@ function registerIpc() {
   ipcMain.handle("db:extensions", (_e, ref) => backend.dbCall(db => db.listExtensions(ref ?? {})));
   ipcMain.handle("db:event-triggers", (_e, ref) => backend.dbCall(db => db.listEventTriggers(ref ?? {})));
   ipcMain.handle("db:tables", (_e, ref) => backend.dbCall(db => db.listTables(ref ?? {})));
+  ipcMain.handle("db:search-tables", (_e, keyword) => backend.dbCall(db => db.searchTables(String(keyword ?? ""))));
   ipcMain.handle("db:structure", (_e, ref) => backend.dbCall(db => db.structure(ref ?? {})));
   ipcMain.handle("db:data", (_e, req) => backend.dbCall(db => db.tableData(req ?? {})));
   ipcMain.handle("db:count", (_e, req) => backend.dbCall(db => db.tableCount(req ?? {})));

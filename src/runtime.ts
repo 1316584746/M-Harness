@@ -31,7 +31,7 @@ import { authEnvFor, createMergeRequest } from "./tools/git-hosts";
 export interface ExtraTools {
   tools(): Tool[];
   prepare(): Promise<void>;
-  /** 只读的本机工具（如日志查询）：不走插件中心的按需挂载；只在本机、非访客的运行里提供，外部 Agent 直接执行（不弹审批） */
+  /** 只读的本机工具（如日志查询）：不走插件中心的按需挂载；本机运行与访客通道都提供，外部 Agent 直接执行（不弹审批） */
   readTools?(): Tool[];
   /** 软件「设置 → 连接」里已配好的连接（只给名字/类型/环境/是否启用，不含密码）：给模型 find_resources 找已有能力用 */
   connections?(): Array<{ name: string; kind: string; env?: string; machine?: string; enabled?: boolean; note?: string }>;
@@ -139,6 +139,33 @@ export function isSimpleQuestion(text: string): boolean {
   return true;
 }
 
+/** 访客查询例外里要拒掉的写类动作：出现在工具名分段（_ 或 - 分隔）里、或参数文本里 */
+const GUEST_MUTATING_NAME = /(^|[_\-])(write|edit|update|delete|insert|drop|alter|truncate|create|upload|rename|move|remove|send|publish|merge|commit|push|checkout|switch|reset|clean|kill|unlink|add|save|run|approve|submit|put|post|patch|set)($|[_\-])/i;
+const GUEST_MUTATING_TEXT =
+  /\b(rm|mv|cp|mkdir|rmdir|touch|tee|chmod|chown|kill|shutdown|reboot|halt|poweroff)\b|\b(set-content|out-file|add-content|clear-content|remove-item|new-item|move-item|copy-item|rename-item)\b|\bgit\s+(add|commit|push|checkout|switch|reset|clean|merge|rebase|rm|mv|apply|stash|cherry-pick|revert)\b|\b(update|insert\s+into|delete\s+from|replace\s+into|drop\s+(table|database|schema|index|view)|alter\s+table|truncate|create\s+(table|database|schema|index|view|user)|grant|revoke|lock\s+tables)\b|\b(python3?|node|perl|ruby|php|powershell|pwsh)\s+(-c|-e)\b|\b(python3?|node|perl|ruby|php)\s+\S+\.(py|js|pl|rb|php)\b|\b(bash|sh|zsh|cmd)\s+-[a-z]*c\b|\bdocker\s+(exec|run|cp|rm|rmi|stop|kill|start|restart|build|push|pull|compose)\b/i;
+
+/**
+ * 访客查询例外判定：只有插件/MCP 工具能走（内置的 run_command / write_file / git_mr 等永不放行——那是在主人机器上任意执行）；
+ * 工具名带写类动词的拒（如 update_doc、create_mr、factory_run 造数）；参数文本里带写类命令/SQL 的拒（如 ssh 工具里 rm、SQL 里 DELETE）。
+ * 这是启发式拦截不是硬保证：专用查询工具放开是需求口径，绕过它要用专用工具本身的写能力（如通用 SQL 执行器写库）——靠工具名/参数筛不住的部分，靠回复披露。
+ */
+export function guestQueryAllowed(tool: Tool, args: any): boolean {
+  if (!tool.name.startsWith("mcp__") && !tool.name.startsWith("plugin__")) return false;
+  const seg = tool.name.split("__").pop() ?? tool.name;
+  if (GUEST_MUTATING_NAME.test(seg)) return false;
+  let text = "";
+  try {
+    text = JSON.stringify(args ?? "").slice(0, 20000);
+  } catch {
+    return false;
+  }
+  // 先把 2>&1 / >&2 这类重定向写法摘掉，免得查日志的命令被误伤
+  const cleaned = text.replace(/\d*>&\d+/g, " ");
+  if (GUEST_MUTATING_TEXT.test(cleaned)) return false;
+  if (/>>?/.test(cleaned)) return false;
+  return true;
+}
+
 /** 装配好的运行时：配置 + provider 注册表 + 护栏 + trace，CLI / 通道 / 桌面端共用 */
 export class Runtime {
   readonly registry: ProviderRegistry;
@@ -209,9 +236,11 @@ export class Runtime {
   guardFor(mode: "local" | "channel", guest = false): Guardrails {
     const g = this.config.guard;
     const cfg = { ...g, policy: { ...g.policy } } as ConstructorParameters<typeof Guardrails>[0];
-    // 群里的访客永远只读，不看 toolPolicy / autoApprove 怎么配
+    // 群里的访客：写类一律拒，查询全部放开——read 放行、network 放行（http_request 仍受 SSRF/域名规则约束）、
+    // exec/write 类的插件/MCP 工具走 guestQueryAllowed 查询例外（查库/查日志/只读接口）；内置 run_command 永不放行。
     if (mode === "channel" && (guest || this.config.channels.toolPolicy === "readonly")) {
-      cfg!.policy = { ...cfg!.policy, write: "deny", exec: "deny", network: "deny" };
+      cfg!.policy = { ...cfg!.policy, write: "deny", exec: "deny", network: guest ? "allow" : "deny" };
+      if (guest) cfg!.queryExecAllow = guestQueryAllowed;
     }
     return new Guardrails(cfg);
   }
@@ -238,7 +267,8 @@ export class Runtime {
       : undefined;
     await this.prepare();
     const skills = caps.driven ? this.allSkills(root, extraRoots).filter(s => s.enabled) : [];
-    const localRead = mode === "local" && !req.guest ? (this.extra?.readTools?.() ?? []) : [];
+    // 只读本机工具：本机运行照旧；访客通道也提供（它们本身就是只读查询工具，访客查询放开）
+    const localRead = (req.guest || mode === "local") ? (this.extra?.readTools?.() ?? []) : [];
     const off = new Set(req.disabledTools ?? []);
     const take = (t: Tool) => !off.has(t.name);
 
@@ -261,7 +291,8 @@ export class Runtime {
 
     // 模型走 API tools；外部 Agent 走 hostTools（接不住的后端 caps.hostTools=false，组装了也白组装，下面按声明收口）。
     // 两边 MCP 都按限额 / 点名挂载（模型限额更严）
-    const wantMcp = !req.guest && (caps.driven || (provider.kind === "agent" && !req.noPlugins));
+    // 访客也挂 MCP：查询类工具靠护栏查询例外放行，写类工具被拒（原来访客完全不挂 MCP，查库/连服务器的工具根本没机会用）
+    const wantMcp = caps.driven || (!req.guest && provider.kind === "agent" && !req.noPlugins);
     // 外部 Agent 的工具列表在会话创建时定死、轮内加不进来：靠「这轮提到才挂」会变成点名等下一轮。外部 Agent 一律全挂（封顶兜底），作用域只决定排序
     const mcpScope = wantMcp
       ? scopeMcpTools(allMcpTools, this.mcp.status(), scopeTexts, caps.driven ? MCP_MOUNT_MODEL_LIMIT : Number.POSITIVE_INFINITY)
@@ -383,11 +414,11 @@ export class Runtime {
       : undefined;
     const mountedPlugins = caps.driven ? optionalPlugins : agentPlugins;
     const pluginNote = mountedPlugins.length
-      ? `【插件工具】你可以直接调用名字以 plugin__ 开头的工具，它们是用户在「插件中心」里允许你用的插件能力（${[...new Set(mountedPlugins.map(t => t.name.split("__")[1]))].join("、")}）。用户让你操作这些插件对应的东西（查数据库、发 HTTP 请求、连服务器等）时，优先用它们，不要自己去装客户端或另找办法；写操作会弹窗让用户批准。`
+      ? `【插件工具】你可以直接调用名字以 plugin__ 开头的工具，它们是用户在「插件中心」里允许你用的插件能力（${[...new Set(mountedPlugins.map(t => t.name.split("__")[1]))].join("、")}）。用户让你操作这些插件对应的东西（查数据库、发 HTTP 请求、连服务器等）时，优先用它们，不要自己去装客户端或另找办法；${req.guest ? "你这一轮是群成员访客：查询类工具直接用，写类操作会被护栏拒绝，不要换个办法绕过。" : "写操作会弹窗让用户批准。"}`
       : undefined;
     // 已配连接直接写进提示（只有名字/类型/环境、不含密钥）：agent 不用先调工具就知道查库/连服务器该找谁，
-    // 也不会在没查过连接的情况下说「看不到」或反过来问用户要连接信息。访客运行不给。
-    const connBriefs = req.guest ? [] : (this.extra?.connections?.() ?? []).filter(c => c.enabled !== false);
+    // 也不会在没查过连接的情况下说「看不到」或反过来问用户要连接信息。访客运行同样给（只有名字/类型/环境、不含密钥，查询要靠它找连接）。
+    const connBriefs = (this.extra?.connections?.() ?? []).filter(c => c.enabled !== false);
     const connectionsNote = connBriefs.length
       ? `【软件里已配的连接】设置 → 连接里已经配好了这些（密码等密钥不在这里、由连接工具自己持有）：${connBriefs.slice(0, 30).map(c => `${KIND_LABEL[c.kind] ?? c.kind}·${c.name}${c.env || c.machine ? `（${[c.env, c.machine].filter(Boolean).join(" / ")}）` : ""}`).join("、")}。需要查库 / 连服务器 / 查日志等外界能力时先看这份清单：清单里有的直接用对应插件 / MCP 工具（连接名照上面填，先列清单 → 看结构 → 只读查询），不要在没查过这份清单之前就说看不到、找不到，或反过来问用户要连接信息；清单里确实没有，才告诉用户缺什么、去哪配（设置 → 连接）。`
       : undefined;

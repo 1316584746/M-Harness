@@ -7902,6 +7902,9 @@ h3 {
 .dt-head { display: flex; align-items: center; padding: 8px 10px 4px 14px; font-size: 12px; font-weight: 600; color: var(--text-3); letter-spacing: 0.04em; }
 .dt-search { display: flex; align-items: center; gap: 6px; margin: 4px 10px 8px; padding: 0 8px; border: 1px solid var(--border); border-radius: 8px; background: var(--surface); color: var(--text-3); }
 .dt-search input { flex: 1; min-width: 0; border: 0; outline: 0; background: transparent; padding: 6px 0; font-size: 12.5px; }
+.dt-search-h { padding: 6px 14px 4px; font-size: 11.5px; color: var(--text-3); display: flex; align-items: center; gap: 6px; }
+.dt-search-note { padding: 4px 14px; font-size: 11.5px; color: var(--text-3); line-height: 1.5; }
+.dt-hit-path { margin-left: auto; font-size: 11px; color: var(--text-3); overflow: hidden; text-overflow: ellipsis; padding-left: 6px; }
 .dt-list { flex: 1; overflow: auto; padding-bottom: 12px; }
 .dt-row { display: flex; align-items: center; gap: 5px; height: 28px; padding-right: 8px; font-size: 13px; color: var(--text); cursor: pointer; white-space: nowrap; position: relative; }
 .dt-row:hover { background: var(--surface-3); }

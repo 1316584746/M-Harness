@@ -680,6 +680,8 @@ export interface HarnessApi {
   dbExtensions(ref: import("./db").DbScopeRef): Promise<import("./db").DbResp<import("./db").DbExtension[]>>;
   dbEventTriggers(ref: import("./db").DbScopeRef): Promise<import("./db").DbResp<import("./db").DbEventTrigger[]>>;
   dbTables(ref: import("./db").DbScopeRef): Promise<import("./db").DbResp<import("./db").DbTableInfo[]>>;
+  /** 按表名在所有连接的所有库里搜（不用先打开对应的库） */
+  dbSearchTables(keyword: string): Promise<import("./db").DbResp<import("./db").DbSearchResult>>;
   dbStructure(ref: import("./db").DbTableRef): Promise<import("./db").DbResp<import("./db").DbStructure>>;
   dbData(req: import("./db").DbDataReq): Promise<import("./db").DbResp<import("./db").DbQueryResult>>;
   dbCount(req: import("./db").DbDataReq): Promise<import("./db").DbResp<number>>;

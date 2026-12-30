@@ -97,6 +97,43 @@ export interface Session {
   updated: number;
 }
 
+export interface ChatSendOpts {
+  fresh?: boolean;
+  images?: string[];
+  pastes?: PasteRef[];
+  step?: StepRef;
+  revise?: boolean;
+  /** 先确认再写入那轮记下的步骤（下一轮拍板绑它） */
+  pendingStep?: StepRef;
+  /** 系统自动发送（补答等）：不是用户打的字，显示时标「系统」 */
+  auto?: boolean;
+  /** 用户原话（与 text 不同时用它拆多问：text 是合成的步骤模板时传用户补充指令） */
+  question?: string;
+  /** 已有产物上的改稿：收紧工具预算，别再整仓重探 */
+  rework?: boolean;
+  /** 失败 / 中断后点「继续」：即使正文还是原问题，也补上「接着做」指令 */
+  resume?: boolean;
+  sid?: string;
+  groupReq?: string;
+  /** 这一轮的工作目录（任务页传入：隔记工作区 / 原仓目录，不等 session.workspace 异步刷新） */
+  workspace?: string;
+  /** 额外可写根（任务多仓的其它工作区目录） */
+  workspaceRoots?: string[];
+}
+
+/** 已上屏未开跑的一轮：任务页先把消息放进对话框（立刻可见），准备工作跑完再 runTurn 开跑 */
+export interface AppendedTurn {
+  key: string;
+  sid: string;
+  cur?: Session;
+  provider: string;
+  workspace?: string;
+  model?: string;
+  effort?: string;
+  disabledTools: string[];
+  history: Msg[];
+}
+
 const KEY = "harness.sessions.v1";
 
 let seq = 0;
@@ -256,38 +293,15 @@ export function useChatStore(state: AppState, storageKey = KEY) {
   /** 改指定对话的工作区（任务用：每个任务自己的独立工作区，不碰草稿里的默认工作区，免得串到别的任务） */
   const setSessionWorkspace = useCallback((sid: string, w: string) => setSessions(ss => ss.map(s => (s.id === sid && s.workspace !== w ? { ...s, workspace: w } : s))), []);
 
-  const send = useCallback(
-    async (
-      text: string,
-      onFinished?: () => void,
-      runInput?: string,
-      opts?: {
-        fresh?: boolean;
-        images?: string[];
-        pastes?: PasteRef[];
-        step?: StepRef;
-        revise?: boolean;
-        /** 先确认再写入那轮记下的步骤（下一轮拍板绑它） */
-        pendingStep?: StepRef;
-        /** 系统自动发送（补答等）：不是用户打的字，显示时标「系统」 */
-        auto?: boolean;
-        /** 用户原话（与 text 不同时用它拆多问：text 是合成的步骤模板时传用户补充指令） */
-        question?: string;
-        /** 已有产物上的改稿：收紧工具预算，别再整仓重探 */
-        rework?: boolean;
-        /** 失败 / 中断后点「继续」：即使正文还是原问题，也补上「接着做」指令 */
-        resume?: boolean;
-        sid?: string;
-        groupReq?: string;
-        /** 这一轮的工作目录（任务页传入：隔记工作区 / 原仓目录，不等 session.workspace 异步刷新） */
-        workspace?: string;
-        /** 额外可写根（任务多仓的其它工作区目录） */
-        workspaceRoots?: string[];
-      },
-    ) => {
+  /** 发送前被停止的一轮 key（任务页先上屏、准备工作期间点了停止）：runTurn 开跑前先看它，被停了就不真的发 */
+  const abortedKeys = useRef<Set<string>>(new Set());
+
+  /** 只上屏不发送：把用户这条和「运行中」的 AI 占位加进对话框，返回开跑所需的上下文（任务页用它先让消息可见，不等准备工作） */
+  const appendTurn = useCallback(
+    (text: string, opts?: ChatSendOpts): AppendedTurn | undefined => {
       // sid：指定发到哪个对话（飞书群里的消息要进任务自己的对话，不管当前打开的是哪个）；groupReq：这一轮是群里问的，结果由主进程回复到群里
       const cur = ref.current.find(s => s.id === (opts?.sid ?? activeId));
-      if (isRunning(cur)) return;
+      if (isRunning(cur)) return undefined;
       const key = uid();
       const sid = cur?.id ?? uid();
       const prov = cur?.provider ?? draftProvider;
@@ -311,6 +325,28 @@ export function useChatStore(state: AppState, storageKey = KEY) {
         setSessions(ss => [s, ...ss]);
         setActiveId(sid);
       }
+      return { key, sid, cur, provider: prov, workspace: ws, model: mdl, effort: eff, disabledTools: off, history };
+    },
+    [activeId, draftProvider, draftWorkspace, draftModel, draftEffort, draftDisabled],
+  );
+
+  /** 真正开跑：拼输入、调后台、把结果落回这条已上屏的轮次 */
+  const runTurn = useCallback(
+    async (ctx: AppendedTurn, text: string, onFinished?: () => void, runInput?: string, opts?: ChatSendOpts) => {
+      const { key, sid } = ctx;
+      const cur = ctx.cur;
+      const prov = ctx.provider;
+      const ws = ctx.workspace;
+      const mdl = ctx.model;
+      const eff = ctx.effort;
+      const off = ctx.disabledTools;
+      const history = ctx.history;
+      if (abortedKeys.current.delete(key)) {
+        setSessions(ss => ss.map(s => (s.id !== sid ? s : { ...s, turns: s.turns.map(t => (t.id === key ? { ...t, status: "aborted" as const, text: "已停止（发送前取消）" } : t)) })));
+        onFinished?.();
+        return;
+      }
+      if (!ref.current.find(s => s.id === sid)?.turns.some(t => t.id === key)) return;
 
       // 同步到飞书智能体用的标题：任务里的对话用任务名 + 步骤，普通对话用对话标题
       const mirrorTitle = [cur?.title && (cur.turns.length > 0 || cur.fixedTitle) ? cur.title : text.replace(/\s+/g, " ").slice(0, 40), opts?.step?.name].filter(Boolean).join(" · ");
@@ -371,14 +407,31 @@ export function useChatStore(state: AppState, storageKey = KEY) {
       );
       onFinished?.();
     },
-    [activeId, draftProvider, draftWorkspace, draftModel, draftEffort, draftDisabled],
+    [],
+  );
+
+  /** 准备工作失败时把已上屏的一轮落成失败（任务页在开跑前出错用，别让它永远停在「运行中」） */
+  const failAppended = useCallback((ctx: AppendedTurn, message: string) => {
+    abortedKeys.current.delete(ctx.key);
+    setSessions(ss => ss.map(s => (s.id !== ctx.sid ? s : { ...s, turns: s.turns.map(t => (t.id === ctx.key ? { ...t, status: "error" as const, text: message } : t)) })));
+  }, []);
+
+  const send = useCallback(
+    async (text: string, onFinished?: () => void, runInput?: string, opts?: ChatSendOpts) => {
+      const ctx = appendTurn(text, opts);
+      if (ctx) await runTurn(ctx, text, onFinished, runInput, opts);
+    },
+    [appendTurn, runTurn],
   );
 
   const abort = useCallback(
     (sid: string) => {
       const s = ref.current.find(x => x.id === sid);
       const t = s?.turns.find(x => x.status === "running");
-      if (t) void api.abort(t.id);
+      if (t) {
+        abortedKeys.current.add(t.id); // 已上屏还没开跑的轮次：记下取消，runTurn 开跑前拦住
+        void api.abort(t.id);
+      }
     },
     [],
   );
@@ -525,7 +578,7 @@ export function useChatStore(state: AppState, storageKey = KEY) {
     return api.respondAsk(id, answers);
   }, []);
 
-  return { sessions, active, activeId, setActiveId, provider, workspace, model, effort, disabledTools, setProvider, setModel, setEffort, setDisabledTools, setWorkspace, setSessionWorkspace, newChat, newChatWith, send, abort, remove, patch, asks, answerAsk, queued, enqueue, dequeue, editQueued, recordGroup };
+  return { sessions, active, activeId, setActiveId, provider, workspace, model, effort, disabledTools, setProvider, setModel, setEffort, setDisabledTools, setWorkspace, setSessionWorkspace, newChat, newChatWith, send, appendTurn, runTurn, failAppended, abort, remove, patch, asks, answerAsk, queued, enqueue, dequeue, editQueued, recordGroup };
 }
 
 export type ChatStore = ReturnType<typeof useChatStore>;

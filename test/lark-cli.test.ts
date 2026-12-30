@@ -331,11 +331,32 @@ describe("飞书 CLI 通道（lark-cli 长连接）", () => {
     });
   });
 
-  it("访客在群里提问：强制只读（即使 toolPolicy 放开 / 自动批准）", () => {
+  it("访客在群里提问：写类拒、查询放开（即使 toolPolicy 放开 / 自动批准）", () => {
     const rt = new Runtime(parseConfig({ channels: { toolPolicy: "inherit", autoApprove: true } as any }));
     const deny = (g: any) => (g as any).cfg?.policy ?? (g as any).policy;
-    expect(deny(rt.guardFor("channel", true))?.write).toBe("deny");
+    const guest = rt.guardFor("channel", true) as any;
+    const gp = deny(guest);
+    expect(gp?.write).toBe("deny");
+    expect(gp?.network).toBe("allow");
     expect(deny(rt.guardFor("channel", false))?.write).not.toBe("deny");
+    const tool = (name: string, risk: string) => ({ name, risk }) as any;
+    const allows = (t: any, args: any) => guest.check(t, args).action === "allow";
+    // 查询类全部放行：只读、联网、插件/MCP 查询工具（含查库 SQL=SELECT、SSH 读日志）
+    expect(allows(tool("read_file", "read"), {})).toBe(true);
+    expect(allows(tool("mcp__dbx__dbx_execute_query", "write"), { sql: "SELECT id FROM t LIMIT 10" })).toBe(true);
+    expect(allows(tool("plugin__dbx__ssh_exec", "exec"), { command: "tail -n 100 /var/log/app.log" })).toBe(true);
+    expect(allows(tool("mcp__dbx__dbx_describe_table", "write"), { table: "orders" })).toBe(true);
+    // 写类一律拒：内置命令工具永不放行；写 SQL、写命令、写名工具（改文档/建 MR/造数）全拒
+    expect(allows(tool("run_command", "exec"), { command: "ls" })).toBe(false);
+    expect(allows(tool("write_file", "write"), { path: "x" })).toBe(false);
+    expect(allows(tool("git_mr", "write"), {})).toBe(false);
+    expect(allows(tool("mcp__dbx__dbx_execute_query", "write"), { sql: "DELETE FROM t WHERE id=1" })).toBe(false);
+    expect(allows(tool("mcp__dbx__dbx_execute_query", "write"), { sql: "UPDATE t SET a=1" })).toBe(false);
+    expect(allows(tool("plugin__dbx__ssh_exec", "exec"), { command: "rm -rf /tmp/x" })).toBe(false);
+    expect(allows(tool("plugin__dbx__ssh_exec", "exec"), { command: "tail -f app.log > /tmp/x.log" })).toBe(false);
+    expect(allows(tool("mcp__feishu__update_doc", "write"), {})).toBe(false);
+    expect(allows(tool("plugin__gitlab__create_merge_request", "write"), {})).toBe(false);
+    expect(allows(tool("mcp__factory__factory_run", "write"), {})).toBe(false);
   });
 
   it("访客不能用外部 Agent（它不受只读护栏约束）：退到模型类 provider，没有就返回 undefined", () => {

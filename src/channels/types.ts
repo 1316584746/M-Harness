@@ -15,7 +15,7 @@ export interface IncomingMessage {
   chatId?: string;
   /** 来自群聊 */
   isGroup?: boolean;
-  /** 访客：不在「允许的用户」里、但在群里 @ 了机器人的人。只能只读提问，不能写 / 执行 / 联网，也不能用管理类指令 */
+  /** 访客：不在「允许的用户」里、但在群里 @ 了机器人的人。查询全部放开（查代码/库/日志、只读接口），不能执行写操作（改文件、建 MR、发消息、写命令一律拒），也不能用管理类指令 */
   guest?: boolean;
   /** 等结果命中：之前机器人在群里 @ 过发这条消息的机器人请它处理事，现在它的回复到了——按续处理走（带任务节选），不是普通访客提问 */
   expect?: { task: string; targetName: string; fromId?: string; fromName?: string };

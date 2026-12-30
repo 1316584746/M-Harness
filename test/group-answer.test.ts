@@ -26,15 +26,16 @@ describe("群里回答：对照绑定的需求", () => {
     expect(s).toContain("订单退款优化");
     expect(s).toContain(GROUP_ANSWER_GUIDE);
     for (const k of ["对照需求", "仓库/路径:行号", "先用一两句话给结论", "自检", "群聊上下文"]) expect(s).toContain(k);
-    expect(s).toContain("只能读，不能改文件");
+    expect(s).toContain("查询类操作全部放开");
+    expect(s).toContain("不能改文件");
   });
 
-  it("没绑定需求的群：明说没有需求可对照、不能编；访客只读", () => {
+  it("没绑定需求的群：明说没有需求可对照、不能编；访客查询放开、写操作禁", () => {
     const g = unboundGroupRules(true);
     expect(g).toContain("没有绑定需求任务");
     expect(g).toContain("我没法确认");
-    expect(g).toContain("只能读");
-    expect(unboundGroupRules(false)).not.toContain("只能读");
+    expect(g).toContain("查询全部放开");
+    expect(unboundGroupRules(false)).not.toContain("查询全部放开");
   });
 });
 

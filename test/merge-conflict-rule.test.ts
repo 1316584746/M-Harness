@@ -27,6 +27,12 @@ describe("合并代码冲突时的原则：有冲突不要动开发分支（feat
     expect(AGENT_GUARDS).toContain("有冲突，不要动用户的开发分支");
     expect(AGENT_GUARDS).toContain("解不了就中止（merge --abort）");
   });
+
+  it("通用规则（AGENT_GUARDS）：历史里的步骤提示不构成新授权，没说提测不自动建 MR", () => {
+    expect(AGENT_GUARDS).toContain("不构成新一轮授权");
+    expect(AGENT_GUARDS).toContain("停在提测节点里随口一句「那需要处理」不会自动提测、不会自动建 MR");
+    expect(AGENT_GUARDS).toContain("没说提测就不提交、不推送、不合流、不发提测通知");
+  });
 });
 
 describe("合并提交尾巴：本地预造的合并提交必须能被下游按提交信息关联回 MR", () => {

@@ -90,7 +90,7 @@ function conn(over: Partial<Connection> = {}, fields: Record<string, string> = {
   return { id: "c1", kind: "database", name: "测试库", env: "测试", machine: "m1", enabled: true, fields: { dbType: "postgresql", host: "h", port: "5432", username: "u", database: "d", ...fields }, secretSet: { password: true }, createdAt: 1, updatedAt: 1, ...over } as Connection;
 }
 
-type Reply = (sql: string, params?: unknown[]) => unknown[][] | undefined;
+type Reply = (sql: string, params?: unknown[], database?: string) => unknown[][] | undefined;
 
 function fake(reply: Reply = () => undefined) {
   const queries: Array<{ sql: string; params?: unknown[]; write?: boolean }> = [];
@@ -106,7 +106,7 @@ function fake(reply: Reply = () => undefined) {
       version: async () => "16",
       query: async (sql, o) => {
         queries.push({ sql, params: o.params, write: o.write });
-        const rows = reply(sql, o.params) ?? [[1]];
+        const rows = reply(sql, o.params, cfg.database) ?? [[1]];
         return { columns: rows[0] ? rows[0].map((_, i) => ({ name: `c${i}`, dataType: "text" })) : [], rows, truncated: false };
       },
       exec: async stmts => {
@@ -129,6 +129,20 @@ function fake(reply: Reply = () => undefined) {
 
 function engine(c: Connection, f = fake()) {
   const e = new DbEngine({ connections: { get: id => (id === c.id ? { conn: c, secrets: { password: "pw" } } : undefined), list: () => [c] }, driver: f.factory as never });
+  return { e, f };
+}
+
+function engineMany(conns: Connection[], f = fake()) {
+  const e = new DbEngine({
+    connections: {
+      get: id => {
+        const c = conns.find(x => x.id === id);
+        return c ? { conn: c, secrets: { password: "pw" } } : undefined;
+      },
+      list: () => conns,
+    },
+    driver: f.factory as never,
+  });
   return { e, f };
 }
 
@@ -229,6 +243,103 @@ describe("DbEngine：浏览", () => {
   it("统计总数", async () => {
     const { e } = engine(conn(), fake(() => [["1234"]]));
     expect(await e.tableCount({ connectionId: "c1", schema: "public", table: "t", where: "a = 1" })).toBe(1234);
+  });
+});
+
+describe("DbEngine：全局搜表名", () => {
+  it("MySQL：一次查遍服务器上所有库（不按 TABLE_SCHEMA 过滤），命中带库名", async () => {
+    const { e, f } = engine(
+      conn({}, { dbType: "mysql", port: "3306" }),
+      fake(sql =>
+        sql.includes("LOCATE")
+          ? [
+              ["shop", "c_bilingual_dictionary", "BASE TABLE", "42", ""],
+              ["crm", "c_bilingual_dictionary_old", "VIEW", null, "旧视图"],
+            ]
+          : undefined,
+      ),
+    );
+    const r = await e.searchTables("bilingual");
+    expect(r.failed).toEqual([]);
+    expect(r.hits).toEqual([
+      { connectionId: "c1", schema: "shop", name: "c_bilingual_dictionary", kind: "table", rows: 42, comment: undefined },
+      { connectionId: "c1", schema: "crm", name: "c_bilingual_dictionary_old", kind: "view", rows: null, comment: "旧视图" },
+    ]);
+    const q = f.queries.find(x => x.sql.includes("LOCATE"))!;
+    expect(q.sql).not.toContain("TABLE_SCHEMA =");
+    expect(q.sql).toContain("TABLE_SCHEMA NOT IN ('information_schema','mysql','performance_schema','sys')");
+    expect(q.params).toEqual(["bilingual"]);
+  });
+
+  it("PostgreSQL：逐库查，命中带库名和 schema；大小写由库那边 lower 处理", async () => {
+    const { e, f } = engine(
+      conn(),
+      fake((sql, _p, db) => {
+        if (sql.includes("pg_database")) return [["d"], ["other"]];
+        if (sql.includes("position(lower")) return db === "other" ? [["public", "c_bilingual_dictionary", "r", "7", null]] : [];
+        return undefined;
+      }),
+    );
+    const r = await e.searchTables("Bilingual");
+    expect(r.hits).toEqual([{ connectionId: "c1", database: "other", schema: "public", name: "c_bilingual_dictionary", kind: "table", rows: 7, comment: undefined }]);
+    expect(f.cfgs.map(c => c.database)).toContain("other");
+    expect(f.queries.find(q => q.sql.includes("position(lower"))?.params).toEqual(["Bilingual"]);
+  });
+
+  it("关键词不足 2 个字：不连任何库，直接返回空", async () => {
+    const { e, f } = engine(conn());
+    expect(await e.searchTables(" a ")).toEqual({ hits: [], truncated: false, failed: [] });
+    expect(f.cfgs).toHaveLength(0);
+  });
+
+  it("关键词里的 % 按字面搜：走 LOCATE / position，不拼 LIKE", async () => {
+    const { e, f } = engine(conn({}, { dbType: "mysql" }), fake(() => []));
+    await e.searchTables("a%b");
+    const q = f.queries[0];
+    expect(q.params).toEqual(["a%b"]);
+    expect(q.sql).toContain("LOCATE(LOWER(?), LOWER(TABLE_NAME))");
+    expect(q.sql).not.toContain("LIKE");
+  });
+
+  it("某个连接连不上：只记进 failed，其他连接的命中照常返回；停用的连接不查也不报", async () => {
+    const driverFor = (cfg: DriverConfig): DbDriver => ({
+      dialect: "postgresql",
+      alive: () => true,
+      version: async () => "16",
+      query: async sql => {
+        const rows = sql.includes("pg_database") ? [["d"]] : sql.includes("position(lower") ? [["public", "t_bilingual", "r", "1", null]] : [];
+        return { columns: [], rows, truncated: false };
+      },
+      close: async () => {},
+    });
+    const factory = async (_d: string, cfg: DriverConfig): Promise<DbDriver> => {
+      if (cfg.host === "badhost") throw new Error("connect ECONNREFUSED");
+      return driverFor(cfg);
+    };
+    const conns = [conn({ id: "bad", name: "坏连接" }, { host: "badhost" }), conn({ id: "good", name: "好连接" }, { host: "goodhost" }), conn({ id: "off", name: "停用连接", enabled: false }, { host: "offhost" })];
+    const e = new DbEngine({
+      connections: {
+        get: id => {
+          const c = conns.find(x => x.id === id);
+          return c ? { conn: c, secrets: { password: "pw" } } : undefined;
+        },
+        list: () => conns,
+      },
+      driver: factory as never,
+    });
+    const r = await e.searchTables("bilingual");
+    expect(r.hits.map(h => [h.connectionId, h.name])).toEqual([["good", "t_bilingual"]]);
+    expect(r.failed).toEqual(["坏连接"]);
+  });
+
+  it("命中超过上限：截断到 200 条并标记 truncated", async () => {
+    const { e } = engine(
+      conn({}, { dbType: "mysql" }),
+      fake(sql => (sql.includes("LOCATE") ? Array.from({ length: 210 }, (_, i) => ["shop", `t_bilingual_${i}`, "BASE TABLE", "1", ""]) : undefined)),
+    );
+    const r = await e.searchTables("bilingual");
+    expect(r.hits).toHaveLength(200);
+    expect(r.truncated).toBe(true);
   });
 });
 
