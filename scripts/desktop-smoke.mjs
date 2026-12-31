@@ -1340,9 +1340,10 @@ else { console.error("unknown"); process.exit(2); }`,
   ok("事件流栏默认宽度 420，输入框按钮完整显示", f0.w === 420 && f0.ok);
   await shot("task-composer-default");
   await ev(dragFlow(-120));
-  await sleep(150);
+  await until(`Math.round(document.querySelector('.task-flow').getBoundingClientRect().width) > ${f0.w + 80}`, 10000).catch(() => {});
   const f1 = await ev(flowInfo);
-  ok("向左拖动分隔条后右侧变宽，并记住宽度", f1.w > f0.w + 80 && (await ev(`localStorage.getItem('task.flowW')`)) === String(f1.w));
+  const storedW = await ev(`localStorage.getItem('task.flowW')`);
+  ok(`向左拖动分隔条后右侧变宽，并记住宽度（f0=${f0.w} f1=${f1.w} stored=${storedW}）`, f1.w > f0.w + 80 && storedW === String(f1.w));
   await ev(dragFlow(900));
   await sleep(150);
   const f2 = await ev(flowInfo);
@@ -1564,6 +1565,11 @@ else { console.error("unknown"); process.exit(2); }`,
   await until(`document.querySelector('[data-testid="wb-today"]')`);
   ok("可以翻到下一段时间，并能回到今天", (await ev(`document.querySelector('[data-testid="wb-range"]').innerText`)) !== range0 && (await ev(click("wb-today"))) && (await ev(`document.querySelector('[data-testid="wb-range"]').innerText`)) === range0);
   // 缺陷提醒：右上角按用户用的项目管理工具出现入口，图标上显示待处理数量，列表里能流转状态
+  // 确定性基线：首次成功拉取会把现有项全标已看（建基线），先用空列表刷新一次落定基线再放回 D1/D2，
+  // 否则基线正好撞上已有数据时两条都不算新（CI 上时序翻转会稳定踩中下面的红标断言）
+  fs.writeFileSync(dfile, JSON.stringify([]));
+  await ev(`window.harness.defectsRefresh().then(() => true)`);
+  fs.writeFileSync(dfile, JSON.stringify([D1, D2]));
   await ev(`window.harness.defectsRefresh().then(() => true)`);
   await until(`document.querySelector('[data-testid="defect-badge"]')?.innerText === '2'`, 30000);
   ok("接了飞书项目后右上角出现缺陷入口，图标上显示 2 个待处理", await ev(`document.querySelector('[data-testid="nav-defects"]').closest('.titlebar-tools') !== null && document.querySelector('[data-testid="nav-defects"]').getAttribute('aria-label').includes('飞书缺陷')`));

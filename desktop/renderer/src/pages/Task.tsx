@@ -333,7 +333,11 @@ export function TaskPage({
     const w0 = flowW;
     let w = w0;
     drag(
-      ev => setFlowW((w = clampFlow(w0 + (x0 - ev.clientX)))),
+      // 先同步算出新宽再 setState：updater 函数的执行时机不保证在 mouseup 之前，拖完落盘会读到旧值
+      ev => {
+        w = clampFlow(w0 + (x0 - ev.clientX));
+        setFlowW(w);
+      },
       () => localStorage.setItem("task.flowW", String(w)),
       "col-resize",
     );
@@ -344,7 +348,10 @@ export function TaskPage({
     const h0 = taH;
     let h = h0;
     drag(
-      ev => setTaH((h = Math.max(60, Math.min(420, h0 + (y0 - ev.clientY))))),
+      ev => {
+        h = Math.max(60, Math.min(420, h0 + (y0 - ev.clientY)));
+        setTaH(h);
+      },
       () => localStorage.setItem("task.inputH", String(h)),
       "ns-resize",
     );
