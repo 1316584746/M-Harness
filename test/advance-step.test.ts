@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { blockedSteps, builtinSteps, composeStep, correspondingStepId, flowSteps, landingStepName, moveItem, skillTemplate, templateOf, visibleSteps, type FlowSlot } from "../desktop/renderer/src/lib/actionSteps";
+import { blockedSteps, builtinSteps, composeStep, computeSlotStates, correspondingStepId, flowSteps, landingStepName, moveItem, READ_ONLY_STEP_IDS, skillTemplate, templateOf, visibleSteps, type FlowSlot, type SlotState } from "../desktop/renderer/src/lib/actionSteps";
 
 describe("推进任务：合成要发出去的话", () => {
   it("模板里有 {{input}}：替换成指令", () => {
@@ -81,6 +81,9 @@ describe("动作列表：内置顺序 / 显隐", () => {
     const slots = flowSteps({ actions: [{ id: "mine", name: "方案设计", prompt: "p", replaces: "build" }] });
     expect(slots.find(s => s.id === "plan")!.ids).toEqual(["plan"]);
     expect(slots.find(s => s.id === "build")!.ids).toEqual(["build", "mine"]);
+  });
+  it("只读步名单认 BUILTIN_STEPS 的 readOnly 标记", () => {
+    expect([...READ_ONLY_STEP_IDS].sort()).toEqual(["analysis", "plan", "release", "review"]);
   });
   it("moveItem 换位，越界不动", () => {
     expect(moveItem([1, 2, 3], 0, 1)).toEqual([2, 1, 3]);
@@ -254,5 +257,53 @@ describe("进入任务的默认落点：停在流程当前节点", () => {
   it("一轮没跑过 → 空串（调用方沿用旧默认）", () => {
     expect(landingStepName(slots, [])).toBe("");
     expect(landingStepName(slots, [{}, { status: "done" }])).toBe("");
+  });
+});
+
+describe("流程条节点状态：单一事实来源 computeSlotStates", () => {
+  const slots: FlowSlot[] = [
+    { id: "analysis", name: "业务分析", ids: ["analysis"], names: ["业务分析"] },
+    { id: "plan", name: "方案设计", ids: ["plan", "mine"], names: ["方案设计", "我的方案"] },
+    { id: "build", name: "进行开发", ids: ["build"], names: ["进行开发"] },
+  ];
+  const r = (stepId: string, stepName: string, status: string) => ({ stepId, stepName, status });
+  const byId = (states: SlotState[]) => Object.fromEntries(states.map(s => [s.slot.id, s]));
+
+  it("基础状态：完成绿✓、最近完成为当前步、没跑过灰序号、最新失败为红", () => {
+    const m = byId(computeSlotStates(slots, [r("analysis", "业务分析", "done"), r("plan", "方案设计", "done"), r("build", "进行开发", "error")]).states);
+    expect(m.analysis.state).toBe("done");
+    expect(m.plan.state).toBe("done");
+    expect(m.build.state).toBe("failed");
+    const m2 = byId(computeSlotStates(slots, [r("analysis", "业务分析", "done"), r("plan", "方案设计", "done")]).states);
+    expect(m2.plan.state).toBe("current");
+    expect(m2.build.state).toBe("todo");
+  });
+  it("同槽两个跑法（通用+对应自定义）合算：取更新的一轮，次数相加", () => {
+    const m = byId(computeSlotStates(slots, [r("plan", "方案设计", "error"), r("mine", "我的方案", "done")]).states);
+    expect(m.plan.state).toBe("current");
+    expect(m.plan.count).toBe(2);
+    expect(m.plan.stepName).toBe("我的方案");
+  });
+  it("运行中：黄转圈，且已完成的步不再亮黄（都算 done）", () => {
+    const m = byId(computeSlotStates(slots, [r("analysis", "业务分析", "done"), r("build", "进行开发", "running")]).states);
+    expect(m.build.state).toBe("running");
+    expect(m.analysis.state).toBe("done");
+  });
+  it("输入框续跑归属：失败步之后无标记完成轮把它救回（节点不再红、次数+1），落点也认这一步", () => {
+    const rounds = [r("analysis", "业务分析", "done"), r("plan", "方案设计", "error"), { status: "done" }];
+    const m = byId(computeSlotStates(slots, rounds).states);
+    expect(m.plan.state).toBe("current");
+    expect(m.plan.count).toBe(2);
+    expect(landingStepName(slots, rounds)).toBe("方案设计");
+  });
+  it("续跑归属排除：系统补答类（continuationOk=false）不认领，失败步保持红", () => {
+    const m = byId(computeSlotStates(slots, [r("plan", "方案设计", "error"), { status: "done", continuationOk: false }]).states);
+    expect(m.plan.state).toBe("failed");
+    expect(m.plan.count).toBe(1);
+  });
+  it("续跑只认领紧跟失败步的无标记轮：前面步成功后闲聊不误认领任何步", () => {
+    const m = byId(computeSlotStates(slots, [r("plan", "方案设计", "done"), { status: "done" }]).states);
+    expect(m.plan.state).toBe("current");
+    expect(m.plan.count).toBe(1);
   });
 });

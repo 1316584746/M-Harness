@@ -173,7 +173,11 @@ export class Backend {
   /** MCP 连接在配置重载之间保持，只重连有变化的服务 */
   private mcp = new McpManager();
   /** Agent 在对话里设的定时：到点把它留的话发回界面里同一个对话（只在内存里，关软件就没了） */
-  private schedules = new ScheduleBook(it => this.host.send("run:scheduled", { sessionKey: it.sessionKey, id: it.id, title: it.title, text: firedPrompt(it) }));
+  private _schedules?: ScheduleBook;
+  private get schedules(): ScheduleBook {
+    // 定时落盘到数据目录的 schedule-items.json：重启恢复、过期补发（ScheduleBook 内部处理）
+    return (this._schedules ??= new ScheduleBook(it => this.host.send("run:scheduled", { sessionKey: it.sessionKey, id: it.id, title: it.title, text: firedPrompt(it) }), undefined, path.join(this.home, "schedule-items.json")));
+  }
   private configError?: string;
   private runs = new Map<string, AbortController>();
   /** 点停止但这一轮还没在 runs 里登记（停止比开跑先到）的一轮：run() 登记时立刻中止它，堵住「点了停止却拦不住、整轮跑完」 */
@@ -383,13 +387,17 @@ export class Backend {
   private reload(): void {
     try {
       const { config } = loadConfig(this.configFile);
+      // 记录目录锚定数据目录：相对路径在打包版按主进程工作目录拼（工作目录随启动方式变，记录会写丢）
+      config.traceDir = this.resolve(config.traceDir);
       // 桌面端默认放行：没明确写策略的风险等级一律 allow，不再弹「需要你确认」（危险命令规则、生产库只读、群访客只读仍然拦截）；想要审批，在设置 → 工具权限里改成「询问」
       config.guard = { ...config.guard, policy: { write: "allow", exec: "allow", network: "allow", ...config.guard.policy } };
       this.rt = new Runtime(config, { mcp: this.mcp, home: this.home, extra: this.pluginAiExtra });
       this.configError = undefined;
     } catch (e: any) {
       this.configError = e?.message ?? String(e);
-      this.rt ??= new Runtime(parseConfig({}), { mcp: this.mcp, home: this.home, extra: this.pluginAiExtra });
+      const fallback = parseConfig({});
+      fallback.traceDir = this.resolve(fallback.traceDir);
+      this.rt ??= new Runtime(fallback, { mcp: this.mcp, home: this.home, extra: this.pluginAiExtra });
     }
   }
 
@@ -743,7 +751,7 @@ export class Backend {
     // 读成功的才落盘：下次打开工作台先显示这份，再在后台刷新（读一遍要十几秒）
     if (feishu.ok || dingtalk.ok) {
       try {
-        fs.writeFileSync(path.join(this.home, "workbench-cache.json"), JSON.stringify({ at: Date.now(), ...res }), "utf8");
+        writeFileAtomic(path.join(this.home, "workbench-cache.json"), JSON.stringify({ at: Date.now(), ...res }));
       } catch {
         /* 缓存写不了不影响使用 */
       }
@@ -762,7 +770,7 @@ export class Backend {
         try {
           const items = patchChild(cache.feishu.items as never, req.wid, req.subId, r.child) as unknown as typeof cache.feishu.items;
           const merged = { ...cache, feishu: { ...cache.feishu, items }, items: patchChild(cache.items as never, req.wid, req.subId, r.child) as unknown as typeof cache.items };
-          fs.writeFileSync(path.join(this.home, "workbench-cache.json"), JSON.stringify(merged), "utf8");
+          writeFileAtomic(path.join(this.home, "workbench-cache.json"), JSON.stringify(merged));
         } catch {
           /* 缓存没改成只影响下次先显示的内容，刷新后会更新 */
         }
@@ -782,7 +790,7 @@ export class Backend {
         try {
           const items = addChild(cache.feishu.items as never, req.wid, r.child as never) as unknown as typeof cache.feishu.items;
           const merged = { ...cache, feishu: { ...cache.feishu, items }, items: addChild(cache.items as never, req.wid, r.child as never) as unknown as typeof cache.items };
-          fs.writeFileSync(path.join(this.home, "workbench-cache.json"), JSON.stringify(merged), "utf8");
+          writeFileAtomic(path.join(this.home, "workbench-cache.json"), JSON.stringify(merged));
         } catch {
           /* 缓存没改成只影响下次先显示的内容，刷新后会更新 */
         }
@@ -1212,7 +1220,7 @@ export class Backend {
       if (fresh.repos.length) {
         cache[kind] = fresh;
         try {
-          fs.writeFileSync(this.recFile, JSON.stringify(cache));
+          writeFileAtomic(this.recFile, JSON.stringify(cache));
         } catch {
           /* 缓存写不了不影响使用 */
         }
@@ -1620,7 +1628,7 @@ export class Backend {
     if (!body) return { ok: false, error: "技能内容不能为空" };
     const dir = path.join(this.skillsDir, name);
     fs.mkdirSync(dir, { recursive: true });
-    fs.writeFileSync(path.join(dir, "SKILL.md"), `---\nname: ${name}\ndescription: ${JSON.stringify(desc)}\n---\n${body}\n`, "utf8");
+    writeFileAtomic(path.join(dir, "SKILL.md"), `---\nname: ${name}\ndescription: ${JSON.stringify(desc)}\n---\n${body}\n`);
     return { ok: true };
   }
 
@@ -1687,7 +1695,7 @@ export class Backend {
         if (r.ok && r.models?.length) {
           cache[key] = { at, res: { ok: true, models: r.models, labels: r.labels, ...(r.pricing ? { pricing: r.pricing } : {}) } };
           try {
-            fs.writeFileSync(this.modelCacheFile(), JSON.stringify(cache), "utf8");
+            writeFileAtomic(this.modelCacheFile(), JSON.stringify(cache));
           } catch {
             /* 缓存写不进去不影响使用 */
           }

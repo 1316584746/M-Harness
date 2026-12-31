@@ -16,6 +16,8 @@ export type AiHost = Pick<PluginHost, "aiPlugins" | "aiTools" | "aiCall">;
  */
 
 const TTL_MS = 5 * 60_000;
+/** 加载失败冷却：坏插件别每轮重走全套启动+取工具（不变式 9，与模型列表失败冷却同口径 60 秒） */
+const FAIL_COOLDOWN_MS = 60_000;
 const MAX_OUT = 100_000;
 const safe = (s: string) => s.replace(/[^a-zA-Z0-9_-]/g, "_");
 
@@ -100,7 +102,11 @@ export class PluginAi {
   private load(p: AiPluginRef, force: boolean): Promise<Cached> {
     const key = `${p.id}@${p.version}`;
     const hit = this.cache.get(p.id);
-    if (!force && hit && hit.key === key && !hit.error && Date.now() - hit.at < TTL_MS) return Promise.resolve(hit);
+    if (!force && hit && hit.key === key) {
+      if (!hit.error && Date.now() - hit.at < TTL_MS) return Promise.resolve(hit);
+      // 失败冷却期内直接用上次的失败结果（设置页 list(force) 仍可强刷）
+      if (hit.error && Date.now() - hit.at < FAIL_COOLDOWN_MS) return Promise.resolve(hit);
+    }
     const going = this.loading.get(p.id);
     if (going) return going;
     const job = this.host()

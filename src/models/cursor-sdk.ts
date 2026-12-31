@@ -5,6 +5,7 @@ import { PROMPT_RULES_VERSION } from "../prompt/agent-safety";
 import { StreamMerge, collapseRepeatedReply, looksLikeFinishedReply } from "./stream-merge";
 import fs from "node:fs";
 import path from "node:path";
+import { writeFileAtomicSync } from "../core/atomic-file";
 import { loadImages } from "./images";
 
 export interface CursorSdkOptions {
@@ -133,10 +134,7 @@ function readStore(file: string): Stored {
 
 function writeStore(file: string, s: Stored): void {
   try {
-    fs.mkdirSync(path.dirname(file), { recursive: true });
-    const tmp = `${file}.${process.pid}.tmp`;
-    fs.writeFileSync(tmp, JSON.stringify(s), "utf8");
-    fs.renameSync(tmp, file); // 先写临时文件再改名：写到一半断电不会把存档写坏
+    writeFileAtomicSync(file, JSON.stringify(s));
   } catch {
     /* 存档失败只是下次接不回，不影响这一轮 */
   }

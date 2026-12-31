@@ -1,9 +1,10 @@
 import { describe, expect, it } from "vitest";
 import { isStatusCheck, skipPluginsFor } from "../desktop/renderer/src/lib/budget";
+import { BUILTIN_STEPS } from "../desktop/renderer/src/lib/actionSteps";
 
 describe("内置步骤不挂插件工具", () => {
-  it("分析 / 方案 / 开发 / CR / 联调 / 提测 / 上线检查都不挂", () => {
-    for (const id of ["analysis", "plan", "build", "review", "dev", "ship", "release"]) expect(skipPluginsFor(id)).toBe(true);
+  it("所有内置步骤都不挂（认 actionSteps 名单，新增内置步自动覆盖）", () => {
+    for (const b of BUILTIN_STEPS) expect(skipPluginsFor(b.id)).toBe(true);
   });
 
   it("自定义动作和自由对话照旧挂（用户可能真要查库、连服务器）", () => {

@@ -1,5 +1,5 @@
 import fs from "node:fs";
-import path from "node:path";
+import { backupCorruptFile, writeFileAtomicSync } from "../core/atomic-file";
 import { type ProviderAccount } from "./provider-account-meta";
 
 export type { ProviderAccount } from "./provider-account-meta";
@@ -32,13 +32,14 @@ export function loadAccounts(file: string): AccountsFile {
     }
     return out;
   } catch {
+    const bak = backupCorruptFile(file);
+    console.error(`[provider-accounts] 账号文件损坏${bak ? `，已备份到 ${bak}` : ""}，按空处理（此前记下的 Key 需要重新登录记一次）`);
     return {};
   }
 }
 
 export function saveAccounts(file: string, data: AccountsFile): void {
-  fs.mkdirSync(path.dirname(file), { recursive: true });
-  fs.writeFileSync(file, JSON.stringify(data, null, 2) + "\n", "utf8");
+  writeFileAtomicSync(file, JSON.stringify(data, null, 2) + "\n");
 }
 
 /** 记下 / 更新一条（同 Key 覆盖用户信息，挪到最前）；返回最新列表 */

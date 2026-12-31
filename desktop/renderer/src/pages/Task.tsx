@@ -33,7 +33,7 @@ import { usePasteText } from "../lib/pasteText";
 import { useAtBottom, useStickBottom } from "../lib/useStickBottom";
 import { parseGroupTag } from "../../../../src/channels/group-task";
 import { isRunning, type ChatStore, type StepRef, type Turn } from "../lib/chatStore";
-import { blockedSteps, branchNote, composeStep, flowSteps, landingStepName, visibleSteps } from "../lib/actionSteps";
+import { blockedSteps, branchNote, composeStep, computeSlotStates, flowSteps, landingStepName, READ_ONLY_STEP_IDS, visibleSteps, type SlotRoundLike } from "../lib/actionSteps";
 import { answerFirstExtra, approvalWaitExtra, asksQuestion, chatAnswer, chatStepIntent, hasProductEditIntent, isApprovalToApply, isPlainQuestion, isProductRevision, isPureProductReply, latestProductsFromTurns, productBody, productDisplayRound, productRevisionExtra, questionHoldExtra, resolveMentionedProduct, resolveProductRevision, stepKeyInfo, waitsForApproval } from "../lib/taskArtifacts";
 import { isAutoTurnText } from "../lib/turnRail";
 import { parseContinue } from "../../../../src/prompt/continue";
@@ -150,8 +150,8 @@ export function preamble(t: Task, repos: Array<{ name: string; path: string; sta
 /** 任务说明签名：变了就重发任务说明；末尾带规则版本号，守则改版后老会话也强制重发（带新规则） */
 export const sigOf = (t: Task) => JSON.stringify([t.repos, t.groupId ?? "", t.chatId ?? "", t.reqId ?? "", t.context.trim(), (t.docs ?? []).map(d => [d.title, d.content]), ...(t.prdUrl?.trim() ? [t.prdUrl.trim()] : []), ...(Object.keys(taskDirs(t)).length ? [taskDirs(t)] : []), PROMPT_RULES_VERSION]);
 
-/** 只读步骤（分析 / 方案 / CR / 上线检查）：直接用原仓读，不提前铺隔离工作区（懒建） */
-const READ_ONLY_STEPS = new Set(["analysis", "plan", "review", "release"]);
+/** 只读步骤（名单认 actionSteps 里 BUILTIN_STEPS 的 readOnly 标记）：直接用原仓读，不提前铺隔离工作区（懒建） */
+const READ_ONLY_STEPS = READ_ONLY_STEP_IDS;
 
 /** 懒建完隔离工作区时，本轮 preamble 要把新工作区 / 分支当作任务已登记的（state 还没刷新） */
 function taskForPreamble(t: Task, wt?: Record<string, { path: string; branch?: string }>): Task {
@@ -279,10 +279,18 @@ export function TaskPage({
   const selRound = rounds.find(r => r.n === sel && r.user.step);
   // 进入任务默认停在流程当前节点（见 landingStepName：正在跑的 > 黄点当前步 > 最远已完成步 > 最近执行步）；
   // 一个动作都没跑过时，左边什么产物都没有
-  const preferredKey = useMemo(
-    () => landingStepName(flowSteps(parseCfg(state.configText)), rounds.map(r => ({ stepId: r.user.step?.id, stepName: r.user.step?.name, status: r.ai?.status }))),
-    [rounds, state.configText],
+  // 流程条与落点共用的轮次归一化（单一口径）：带步轮带 stepId；无标记轮的 continuationOk 按既有口径排除系统补答/群记录/只给建议轮
+  const slotRounds = useMemo<SlotRoundLike[]>(
+    () =>
+      rounds.map(r => ({
+        stepId: r.user.step?.id,
+        stepName: r.user.step?.name,
+        status: r.ai?.status,
+        continuationOk: !(r.user.auto || isAutoTurnText(r.user.text) || r.user.pendingStep || parseGroupTag(r.user.text)),
+      })),
+    [rounds],
   );
+  const preferredKey = useMemo(() => landingStepName(flowSteps(parseCfg(state.configText)), slotRounds), [slotRounds, state.configText]);
   const lastStep = [...rounds].reverse().find(r => r.user.step);
   const activeKey = selRound ? stepKey(selRound) : (tabKey ?? (preferredKey || (lastStep ? stepKey(lastStep) : "")));
   const cur = selRound ?? stepTabs.find(t => t.key === activeKey)?.round ?? lastStep;
@@ -432,66 +440,20 @@ export function TaskPage({
   // 没在跑时，最近执行的那一步（且已完成）亮黄●表示流程走到这儿（失败那步保持红、不另亮黄）
   const stepFlowItems = useMemo<StepFlowItem[]>(() => {
     const slots = flowSteps(parseCfg(state.configText));
-    const latestById = new Map<string, (typeof rounds)[number]>();
-    const countById = new Map<string, number>();
-    const lastIdxById = new Map<string, number>();
-    // 在对话框输入框里打字续跑的那轮不带 step 标记（只有推进框 / 「继续」/ 重试按钮才带）：
-    // 一步失败后、下一轮带步运行之前出现的无标记轮次，算作在续这一步——它跑完/跑起来，
-    // 这步节点就不再是红的。系统补答、群记录轮、只给建议的 pendingStep 轮不算续跑。
-    const attrBySlot = new Map<number, { round: (typeof rounds)[number]; idx: number; count: number }>();
-    let attrSlot = -1;
-    let attrFailed = false;
-    let runningId: string | undefined;
-    let lastExecutedId: string | undefined;
-    for (let i = 0; i < rounds.length; i++) {
-      const r = rounds[i];
-      const sid = r.user.step?.id;
-      if (sid) {
-        latestById.set(sid, r);
-        countById.set(sid, (countById.get(sid) ?? 0) + 1);
-        lastIdxById.set(sid, i);
-        lastExecutedId = sid;
-        if (r.ai?.status === "running") runningId = sid;
-        attrSlot = slots.findIndex(s => s.ids.includes(sid));
-        attrFailed = r.ai?.status === "error" || r.ai?.status === "aborted";
-        continue;
-      }
-      if (attrSlot < 0 || !attrFailed) continue;
-      const attrSt = r.ai?.status;
-      if (attrSt !== "done" && attrSt !== "running") continue;
-      if (r.user.auto || isAutoTurnText(r.user.text) || r.user.pendingStep || parseGroupTag(r.user.text)) continue;
-      const prev = attrBySlot.get(attrSlot);
-      attrBySlot.set(attrSlot, { round: r, idx: i, count: (prev?.count ?? 0) + 1 });
-      lastExecutedId = slots[attrSlot]!.id;
-      if (attrSt === "running") runningId = slots[attrSlot]!.id;
-    }
-    // 一步一槽（flowSteps）：开了替换的自定义顶位只算自己的；对应同一步的其它跑法（含老配置同名自定义）
-    // 合进那一步槽位，状态/次数按槽里最后一轮合算，不在末尾另起同名步骤
-    const items: StepFlowItem[] = slots.map((d, slotIdx) => {
-      let latest: (typeof rounds)[number] | undefined;
-      let latestIdx = -1;
-      let count = 0;
-      for (const id of d.ids) {
-        count += countById.get(id) ?? 0;
-        const idx = lastIdxById.get(id);
-        if (idx !== undefined && idx > latestIdx) {
-          latestIdx = idx;
-          latest = latestById.get(id);
-        }
-      }
-      // 输入框续跑的轮比带步的最新轮更晚且成功/运行中：节点按它算（失败不再一直红）
-      const attr = attrBySlot.get(slotIdx);
-      if (attr) count += attr.count;
-      const eff = attr && attr.idx > latestIdx ? attr.round : latest;
-      const st = eff?.ai?.status;
-      const state: StepFlowItem["state"] = !latest ? "todo" : st === "running" ? "running" : st === "done" ? (runningId || !d.ids.includes(lastExecutedId ?? "") ? "done" : "current") : "failed";
-      return { id: d.id, name: d.name, state, count, on: d.names.includes(activeKey), blockedReason: blocked[d.id], pickName: latest?.user.step?.name ?? d.name };
+    // 节点状态单一事实来源 computeSlotStates（与 landingStepName 共用：带步轮取最新、失败后无标记续跑轮按归属合算），这里只贴 blocked/on/终点节点
+    const { states } = computeSlotStates(slots, slotRounds);
+    // on（左侧产物正在看这一步）：同名多槽只亮第一个，防两个自定义同名时双亮
+    let onTaken = false;
+    const items: StepFlowItem[] = states.map(st => {
+      const on = !onTaken && st.slot.names.includes(activeKey);
+      if (on) onTaken = true;
+      return { id: st.slot.id, name: st.slot.name, state: st.state, count: st.count, on, blockedReason: blocked[st.slot.id], pickName: st.stepName ?? st.slot.name };
     });
     // 终点节点「任务完成」：无条件追加在 flowSteps 之后——设置里加了独立自定义动作时它们排在前面，完成永远最后。
     // 它不是动作步骤（没有 stepId 轮次、也不进 landingStepName 的槽位计算），状态只看任务本身是否已完成。
     items.push({ id: "__done__", name: "任务完成", state: task.done ? "done" : "todo", count: 0, on: false, terminal: true });
     return items;
-  }, [state.configText, rounds, activeKey, blocked, task.done]);
+  }, [state.configText, slotRounds, activeKey, blocked, task.done]);
   /** chatId：指定要读的群（刚关联 / 刚创建时用）；null = 用飞书项目里的默认群；不传 = 任务上记着的群，没有就用默认 */
   const loadGroup = useCallback(
     async (chatId?: string | null) => {

@@ -154,7 +154,7 @@ export async function ensureWorktree(
   const notes: string[] = [];
   const hasRemote = (await runGit(["remote"], repoDir, undefined, 15)).out.trim().length > 0;
   if (hasRemote) {
-    const f = await runGit(["fetch", "--prune", "origin"], repoDir, opts.signal, 120, opts.env);
+    const f = await runGit(["fetch", "--prune", "origin"], repoDir, opts.signal, 30, opts.env);
     if (f.code !== 0) notes.push(`没能拉取远端（${last(f.err || f.out) || "网络或权限问题"}），用的是本地已有的 ${base}`);
   }
   const exists = async (ref: string) => (await runGit(["rev-parse", "--verify", "--quiet", ref], repoDir, undefined, 15)).code === 0;

@@ -12,6 +12,7 @@ import type { AskCardIO } from "./ask-gate";
 import { MAX_FILES, MAX_IMAGES, TIMEOUT_CODE, withRetry, downloadResource, explainFeishuError, fetchChatContext, fetchMessage, parseAttachments, parseJsonLoose, quoteBlock, quoteLimiter, type ChatContextAttachment, type Exec } from "./feishu-api";
 import { decodeCliText } from "../models/cli-check";
 import { MentionBook, convertMentions, extractAtIds, type ExpectEntry } from "./group-mentions";
+import { backupCorruptFile, writeFileAtomicSync } from "../core/atomic-file";
 
 /** 群里提问做得比较久才另发一条 @ 提问人的提醒（改卡片不会推送；很快就答完的，人还在看着，不用再打扰） */
 const NOTIFY_AFTER_MS = 20_000;
@@ -653,7 +654,8 @@ export class LarkCliChannel {
       const now = Date.now();
       for (const e of Array.isArray(j?.seen) ? j.seen : []) if (Array.isArray(e) && typeof e[0] === "string" && typeof e[1] === "number" && now - e[1] < SEEN_TTL_MS) this.seen.set(e[0], e[1]);
     } catch {
-      /* 没有 / 损坏就当没有 */
+      backupCorruptFile(f);
+      /* 没有 / 损坏就当没有（坏文件已改名备份留现场） */
     }
   }
 
@@ -664,8 +666,7 @@ export class LarkCliChannel {
     this.saveTimer = setTimeout(() => {
       this.saveTimer = undefined;
       try {
-        fs.mkdirSync(path.dirname(f), { recursive: true });
-        fs.writeFileSync(f, JSON.stringify({ seen: [...this.seen] }));
+        writeFileAtomicSync(f, JSON.stringify({ seen: [...this.seen] }));
       } catch {
         /* 存不下不影响收发 */
       }

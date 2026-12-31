@@ -43,5 +43,7 @@ describe("按厂商记住 API Key", () => {
     expect(forgetAccount(f, "cursor-sdk", "key-aaaaaaa1").map(a => a.apiKey)).toEqual(["key-bbbbbbb2"]);
     fs.writeFileSync(f, "{not json");
     expect(listAccounts(f, "cursor-sdk")).toEqual([]);
+    // 损坏文件改名备份留现场（.corrupt-*），不静默吞掉
+    expect(fs.readdirSync(path.dirname(f)).some(x => x.includes(".corrupt-"))).toBe(true);
   });
 });

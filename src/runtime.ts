@@ -169,6 +169,11 @@ export function guestQueryAllowed(tool: Tool, args: any): boolean {
 /** 准备阶段（连 MCP / 备插件工具）总预算：超了就跳过没就绪的先开跑，绝不让一轮永远停在「准备中」连整轮时限都够不着 */
 const PREPARE_BUDGET_MS = 90_000;
 
+/** 首事件硬界：prepare 内部 90 秒预算竞速之上再加一道独立硬界（所有运行入口共用：桌面 / 自动化 / 群通道）；
+ * 到时仍未进主循环就按错误收尾。2026-12-30 教训：单层竞速定时器在打包版失效过（0.2.96 的 unref 回归），
+ * 且保证必须落在共用层 runTask、不能每个入口各写一份（见 AGENTS.md 不变式 1）。 */
+export const PREPARE_HARD_MS = 120_000;
+
 /**
  * 等准备工作在预算内完成：到时（或被停止）就切断等待、返回 false；准备在预算内完事返回 true。
  * 准备本身的各子项（MCP 连接、插件进程启动/取工具清单）各自已有超时，但串行叠加、或某次等待超出预期会突破单项上限——这一层是总兜底。
@@ -199,10 +204,12 @@ export class Runtime {
   private ownsMcp: boolean;
   private home?: string;
   private extra?: ExtraTools;
+  private prepareHardMs: number;
 
   /** opts.mcp：由调用方持有的 MCP 连接（桌面端在配置重载之间复用连接）；不传则自己创建、dispose 时关闭 */
-  constructor(readonly config: HarnessConfig, opts: { mcp?: McpManager; home?: string; extra?: ExtraTools } = {}) {
+  constructor(readonly config: HarnessConfig, opts: { mcp?: McpManager; home?: string; extra?: ExtraTools; prepareHardMs?: number } = {}) {
     this.extra = opts.extra;
+    this.prepareHardMs = opts.prepareHardMs ?? PREPARE_HARD_MS;
     this.registry = new ProviderRegistry(config);
     this.ownsMcp = !opts.mcp;
     this.mcp = opts.mcp ?? new McpManager();
@@ -299,7 +306,20 @@ export class Runtime {
     const extraRoots = req.workspaceRoots?.some(r => typeof r === "string" && r.trim())
       ? [...new Set(req.workspaceRoots.filter(r => typeof r === "string" && r.trim()).map(r => path.resolve(r)).filter(r => r !== root))]
       : undefined;
-    const prepReady = await this.prepare(req.signal);
+    // 首事件硬界（独立于 prepare 内部的预算竞速，见 PREPARE_HARD_MS）：到时仍没备完就按错误收尾；
+    // prepare 的 promise 继续在后台跑完（连接/缓存照常生效给下一轮），本轮只是不等它
+    let hardTimer: ReturnType<typeof setTimeout> | undefined;
+    const hardP = new Promise<"hard-timeout">(res => {
+      hardTimer = setTimeout(() => res("hard-timeout"), this.prepareHardMs);
+    });
+    const prepRace = await Promise.race([this.prepare(req.signal).then(v => (v ? ("ready" as const) : ("cut" as const))), hardP]);
+    if (hardTimer) clearTimeout(hardTimer);
+    if (prepRace === "hard-timeout") {
+      const msg = `准备阶段长时间无响应（已等待 ${Math.round(this.prepareHardMs / 1000)} 秒），这一轮已中止。可能是某个服务或插件在准备阶段卡住了，请重试一次。`;
+      emit({ type: "agent_progress", line: msg, kind: "error" });
+      return { reason: "error", text: "", error: msg, steps: 0, tokens: 0, messages: req.history ?? [], runId, traceFile: trace.file, provider: providerName };
+    }
+    const prepReady = prepRace === "ready";
     if (!prepReady && !req.signal?.aborted) emit({ type: "agent_progress", line: `准备超时（${Math.round(PREPARE_BUDGET_MS / 1000)} 秒）：部分 MCP / 插件还没就绪，这轮先跳过它们开跑`, kind: "status" });
     const skills = caps.driven ? this.allSkills(root, extraRoots).filter(s => s.enabled) : [];
     // 只读本机工具：本机运行照旧；访客通道也提供（它们本身就是只读查询工具，访客查询放开）

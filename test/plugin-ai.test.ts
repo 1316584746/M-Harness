@@ -179,4 +179,28 @@ describe("让 AI 使用插件：不挑插件", () => {
     expect(formatToolResult({ isError: true, content: [{ type: "text", text: "炸了" }] })).toBe("错误：炸了");
     expect(formatToolResult({ content: [{ type: "text", text: "x".repeat(200_000) }] })).toContain("已截断");
   });
+
+  it("插件加载失败有冷却：冷却期内每轮 prepare 不再重走全套加载（不变式 9）", async () => {
+    let calls = 0;
+    const ref: any = { id: "bad.plugin", name: "坏插件", version: "1.0.0", trusted: true, conns: [], description: "", ecosystem: "dbx", connKind: undefined, connCount: 0 };
+    const host: any = {
+      aiPlugins: () => [ref],
+      aiTools: async () => {
+        calls++;
+        throw new Error("后台起不来");
+      },
+      aiCall: async () => {
+        throw new Error("不该被调到");
+      },
+    };
+    const file = path.join(tmp, "ai-fail.json");
+    fs.writeFileSync(file, JSON.stringify({ enabled: ["bad.plugin"] }));
+    const ai = new PluginAi(() => host, file);
+    await ai.prepare();
+    await ai.prepare();
+    expect(calls).toBe(1); // 第二轮走失败冷却缓存，不再重试
+    await ai.list(); // 设置页 force 强刷不受冷却限制
+    expect(calls).toBe(2);
+    expect(ai.tools()).toEqual([]);
+  });
 });

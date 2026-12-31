@@ -26,18 +26,25 @@ export interface BuiltinStep {
   prompt: string;
   /** 提示词来自哪个文件 */
   file?: string;
+  /** 只读步：直接用原仓读、不提前铺隔离工作区（名单见 READ_ONLY_STEP_IDS） */
+  readOnly?: boolean;
+  /** 没有关联仓库不能跑（见 blockedSteps） */
+  requiresRepo?: boolean;
 }
 
 /** 通用的几步：软件自带（可以隐藏、调顺序，不能删）。提示词来自 src/prompts/*.md */
 export const BUILTIN_STEPS: BuiltinStep[] = [
-  { id: "analysis", slug: "analysis", name: "业务分析", description: "读飞书需求 / PRD 对照代码仓库，做业务分析（不改代码）", prompt: builtinPrompt("analysis"), file: "action-analysis.md" },
-  { id: "plan", slug: "plan", name: "方案设计", description: "读需求扫仓库，按团队模板出技术方案：整体流程、自动识别涉及的服务、业务边界、库表、接口和核心方法流程图（高亮改动）、变更、灰度、风险、配置（不改代码）", prompt: builtinPrompt("plan"), file: "action-plan.md" },
+  { id: "analysis", slug: "analysis", name: "业务分析", description: "读飞书需求 / PRD 对照代码仓库，做业务分析（不改代码）", prompt: builtinPrompt("analysis"), file: "action-analysis.md", readOnly: true },
+  { id: "plan", slug: "plan", name: "方案设计", description: "读需求扫仓库，按团队模板出技术方案：整体流程、自动识别涉及的服务、业务边界、库表、接口和核心方法流程图（高亮改动）、变更、灰度、风险、配置（不改代码）", prompt: builtinPrompt("plan"), file: "action-plan.md", readOnly: true },
   { id: "build", slug: "build", name: "进行开发", description: "按方案或指令改代码并自检", prompt: builtinPrompt("build"), file: "action-build.md" },
-  { id: "review", slug: "review", name: "代码CR", description: "换个视角对账、找问题（不改代码）", prompt: builtinPrompt("review"), file: "action-review.md" },
-  { id: "dev", slug: "dev", name: "联调", description: "有未提交改动先提交（提交前问你确认）→ 把开发分支合到 master 并推送，返回代码 MR", prompt: builtinPrompt("dev"), file: "action-dev.md" },
-  { id: "ship", slug: "ship", name: "提测", description: "有未提交改动先提交（提交前问你确认）→ 推分支并准备提测 MR（目标是测试分支）", prompt: builtinPrompt("ship"), file: "action-ship.md" },
-  { id: "release", slug: "release", name: "上线检查", description: "列出本次改动涉及服务要新增的配置：xxl-job、MQ、数据库字段、Nacos / 机器配置文件等（不改代码）", prompt: builtinPrompt("release"), file: "action-release.md" },
+  { id: "review", slug: "review", name: "代码CR", description: "换个视角对账、找问题（不改代码）", prompt: builtinPrompt("review"), file: "action-review.md", readOnly: true },
+  { id: "dev", slug: "dev", name: "联调", description: "有未提交改动先提交（提交前问你确认）→ 把开发分支合到 master 并推送，返回代码 MR", prompt: builtinPrompt("dev"), file: "action-dev.md", requiresRepo: true },
+  { id: "ship", slug: "ship", name: "提测", description: "有未提交改动先提交（提交前问你确认）→ 推分支并准备提测 MR（目标是测试分支）", prompt: builtinPrompt("ship"), file: "action-ship.md", requiresRepo: true },
+  { id: "release", slug: "release", name: "上线检查", description: "列出本次改动涉及服务要新增的配置：xxl-job、MQ、数据库字段、Nacos / 机器配置文件等（不改代码）", prompt: builtinPrompt("release"), file: "action-release.md", readOnly: true },
 ];
+
+/** 只读步 id 集：认 BUILTIN_STEPS 的 readOnly 标记（任务页懒建工作区用），新增只读步只改标记一处 */
+export const READ_ONLY_STEP_IDS: ReadonlySet<string> = new Set(BUILTIN_STEPS.filter(b => b.readOnly).map(b => b.id));
 
 /** 没写指令时，自带动作里的 {{input}} 用这句代替 */
 export const EMPTY_INPUT = "（没有额外指令，按上面的流程做。）";
@@ -125,11 +132,28 @@ export function flowSteps(cfg: Cfg): FlowSlot[] {
   return out;
 }
 
-export interface LandingRoundLike {
+/** 流程条/落点共用的归一化轮次：带步轮有 stepId；无标记轮靠 continuationOk 判定能否归属为失败步的续跑 */
+export interface SlotRoundLike {
   stepId?: string;
   stepName?: string;
   /** 该轮 AI 状态：done / running / error / aborted 等 */
   status?: string;
+  /** 无标记轮的续跑归属资格：系统补答、群记录、只给建议（pendingStep）轮为 false */
+  continuationOk?: boolean;
+}
+
+/** 旧名别名：落点计算的入参类型，兼容已有引用 */
+export type LandingRoundLike = SlotRoundLike;
+
+export interface SlotState {
+  slot: FlowSlot;
+  state: "done" | "current" | "running" | "todo" | "failed";
+  /** 这一步有效轮次数（带步轮 + 被归属的输入框续跑轮） */
+  count: number;
+  /** 槽里最新带步轮的步骤名（点开定位/落点用）；无带步轮为 undefined */
+  stepName?: string;
+  /** 槽里最新带步轮的轮次下标；无则 -1 */
+  latestIdx: number;
 }
 
 /**
@@ -137,44 +161,75 @@ export interface LandingRoundLike {
  * 正在跑的步 → 黄点当前步（最近执行且已完成）→ 流程最远已完成的那一步（后面小步重跑失败也不回退到失败步的产物上）→
  * 最近执行的步（尚无任何完成步、如首步就失败时落回它本身）。都没有则返回空串（沿用旧默认：最新一轮带步的运行）。
  */
-export function landingStepName(slots: FlowSlot[], rounds: LandingRoundLike[]): string {
-  const latestById = new Map<string, LandingRoundLike>();
+/**
+ * 流程条节点状态的单一事实来源：带步轮按槽位取最新一轮；一步失败后、下一轮带步运行之前出现的无标记轮次
+ * （输入框续跑，continuationOk 为真、状态 done/running）归属到这一步合算——它跑完/跑起来，这步节点就不再是红的。
+ * 任务页流程条与默认落点（landingStepName）共用这份计算，不许再各算一份（曾出现流程条亮绿、落点却停在旧步的不一致）。
+ */
+export function computeSlotStates(slots: FlowSlot[], rounds: SlotRoundLike[]): { states: SlotState[]; runningId?: string; lastExecutedId?: string } {
+  const latestById = new Map<string, SlotRoundLike>();
+  const countById = new Map<string, number>();
   const lastIdxById = new Map<string, number>();
+  const attrBySlot = new Map<number, { idx: number; count: number; status?: string }>();
+  let attrSlot = -1;
+  let attrFailed = false;
   let runningId: string | undefined;
   let lastExecutedId: string | undefined;
   rounds.forEach((r, i) => {
-    if (!r.stepId) return;
-    latestById.set(r.stepId, r);
-    lastIdxById.set(r.stepId, i);
-    lastExecutedId = r.stepId;
-    if (r.status === "running") runningId = r.stepId;
+    const sid = r.stepId;
+    if (sid) {
+      latestById.set(sid, r);
+      countById.set(sid, (countById.get(sid) ?? 0) + 1);
+      lastIdxById.set(sid, i);
+      lastExecutedId = sid;
+      if (r.status === "running") runningId = sid;
+      attrSlot = slots.findIndex(s => s.ids.includes(sid));
+      attrFailed = r.status === "error" || r.status === "aborted";
+      return;
+    }
+    if (attrSlot < 0 || !attrFailed) return;
+    if (r.status !== "done" && r.status !== "running") return;
+    if (r.continuationOk === false) return;
+    const prev = attrBySlot.get(attrSlot);
+    attrBySlot.set(attrSlot, { idx: i, count: (prev?.count ?? 0) + 1, status: r.status });
+    lastExecutedId = slots[attrSlot]!.id;
+    if (r.status === "running") runningId = slots[attrSlot]!.id;
   });
-  const infos = slots.map(d => {
-    let latest: LandingRoundLike | undefined;
+  const states = slots.map((d, slotIdx) => {
+    let latest: SlotRoundLike | undefined;
     let latestIdx = -1;
+    let count = 0;
     for (const id of d.ids) {
+      count += countById.get(id) ?? 0;
       const idx = lastIdxById.get(id);
       if (idx !== undefined && idx > latestIdx) {
         latestIdx = idx;
         latest = latestById.get(id);
       }
     }
-    const state = !latest ? "todo" : latest.status === "running" ? "running" : latest.status === "done" ? (runningId || !d.ids.includes(lastExecutedId ?? "") ? "done" : "current") : "failed";
-    return { d, state, latest };
+    // 输入框续跑的轮比带步的最新轮更晚且成功/运行中：节点按它算（失败不再一直红）
+    const attr = attrBySlot.get(slotIdx);
+    if (attr) count += attr.count;
+    const effStatus = attr && attr.idx > latestIdx ? attr.status : latest?.status;
+    const state: SlotState["state"] = !latest ? "todo" : effStatus === "running" ? "running" : effStatus === "done" ? (runningId || !d.ids.includes(lastExecutedId ?? "") ? "done" : "current") : "failed";
+    return { slot: d, state, count, stepName: latest?.stepName, latestIdx };
   });
-  const pick = (inf: (typeof infos)[number] | undefined) => inf?.latest?.stepName ?? inf?.d.name ?? "";
-  const runId = runningId;
-  if (runId) {
-    const inf = infos.find(i => i.d.ids.includes(runId));
-    if (inf) return pick(inf);
+  return { states, runningId, lastExecutedId };
+}
+
+export function landingStepName(slots: FlowSlot[], rounds: SlotRoundLike[]): string {
+  const { states, runningId, lastExecutedId } = computeSlotStates(slots, rounds);
+  const pick = (st: SlotState | undefined) => st?.stepName ?? st?.slot.name ?? "";
+  if (runningId) {
+    const hit = states.find(s => s.slot.ids.includes(runningId));
+    if (hit) return pick(hit);
   }
-  const cur = infos.find(i => i.state === "current");
+  const cur = states.find(s => s.state === "current");
   if (cur) return pick(cur);
-  for (let i = infos.length - 1; i >= 0; i--) if (infos[i].state === "done") return pick(infos[i]);
-  const lastId = lastExecutedId;
-  if (lastId) {
-    const inf = infos.find(i => i.d.ids.includes(lastId));
-    if (inf) return pick(inf);
+  for (let i = states.length - 1; i >= 0; i--) if (states[i].state === "done") return pick(states[i]);
+  if (lastExecutedId) {
+    const hit = states.find(s => s.slot.ids.includes(lastExecutedId));
+    if (hit) return pick(hit);
   }
   return "";
 }
@@ -233,12 +288,11 @@ export function branchNote(rs: Array<{ name: string; ok: boolean; branch?: strin
  */
 export function blockedSteps(cfg: Cfg, repoNames: string[]): Record<string, string> {
   if (repoNames.length) return {};
-  const out: Record<string, string> = {
-    dev: "还没有关联代码仓库，联调不知道往哪个仓库送",
-    ship: "还没有关联代码仓库，提测不知道往哪个仓库送",
-  };
+  // 要仓库的步认 BUILTIN_STEPS 的 requiresRepo 标记（新增此类步只改标记一处）
+  const out: Record<string, string> = {};
+  for (const b of BUILTIN_STEPS) if (b.requiresRepo) out[b.id] = `还没有关联代码仓库，${b.name}不知道往哪个仓库送`;
   for (const c of customActions(cfg)) {
-    if (!c.hidden && c.replacing && (c.replaces === "dev" || c.replaces === "ship")) out[c.id] = out[c.replaces]!;
+    if (!c.hidden && c.replacing && c.replaces && out[c.replaces]) out[c.id] = out[c.replaces];
   }
   return out;
 }

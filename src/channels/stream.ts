@@ -108,7 +108,6 @@ export class ReplyStream implements StreamHandle {
         this.timer = undefined;
         this.flush();
       }, wait);
-      this.timer.unref?.();
     }
   }
 

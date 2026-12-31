@@ -1,5 +1,6 @@
 import fs from "node:fs";
 import path from "node:path";
+import { backupCorruptFile, writeFileAtomicSync } from "../core/atomic-file";
 
 /**
  * 群里「@ 别人」相关的两件事：
@@ -142,7 +143,8 @@ export class MentionBook {
       const now = this.now();
       this.expects = (j.expects ?? []).filter(x => x && x.exp > now);
     } catch {
-      /* 没有文件 / 坏了：当作空名册 */
+      backupCorruptFile(this.file);
+      /* 没有文件 / 坏了：当作空名册（坏文件已改名备份留现场） */
     }
   }
 
@@ -153,8 +155,7 @@ export class MentionBook {
       for (const [chatId, m] of this.roster) roster[chatId] = Object.fromEntries(m);
       const amb: Record<string, string[]> = {};
       for (const [chatId, names] of this.ambig) if (names.size) amb[chatId] = [...names];
-      fs.mkdirSync(path.dirname(this.file), { recursive: true });
-      fs.writeFileSync(this.file, JSON.stringify({ roster, ambig: amb, expects: this.expects } satisfies MentionFile));
+      writeFileAtomicSync(this.file, JSON.stringify({ roster, ambig: amb, expects: this.expects } satisfies MentionFile));
     } catch (e) {
       this.onError?.(e);
     }

@@ -171,3 +171,16 @@ describe("MentionBook：等结果登记", () => {
     expect(b.takeExpect("oc_1", "ou_bot")).toBeUndefined();
   });
 });
+
+describe("MentionBook：状态文件损坏备份后以空名册启动", () => {
+  it("坏文件改名 .corrupt-* 留现场，名册按空、登记照常可用", () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "mention-"));
+    const f = path.join(dir, "mentions.json");
+    fs.writeFileSync(f, "{broken");
+    const b = new MentionBook(f);
+    expect(fs.readdirSync(dir).some(x => x.includes(".corrupt-"))).toBe(true);
+    b.registerExpect({ chatId: "oc_1", targetId: "cli_x", targetName: "X", task: "事" });
+    expect(b.takeExpect("oc_1", "cli_x")?.task).toBe("事");
+    fs.rmSync(dir, { recursive: true, force: true });
+  });
+});

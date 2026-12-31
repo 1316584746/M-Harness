@@ -7,6 +7,7 @@ import { installDeps, installNpmPackage, untgz, type NpmOpts } from "./dsh-npm";
 import { ensureRuntime, HOST_PACKAGES, SHIM_NAMES, type RuntimeOpts } from "./dsh-shims";
 import { dshEntryInTree, isDshPackage } from "./foreign";
 import type { AiPluginRef, AiRawTool } from "./pluginhost";
+import { writeFileAtomic } from "./atomic";
 import { loadTree, makeCtx, parseGithubUrl } from "./repo-import";
 
 /**
@@ -316,7 +317,7 @@ export class DshPlugins {
 
   private saveMeta(m: DshMeta): void {
     fs.mkdirSync(this.metaDir, { recursive: true });
-    fs.writeFileSync(this.metaFile(m.id), JSON.stringify(m, null, 2));
+    writeFileAtomic(this.metaFile(m.id), JSON.stringify(m, null, 2));
   }
 
   /** 给「已安装」页用的摘要（和 DBX 插件放在同一张表里） */
@@ -360,7 +361,7 @@ export class DshPlugins {
     const c = this.consent();
     c[m.id] = { version: m.version, at: Date.now() };
     fs.mkdirSync(path.dirname(this.o.consentFile), { recursive: true });
-    fs.writeFileSync(this.o.consentFile, JSON.stringify(c, null, 2));
+    writeFileAtomic(this.o.consentFile, JSON.stringify(c, null, 2));
     return true;
   }
 
@@ -519,7 +520,7 @@ export class DshPlugins {
     const c = this.consent();
     if (c[m.id]) {
       delete c[m.id];
-      fs.writeFileSync(this.o.consentFile, JSON.stringify(c, null, 2));
+      writeFileAtomic(this.o.consentFile, JSON.stringify(c, null, 2));
     }
     return true;
   }

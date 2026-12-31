@@ -41,8 +41,15 @@ const layout = (() => {
     if (l.userData) app.setPath("userData", l.userData);
     return l;
   } catch (e) {
-    // 建不出这个目录（盘不存在 / 没权限）：退回系统默认位置，别让软件起不来
+    // 建不出这个目录（盘不存在 / 没权限）：退回系统默认位置，别让软件起不来。
+    // 这是启动期日志设施就绪前的失败：直接往回退目录的 main-errors.log 写一份（不变式 7），再继续启动
     console.error("数据目录不可用，改用系统默认位置：", e);
+    try {
+      const fb = app.isPackaged ? systemUserData : process.cwd();
+      fs.appendFileSync(path.join(fb, "main-errors.log"), `[${new Date().toISOString()}] 数据目录不可用，改用系统默认位置: ${e instanceof Error ? e.stack ?? e.message : String(e)}\n`);
+    } catch {
+      /* 写不了日志也别挡启动 */
+    }
     return { ...l, home: app.isPackaged ? systemUserData : process.cwd(), userData: undefined };
   }
 })();
@@ -52,6 +59,8 @@ process.env["HARNESS_SESSIONS_FILE"] ||= path.join(home, "cursor-sessions.json")
 process.chdir(home);
 
 // 后台任务（飞书通道、自动化、插件、更新检查……）里漏接的异常不该把整个软件打崩 / 弹系统报错框：记到数据目录的 main-errors.log 里继续跑
+const origConsoleError = console.error.bind(console);
+const origConsoleWarn = console.warn.bind(console);
 function logMainError(kind: string, e: unknown) {
   try {
     const file = path.join(home, "main-errors.log");
@@ -60,8 +69,28 @@ function logMainError(kind: string, e: unknown) {
   } catch {
     /* 写不了日志也别再抛 */
   }
-  console.error(kind, e);
+  origConsoleError(kind, e);
 }
+// 打包版里 console 没人看得见：主进程所有 console.error/warn 都经这里落盘（不变式 7 错误必落盘），
+// 守卫防重入（落盘路径再打日志时不递归）。CLI 不走本文件、终端直见不受影响。
+let inConsoleSink = false;
+function sinkConsole(kind: string, args: unknown[]) {
+  if (inConsoleSink) return;
+  inConsoleSink = true;
+  try {
+    logMainError(kind, args.map(a => (a instanceof Error ? a.stack ?? a.message : typeof a === "string" ? a : JSON.stringify(a)?.slice(0, 500) ?? String(a))).join(" "));
+  } finally {
+    inConsoleSink = false;
+  }
+}
+console.error = (...args: unknown[]) => {
+  origConsoleError(...args);
+  sinkConsole("console.error", args);
+};
+console.warn = (...args: unknown[]) => {
+  origConsoleWarn(...args);
+  sinkConsole("console.warn", args);
+};
 process.on("uncaughtException", e => logMainError("uncaughtException", e));
 process.on("unhandledRejection", e => logMainError("unhandledRejection", e));
 

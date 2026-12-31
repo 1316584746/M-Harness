@@ -254,9 +254,9 @@ try {
     await ev(click("new-chat"));
   };
   const lastAnswer = `[...document.querySelectorAll('[data-testid="msg-assistant"]')].pop()`;
-  const waitDone = async (extra = "true") => {
+  const waitDone = async (extra = "true", ms = 15000) => {
     try {
-      return await until(`${lastAnswer}?.dataset.status === 'done' && ${lastAnswer}.textContent.includes(${JSON.stringify(extra === "true" ? "" : extra)})`);
+      return await until(`${lastAnswer}?.dataset.status === 'done' && ${lastAnswer}.textContent.includes(${JSON.stringify(extra === "true" ? "" : extra)})`, ms);
     } catch (e) {
       const diag = await ev(`(() => { const m = [...document.querySelectorAll('[data-testid="msg-assistant"]')].pop(); const phase = document.querySelector('[data-testid="chat-phase"], [data-testid="task-phase"]')?.innerText ?? ""; return (m ? m.dataset.status + " | " + m.textContent.slice(0, 300) : "(还没有 assistant 消息)") + " || phase=" + phase; })()`).catch(() => "?");
       throw new Error(e.message + "\n[诊断] 最后一条 assistant: " + diag + "\n[诊断] 假模型最后请求: model=" + lastChat.model + " tools=" + (lastChat.tools ?? []).slice(0, 8).join(",") + " users=" + JSON.stringify(lastChat.users ?? []).slice(0, 300));
@@ -457,7 +457,8 @@ try {
 
   // 1) 回声 + 过程面板
   await send("你好 harness");
-  await waitDone("你好 harness");
+  // 首轮含建工作区 + 拉远端等待（本地假远端要等 fetch 超时收尾），放宽到 90 秒；CI 上远端快速失败、秒回不受影响
+  await waitDone("你好 harness", 90000);
   ok("对话能收到模型的回复", true);
   // 1a) Mermaid 流程图：```mermaid 代码块画成图（不是一坨源码）；语法错的退回显示源码
   await send("图：\n```mermaid\nflowchart TD\n  A[增长后台保存资料] --> B{开关}\n  B -->|关闭| C[列表不含]\n  B -->|打开| D[按学号取课]\n```");
@@ -2879,7 +2880,9 @@ else { console.error("unknown"); process.exit(2); }`,
   try { child.kill(); } catch {}
   llm.close();
   setTimeout(() => {
-    try { fs.rmSync(home, { recursive: true, force: true, maxRetries: 15, retryDelay: 300 }); } catch {}
+    // SMOKE_KEEP=1 时保留临时目录现场排查（本机调试用，CI 不设此变量）
+    if (!process.env.SMOKE_KEEP) { try { fs.rmSync(home, { recursive: true, force: true, maxRetries: 15, retryDelay: 300 }); } catch {} }
+    else console.log(`[smoke] SMOKE_KEEP 已设，保留临时目录：${home}`);
     process.exit(failed ? 1 : 0);
   }, 800);
 }

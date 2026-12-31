@@ -1,3 +1,6 @@
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { agentSafetyPrompt, AGENT_GUARDS } from "../src/prompt/agent-safety";
 import { firedPrompt, MAX_PER_SESSION, ScheduleBook, scheduleTool, waitTool, type ScheduledItem } from "../src/tools/schedule";
@@ -54,6 +57,36 @@ describe("AI 设定时", () => {
     const t = scheduleTool(book, "s1");
     for (let i = 0; i < MAX_PER_SESSION; i++) expect(JSON.parse(await t.execute({ message: "m", delay_minutes: 5 + i })).ok).toBe(true);
     expect(JSON.parse(await t.execute({ message: "m", delay_minutes: 99 })).error).toContain("已经有");
+  });
+});
+
+describe("定时落盘：重启恢复、过期补发（不静默丢失）", () => {
+  it("保存后新实例能恢复未到期的定时并到点触发；文件里已过期的启动即补发一次", async () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "sched-"));
+    const file = path.join(dir, "schedule-items.json");
+    try {
+      const b1 = new ScheduleBook(() => {}, undefined, file);
+      const r = JSON.parse(await scheduleTool(b1, "s1").execute({ title: "查 CI", message: "看结果", delay_minutes: 10 }));
+      expect(r.ok).toBe(true);
+      b1.dispose();
+      const fired2: ScheduledItem[] = [];
+      const b2 = new ScheduleBook(it => fired2.push(it), undefined, file);
+      expect(b2.list("s1")).toHaveLength(1);
+      vi.advanceTimersByTime(10 * 60_000 + 1000);
+      expect(fired2).toHaveLength(1);
+      expect(fired2[0]).toMatchObject({ title: "查 CI", message: "看结果" });
+      b2.dispose();
+      // 过期补发：到点时软件关着（文件里留一条已过期的）-> 新实例启动即补发
+      fs.writeFileSync(file, JSON.stringify({ items: [{ id: "scx", sessionKey: "s1", title: "旧提醒", message: "补我", at: Date.now() - 1000 }] }));
+      const fired3: ScheduledItem[] = [];
+      const b3 = new ScheduleBook(it => fired3.push(it), undefined, file);
+      vi.advanceTimersByTime(1);
+      expect(fired3).toHaveLength(1);
+      expect(fired3[0].message).toBe("补我");
+      b3.dispose();
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
   });
 });
 

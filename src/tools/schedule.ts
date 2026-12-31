@@ -1,10 +1,13 @@
+import fs from "node:fs";
+import { backupCorruptFile, writeFileAtomicSync } from "../core/atomic-file";
 import type { HostTool } from "../core/types";
 
 /**
  * 给外部 Agent 的两个自定义工具（借鉴 Flowship 的 schedule / wait）：
  * - schedule：「N 分钟后再叫我」——到点由软件把它留的话作为新消息发回同一个对话，AI 不用干等、也不用自己写 sleep。
  * - wait：真有外部的事要等（命令跑完、服务起来）时睡一会儿，睡的时候界面上能看到在等什么、点停止能立刻醒。
- * 定时只存在内存里：关掉软件就没了（和自动化一样，错过的不补发）。
+ * 定时落盘保存（schedule-items.json）：重启后仍有效；到点时软件关着的，下次启动补发一次，不静默丢失。
+ * 持久化后定时器可用 unref（进程先退出、重启后按文件恢复即可），不会被 ref 拖住退出。
  */
 
 export interface ScheduledItem {
@@ -30,7 +33,66 @@ export class ScheduleBook {
   constructor(
     private fire: (it: ScheduledItem) => void,
     private now: () => number = Date.now,
-  ) {}
+    private file?: string,
+  ) {
+    this.load();
+  }
+
+  /** 挂定时器：超长延时（setTimeout 上限约 24.8 天）先醒一次再重新挂剩余时间；已到期的延时为 0（启动补发靠它） */
+  private arm(item: ScheduledItem): ReturnType<typeof setTimeout> {
+    const delay = Math.min(Math.max(item.at - this.now(), 0), 2_147_483_647);
+    const timer = setTimeout(() => {
+      if (item.at - this.now() > 0) {
+        const x = this.items.get(item.id);
+        if (x && x.item === item) x.timer = this.arm(item);
+        return;
+      }
+      this.items.delete(item.id);
+      this.save();
+      this.fire(item);
+    }, delay);
+    timer.unref?.();
+    return timer;
+  }
+
+  private save(): void {
+    if (!this.file) return;
+    try {
+      writeFileAtomicSync(this.file, JSON.stringify({ items: [...this.items.values()].map(x => x.item) }));
+    } catch (e) {
+      // 落盘失败不挡本次运行（内存里还在）；桌面端 console 已接管落盘，这里只留痕
+      console.error(`[schedule] 定时保存失败：${e instanceof Error ? e.message : String(e)}`);
+    }
+  }
+
+  private load(): void {
+    if (!this.file) return;
+    let raw: string;
+    try {
+      raw = fs.readFileSync(this.file, "utf8");
+    } catch {
+      return; // 没有文件就当空（首次启动）
+    }
+    try {
+      const j = JSON.parse(raw.replace(/^\uFEFF/, "")) as { items?: unknown };
+      const arr = Array.isArray(j?.items) ? (j.items as any[]) : [];
+      const perSession = new Map<string, number>();
+      for (const v of arr) {
+        const it = v as ScheduledItem;
+        if (!it || typeof it.id !== "string" || typeof it.sessionKey !== "string" || typeof it.message !== "string" || !Number.isFinite(it.at)) continue;
+        const n = (perSession.get(it.sessionKey) ?? 0) + 1;
+        if (n > MAX_PER_SESSION) continue;
+        perSession.set(it.sessionKey, n);
+        const item: ScheduledItem = { id: it.id, sessionKey: it.sessionKey, title: String(it.title ?? "定时提醒").slice(0, 60), message: it.message.slice(0, 4000), at: it.at };
+        this.items.set(item.id, { item, timer: this.arm(item) });
+      }
+      this.save();
+    } catch (e) {
+      // 损坏先改名备份再以空启动（不变式 8：读损坏不改文件、不丢现场）
+      const bak = backupCorruptFile(this.file);
+      if (bak) console.error(`[schedule] 定时文件损坏，已备份到 ${bak} 后重新开始（${e instanceof Error ? e.message : String(e)}）`);
+    }
+  }
 
   add(sessionKey: string, title: string, message: string, atMs: number): { ok: true; item: ScheduledItem } | { ok: false; error: string } {
     const t = this.now();
@@ -40,12 +102,8 @@ export class ScheduleBook {
     if (atMs > t + MAX_DELAY_MIN * 60_000) return { ok: false, error: "最远只能设 7 天之后" };
     if (this.list(sessionKey).length >= MAX_PER_SESSION) return { ok: false, error: `这个对话里已经有 ${MAX_PER_SESSION} 个定时了，先取消几个` };
     const item: ScheduledItem = { id: `sc${t.toString(36)}${(++seq).toString(36)}`, sessionKey, title: title.trim().slice(0, 60) || "定时提醒", message: message.trim().slice(0, 4000), at: atMs };
-    const timer = setTimeout(() => {
-      this.items.delete(item.id);
-      this.fire(item);
-    }, atMs - t);
-    timer.unref?.();
-    this.items.set(item.id, { item, timer });
+    this.items.set(item.id, { item, timer: this.arm(item) });
+    this.save();
     return { ok: true, item };
   }
 
@@ -59,6 +117,7 @@ export class ScheduleBook {
     if (!x || x.item.sessionKey !== sessionKey) return false;
     clearTimeout(x.timer);
     this.items.delete(id);
+    this.save();
     return true;
   }
 
@@ -84,7 +143,7 @@ export const SCHEDULE_DESCRIPTION = [
   "设完就正常结束本轮，不要自己写 sleep / 轮询脚本干等；几十分钟以上的等待都用它，不要用 wait 硬睡。",
   "action=create：title（一句话，会显示给用户）、message（到点留给自己的话，写清到点做什么、没变化时怎么办），时间二选一：delay_minutes（1 分钟～7 天）或 at（ISO 8601，带时区，如 2026-12-12T09:00:00+08:00）。",
   "action=list：列出本对话的定时（含 id）；action=cancel：用 id 取消。每个对话最多 20 条。",
-  "注意：定时只存在内存里，用户关掉软件就没了，不会补发；到点那条消息以 [SCHEDULE_FIRED id=…] 开头。",
+  "注意：定时会保存下来，重启软件也不会丢；如果到点时软件是关着的，下次启动会补发一次（只补这一次）；到点那条消息以 [SCHEDULE_FIRED id=…] 开头。",
 ].join("\n");
 
 export const SCHEDULE_SCHEMA = {

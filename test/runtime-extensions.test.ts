@@ -143,3 +143,26 @@ describe("awaitPrepareBudget：准备阶段总兜底（不许永远停在「准�
     await expect(awaitPrepareBudget(Promise.reject(new Error("x")), undefined, 1000)).resolves.toBe(true);
   });
 });
+
+describe("runTask 首事件硬界：准备永不返回也按错误收尾（桌面/自动化/群通道共用）", () => {
+  it("extra.prepare 永远不返回时，硬界到时以明确错误结束本轮（不进主循环、不抛裸异常）", async () => {
+    const rt = new Runtime(
+      parseConfig({
+        defaultProvider: "fake",
+        workspace: dir,
+        traceDir: path.join(dir, "traces"),
+        providers: { fake: { type: "openai-compat", baseURL: `http://127.0.0.1:${port}`, apiKey: "k", model: "m" } },
+        skills: { disabled: [], scanUserDirs: false },
+      }),
+      { prepareHardMs: 300, extra: { tools: () => [], prepare: () => new Promise<void>(() => {}) } as any },
+    );
+    const events: any[] = [];
+    const t0 = Date.now();
+    const r = await rt.runTask({ input: "在吗", emit: e => events.push(e) });
+    expect(Date.now() - t0).toBeLessThan(5000);
+    expect(r.reason).toBe("error");
+    expect(r.error).toContain("长时间无响应");
+    expect(events.some(e => e.type === "agent_progress")).toBe(true);
+    await rt.dispose();
+  }, 10000);
+});

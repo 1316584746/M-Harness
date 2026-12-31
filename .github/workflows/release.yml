@@ -74,6 +74,16 @@ jobs:
 
       - run: npm ci
 
+      # 打包冒烟门禁（AGENTS.md 不变式：单测绿 ≠ 完成）：真 Electron 界面流程验证，只在 Windows 腿跑
+      # （用户平台、已在真机验证可跑）；红了本格失败、needs 链拦下发布。mac/linux 无头环境不强行。
+      - name: 桌面构建（冒烟前置）
+        if: matrix.name == 'win'
+        run: npm run desktop:build
+
+      - name: 打包冒烟
+        if: matrix.name == 'win'
+        run: npm run desktop:smoke
+
       # bundle-cli 会下载当前平台的 lark-cli / meegle / dws，所以每个平台要在自己的机器上打
       - name: 打包
         run: npm run desktop:dist -- --publish never

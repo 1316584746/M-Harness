@@ -159,7 +159,7 @@ export class ApprovalGate {
         this.finish(conv, p, "timeout");
         if (!hadCard) void send("⏱ 2 分钟没收到回复，按「取消」处理。").catch(() => {});
       }, this.timeoutMs);
-      p.timer.unref?.();
+      // 不用 unref：这只定时器决定「超时按取消处理」，漏触发就是永远挂着等（不变式 5）
       this.pending.set(conv, p);
       const text = () =>
         void send(prompt).catch(() => {

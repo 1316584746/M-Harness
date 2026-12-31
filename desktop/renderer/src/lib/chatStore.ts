@@ -297,6 +297,8 @@ export function useChatStore(state: AppState, storageKey = KEY) {
   const abortedKeys = useRef<Set<string>>(new Set());
   /** 已真正调起后台运行的一轮 key（runTurn 里登记）：没登记的还停在界面侧的准备阶段，点停止要立刻落中断态，点了才有反应 */
   const startedKeys = useRef<Set<string>>(new Set());
+  /** 已上屏待开跑的轮次 key（appendTurn 同步登记）：runTurn 开跑前查它，不要只看 ref.current——ref 要等 React 提交后才更新，同一 tick 里 appendTurn 后直接 runTurn（普通发送、队列连发、定时发送）必然读到旧值，曾把整轮运行静默丢掉、永远停在「准备中」 */
+  const appendedKeys = useRef<Set<string>>(new Set());
   /** 每会话上一轮的收尾原因：排队消息只在正常完成（final）后自动连发；中止/出错后保留在队列里等用户决定，绝不静默丢 */
   const lastSettle = useRef(new Map<string, QueueSettle>());
 
@@ -307,6 +309,7 @@ export function useChatStore(state: AppState, storageKey = KEY) {
       const cur = ref.current.find(s => s.id === (opts?.sid ?? activeId));
       if (isRunning(cur)) return undefined;
       const key = uid();
+      appendedKeys.current.add(key);
       const sid = cur?.id ?? uid();
       const prov = cur?.provider ?? draftProvider;
       const ws = opts?.workspace ?? (cur ? cur.workspace : draftWorkspace);
@@ -346,12 +349,18 @@ export function useChatStore(state: AppState, storageKey = KEY) {
       const off = ctx.disabledTools;
       const history = ctx.history;
       if (abortedKeys.current.delete(key)) {
+        appendedKeys.current.delete(key);
         lastSettle.current.set(sid, "aborted");
         setSessions(ss => ss.map(s => (s.id !== sid ? s : { ...s, turns: s.turns.map(t => (t.id === key ? { ...t, status: "aborted" as const, text: "已停止（发送前取消）" } : t)) })));
         onFinished?.();
         return;
       }
-      if (!ref.current.find(s => s.id === sid)?.turns.some(t => t.id === key)) return;
+      if (!appendedKeys.current.delete(key) && !ref.current.find(s => s.id === sid)?.turns.some(t => t.id === key)) {
+        // 既没登记过、已提交状态里也没有：这轮根本没上屏（会话被删等）。绝不静默返回——按失败结算并回调，否则轮次永远停在「运行中」、排队消息也永远发不出去
+        lastSettle.current.set(sid, "error");
+        onFinished?.();
+        return;
+      }
 
       // 同步到飞书智能体用的标题：任务里的对话用任务名 + 步骤，普通对话用对话标题
       const mirrorTitle = [cur?.title && (cur.turns.length > 0 || cur.fixedTitle) ? cur.title : text.replace(/\s+/g, " ").slice(0, 40), opts?.step?.name].filter(Boolean).join(" · ");
@@ -421,6 +430,7 @@ export function useChatStore(state: AppState, storageKey = KEY) {
   /** 准备工作失败时把已上屏的一轮落成失败（任务页在开跑前出错用，别让它永远停在「运行中」） */
   const failAppended = useCallback((ctx: AppendedTurn, message: string) => {
     abortedKeys.current.delete(ctx.key);
+    appendedKeys.current.delete(ctx.key);
     startedKeys.current.delete(ctx.key);
     lastSettle.current.set(ctx.sid, "error");
     setSessions(ss => ss.map(s => (s.id !== ctx.sid ? s : { ...s, turns: s.turns.map(t => (t.id === ctx.key ? { ...t, status: "error" as const, text: message } : t)) })));
@@ -452,6 +462,7 @@ export function useChatStore(state: AppState, storageKey = KEY) {
   const remove = useCallback(
     (sid: string) => {
       abort(sid);
+      for (const t of ref.current.find(s => s.id === sid)?.turns ?? []) appendedKeys.current.delete(t.id);
       setSessions(ss => ss.filter(s => s.id !== sid));
       setActiveId(a => (a === sid ? null : a));
     },
