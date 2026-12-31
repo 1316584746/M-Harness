@@ -1334,6 +1334,10 @@ else { console.error("unknown"); process.exit(2); }`,
   ok("页眉没有挂起/完成/放弃按钮了，完成是流程条末尾的终点节点且排在最后一步之后", await ev(`(() => { const steps = document.querySelectorAll('[data-testid="sf-step"]'); const last = steps[steps.length - 1]; return !!last && last.hasAttribute('data-terminal') && last.innerText.includes('任务完成') && !document.querySelector('[data-testid="task-done"]') && !document.querySelector('[data-testid="task-drop"]') && steps.length > 1; })()`));
   ok("输入框里预填了让 AI 读取这个需求的提示词", await ev(`(() => { const v = document.querySelector('[data-testid="task-input"]').value; return v.includes('飞书排期A') && v.includes('feishu_project_read'); })()`));
   // 右侧事件流栏：宽度可拖动；输入框里的模型选择 / 文件 / 发送按钮无论栏多窄都完整显示
+  // 窗口宽度随环境变化（CI 默认窗窄，事件流最大宽被 body-360 夹小、往左拖反而变窄）：
+  // 本段把布局视口固定放大，宽度断言与环境无关，本段（输入框高度拖动）结束后恢复
+  await cdp("Emulation.setDeviceMetricsOverride", { width: 1600, height: 1000, deviceScaleFactor: 1, mobile: false });
+  await sleep(300);
   const flowInfo = `(() => { const a = document.querySelector('.task-flow').getBoundingClientRect(); const s = document.querySelector('[data-testid="task-send"]').getBoundingClientRect(); const f = document.querySelector('[data-testid="task-composer"] .icon-btn').getBoundingClientRect(); return { w: Math.round(a.width), ok: s.width > 0 && s.left >= a.left && s.right <= a.right + 0.5 && f.left >= a.left }; })()`;
   const dragFlow = dx => `(() => { const r = document.querySelector('[data-testid="task-resizer"]'); const x = r.getBoundingClientRect().left + 3; r.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, clientX: x, clientY: 200 })); document.dispatchEvent(new MouseEvent('mousemove', { bubbles: true, clientX: x + (${dx}), clientY: 200 })); document.dispatchEvent(new MouseEvent('mouseup', { bubbles: true })); })()`;
   const f0 = await ev(flowInfo);
@@ -1405,6 +1409,8 @@ else { console.error("unknown"); process.exit(2); }`,
   await sleep(150);
   ok("拖动输入框顶部把手可以调高输入框", (await ev(`document.querySelector('[data-testid="task-input"]').offsetHeight`)) >= h0 + 60);
   await ev(`document.querySelector('[data-testid="task-input"]').style.height = ''`);
+  await cdp("Emulation.clearDeviceMetricsOverride");
+  await sleep(300);
   await ev(click("task-info-btn"));
   await until(`document.querySelector('[data-testid="info-dialog"]')`);
   ok("基本信息里有来源、工作项 ID、节点", await ev(`(() => { const t = document.querySelector('[data-testid="info-dialog"]').innerText; return t.includes('飞书项目') && t.includes('技术排期') && t.includes('工作项 ID'); })()`));
