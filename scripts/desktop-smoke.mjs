@@ -1003,18 +1003,20 @@ try {
   await ev(click("mcp-save"));
   await until(`document.querySelector('[data-testid="mcp-broken"] [data-testid="mcp-error"]')`, 30000);
   ok("MCP 连接失败时显示原因", true);
-  // 保存连不上的服务后连接状态会反复抖动（重连期间 chip.ok 一帧有一帧无）：
-  // 单帧采样会误报，改成在窗口内多次采样到 ok 才算"没被失败的服务拖死"
+  // 保存连不上的服务后，已连接服务的 ok 标记在 CI 上会消失一会儿（机制见 AGENTS.md 未关项）：
+  // 等它回来后在窗口内多次采样到 ok 才算"没被失败的服务拖死"
   await until(`document.querySelector('[data-testid="mcp-smoke"] .chip.ok')`, 30000);
   let okSeen = 0;
   for (let t = 0; t < 3000 && okSeen < 3; t += 100) {
     if (await ev(`!!document.querySelector('[data-testid="mcp-smoke"] .chip.ok')`)) okSeen++;
     await sleep(100);
   }
+  if (okSeen < 3) console.log("SMOKE_DIAG smoke-not-ready seen=" + okSeen + " card=" + JSON.stringify(String(await ev(`document.querySelector('[data-testid="mcp-smoke"]')?.innerText ?? "(no-card)"`)).slice(0, 200)) + " cfgSmoke=" + JSON.stringify(readCfg().mcpServers?.smoke ?? null));
   ok("失败的服务不影响已连接的服务", okSeen >= 3);
   await ev(`document.querySelector('[data-testid="mcp-broken"] [data-testid="mcp-delete"]').click()`);
   await until(`!document.querySelector('[data-testid="mcp-broken"]')`, 15000);
   for (let t = 0; t < 15000 && readCfg().mcpServers?.broken !== undefined; t += 100) await sleep(100);
+  if (readCfg().mcpServers?.broken !== undefined) console.log("SMOKE_DIAG delete-lingers keys=" + Object.keys(readCfg().mcpServers ?? {}).join(",") + " card=" + JSON.stringify(String(await ev(`document.querySelector('[data-testid="mcp-broken"]')?.innerText ?? "(no-card)"`)).slice(0, 200)));
   ok("删除 MCP 服务", readCfg().mcpServers?.broken === undefined);
 
   await openPlugin("actions");
