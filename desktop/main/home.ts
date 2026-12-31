@@ -338,7 +338,7 @@ export class HomeService {
 
   /** 启动时后台预取，打开首页时现成可用 */
   prefetch(city?: string): void {
-    void this.weather({ city }).catch(() => {});
-    void this.daily().catch(() => {});
+    void this.weather({ city }).catch(() => {}); // 后台/预取失败不打断主流程，下次触发再试
+    void this.daily().catch(() => {}); // 后台/预取失败不打断主流程，下次触发再试
   }
 }

@@ -577,7 +577,7 @@ if (!lock) {
           },
           onStep: text => send("integration:login-progress", { kind: "lark", text }),
         })
-        .catch(() => {})
+        .catch(() => {}) // best-effort：失败不打断主流程，下次触发再试
         .then(() => backend.onlineNotice(app.getVersion()));
     }, 3000);
     app.on("activate", () => BrowserWindow.getAllWindows().length === 0 && createWindow());

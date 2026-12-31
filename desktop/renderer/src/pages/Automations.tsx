@@ -245,7 +245,7 @@ function Editor({ init, state, onClose, onSaved }: { init: Partial<Automation>; 
     void api
       .providerModels(modelOf, {})
       .then(r => alive && r.ok && setModelList({ models: r.models ?? [], labels: r.labels ?? {} }))
-      .catch(() => {});
+      .catch(() => {}); // 失败不阻塞界面：显示空态/旧数据，下次刷新重试
     return () => {
       alive = false;
     };

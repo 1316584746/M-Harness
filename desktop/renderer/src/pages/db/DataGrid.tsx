@@ -118,7 +118,7 @@ export function DataGrid({
   const cur = sel && rows[sel.r] ? rows[sel.r].cells[sel.c] : undefined;
   const curCol = sel ? columns[sel.c] : undefined;
   const longText = !isNull(cur) ? cellText(cur) : "";
-  const copy = (t: string) => void navigator.clipboard?.writeText(t).catch(() => {});
+  const copy = (t: string) => void navigator.clipboard?.writeText(t).catch(() => {}); // 失败不阻塞界面：显示空态/旧数据，下次刷新重试
 
   return (
     <div className="dg" data-testid={testid}>

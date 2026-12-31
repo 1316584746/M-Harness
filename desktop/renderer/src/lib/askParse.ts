@@ -34,8 +34,19 @@ export function parseAsked(args: unknown, output?: string): { asked: string[]; r
     if (r2?.answers) result = r2;
     else {
       const t = /\\"question\\"/.test(output) ? output.replace(/\\"/g, '"') : output;
-      const answers = [...t.matchAll(new RegExp(`"question"\\s*:\\s*${JSTR}[^{}]*?"answer"\\s*:\\s*${JSTR}`, "g"))].map(m => ({ question: unq(m[1]), answer: unq(m[2]) }));
-      if (answers.length) result = { answered: true, answers };
+      // 按序配对提取（不再要求一整对正则命中）：问题和回答在每条里同序出现，分别抠出来按下标配对，
+      // 一条的字段里带花括号/引号也不会把整条吞掉丢弃
+      const qs = [...t.matchAll(new RegExp(`"question"\\s*:\\s*${JSTR}`, "g"))].map(m => unq(m[1]));
+      const answers = [...t.matchAll(new RegExp(`"answer"\\s*:\\s*${JSTR}`, "g"))].map(m => unq(m[1]));
+      // 尾部被截断的最后一条回答（字符串没收尾、可能以 … 结尾）：能抠多少算多少。
+      // 整条丢掉会让记录卡少一条、与实际回答数对不上（2026-12-31 实证：第二条自定义回答被丢弃）
+      const tail = /"answer"\s*:\s*"((?:[^"\\]|\\.)*)$/.exec(t.replace(/…$/, ""));
+      if (tail && answers.length < qs.length) {
+        const raw = tail[1].replace(/(\\u[0-9a-fA-F]{0,3}|\\|\\")$/, "");
+        if (raw) answers.push(unq(raw));
+      }
+      const paired = qs.map((question, i) => ({ question, answer: answers[i] ?? "" }));
+      if (paired.some(a => a.answer)) result = { answered: true, answers: paired };
       else if (/"answered"\s*:\s*false/.test(t)) result = { answered: false };
     }
   }

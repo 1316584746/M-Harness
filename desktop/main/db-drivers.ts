@@ -152,7 +152,7 @@ async function pgDriver(cfg: DriverConfig): Promise<DbDriver> {
           truncated,
         };
       } finally {
-        await client.query("ROLLBACK").catch(() => {});
+        await client.query("ROLLBACK").catch(() => {}); // 清理类失败不能盖掉原始错误（不变式 4），连接反正要弃
       }
     },
     async exec(stmts, o) {
@@ -170,12 +170,12 @@ async function pgDriver(cfg: DriverConfig): Promise<DbDriver> {
         await client.query("COMMIT");
         return affected;
       } finally {
-        await client.query("ROLLBACK").catch(() => {});
+        await client.query("ROLLBACK").catch(() => {}); // 清理类失败不能盖掉原始错误（不变式 4），连接反正要弃
       }
     },
     async close() {
       dead = true;
-      await client.end().catch(() => {});
+      await client.end().catch(() => {}); // 清理类失败不能盖掉原始错误（不变式 4），连接反正要弃
     },
   };
 }
@@ -215,7 +215,7 @@ async function mysqlDriver(cfg: DriverConfig): Promise<DbDriver> {
     async query(sql, o) {
       const ms = Math.max(100, Math.floor(o.timeoutMs));
       // MySQL 用 MAX_EXECUTION_TIME（毫秒），MariaDB 用 max_statement_time（秒）；哪个认就用哪个
-      await conn.query(`SET SESSION MAX_EXECUTION_TIME=${ms}`).catch(() => conn.query(`SET SESSION max_statement_time=${ms / 1000}`).catch(() => {}));
+      await conn.query(`SET SESSION MAX_EXECUTION_TIME=${ms}`).catch(() => conn.query(`SET SESSION max_statement_time=${ms / 1000}`).catch(() => {})); // 清理类失败不能盖掉原始错误（不变式 4），连接反正要弃
       if (o.schema) await conn.query(`USE \`${o.schema.replace(/`/g, "``")}\``);
       // DDL 会隐式提交事务，之后按会话默认（只读）执行，所以写语句期间要把会话临时改成可写，用完立刻改回只读
       let destroyed = false;
@@ -258,14 +258,14 @@ async function mysqlDriver(cfg: DriverConfig): Promise<DbDriver> {
         return { columns: fields.map(f => ({ name: f.name, dataType: MY_TYPES[f.columnType ?? f.type ?? -1] ?? "unknown" })), rows, truncated };
       } finally {
         if (!destroyed) {
-          await conn.query("ROLLBACK").catch(() => {});
-          if (o.write) await conn.query("SET SESSION TRANSACTION READ ONLY").catch(() => {});
+          await conn.query("ROLLBACK").catch(() => {}); // 清理类失败不能盖掉原始错误（不变式 4），连接反正要弃
+          if (o.write) await conn.query("SET SESSION TRANSACTION READ ONLY").catch(() => {}); // 清理类失败不能盖掉原始错误（不变式 4），连接反正要弃
         }
       }
     },
     async exec(stmts, o) {
       const ms = Math.max(100, Math.floor(o.timeoutMs));
-      await conn.query(`SET SESSION MAX_EXECUTION_TIME=${ms}`).catch(() => conn.query(`SET SESSION max_statement_time=${ms / 1000}`).catch(() => {}));
+      await conn.query(`SET SESSION MAX_EXECUTION_TIME=${ms}`).catch(() => conn.query(`SET SESSION max_statement_time=${ms / 1000}`).catch(() => {})); // 清理类失败不能盖掉原始错误（不变式 4），连接反正要弃
       if (o.schema) await conn.query(`USE \`${o.schema.replace(/`/g, "``")}\``);
       await conn.query("SET SESSION TRANSACTION READ WRITE");
       try {
@@ -280,8 +280,8 @@ async function mysqlDriver(cfg: DriverConfig): Promise<DbDriver> {
         await conn.query("COMMIT");
         return affected;
       } finally {
-        await conn.query("ROLLBACK").catch(() => {});
-        await conn.query("SET SESSION TRANSACTION READ ONLY").catch(() => {});
+        await conn.query("ROLLBACK").catch(() => {}); // 清理类失败不能盖掉原始错误（不变式 4），连接反正要弃
+        await conn.query("SET SESSION TRANSACTION READ ONLY").catch(() => {}); // 清理类失败不能盖掉原始错误（不变式 4），连接反正要弃
       }
     },
     async close() {

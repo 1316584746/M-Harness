@@ -8,6 +8,7 @@ import { run } from "../src/core/loop";
 import type { HarnessEvent, ModelAdapter, ModelReply, Tool } from "../src/core/types";
 import { scriptedModel } from "./helpers/echo-llm";
 import { builtinTools } from "../src/tools/builtin";
+import { askUserTool } from "../src/tools/ask-user";
 
 const tmp = () => fs.mkdtempSync(path.join(os.tmpdir(), "harness-"));
 const call = (name: string, args: unknown, id = "c1"): ModelReply => ({
@@ -228,6 +229,24 @@ describe("agent loop", () => {
     const out = result.messages.find(m => m.role === "tool")!.content;
     expect(out.length).toBeLessThan(1200);
     expect(out).toContain("已截断");
+  });
+
+  it("ask_user 的回答不被 maxToolOutput 截断：模型副本与事件输出都完整（自定义回答不能丢条/截碎）", async () => {
+    const longText = "自定义回答" + "写".repeat(3000);
+    const { result, events } = await go(
+      [call("ask_user", { questions: [{ question: "追到哪一层？", options: ["追到源头"] }, { question: "先改哪章？", options: ["从01起"] }] }), say("收到")],
+      {
+        tools: [...builtinTools, askUserTool],
+        ask: async qs => qs.map((q, i) => ({ id: q.id, question: q.question, picked: [q.options![0]], ...(i === 0 ? { text: longText } : {}) })),
+        context: new ContextManager({ maxTokens: 100_000, maxToolOutput: 1000 }),
+      },
+    );
+    const out = result.messages.find(m => m.role === "tool")!.content;
+    expect(out).toContain(longText);
+    expect(out).toContain("从01起");
+    const emitted = events.find(e => e.type === "tool_result" && e.name === "ask_user") as Extract<HarnessEvent, { type: "tool_result" }> | undefined;
+    expect(emitted?.output).toContain(longText);
+    expect(emitted?.output).toContain("从01起");
   });
 
   it("同一次回复里的多个只读工具并行执行（模型一次发多个 read/search 不再一个个等）", async () => {

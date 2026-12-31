@@ -260,7 +260,7 @@ function todoTag(t: TodoItem): string {
 function TodayTodos({ active, onOpenPlugin }: { active: boolean; onOpenPlugin?: (id: string) => void }) {
   const [dto, setDto] = useState<HomeTodosDTO | null>(null);
   const [open, setOpen] = useState(false);
-  const load = useCallback(() => void api.homeTodos().then(setDto).catch(() => {}), []);
+  const load = useCallback(() => void api.homeTodos().then(setDto).catch(() => {}), []); // 失败不阻塞界面：显示空态/旧数据，下次刷新重试
 
   // 回到首页、窗口重新获得焦点、装 / 卸插件后、每 5 分钟：重新取一次
   useEffect(() => {

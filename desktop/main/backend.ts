@@ -3,31 +3,36 @@ import fs from "node:fs";
 import { writeFileAtomic } from "./atomic";
 import path from "node:path";
 import os from "node:os";
-import { LarkCliChannel, MH_PROFILE, autoStartDecision, isBound, runOnce } from "../../src/channels/lark-cli";
+import { MH_PROFILE, autoStartDecision, isBound } from "../../src/channels/lark-cli";
 import { FeishuMirror } from "../../src/channels/mirror";
-import { sendOnlineNotice } from "../../src/channels/online-notice";
 import { loadImage, MAX_IMAGE_BYTES, MAX_IMAGES } from "../../src/models/images";
-import { SessionManager } from "../../src/channels/session";
-import { GroupMemory } from "../../src/channels/group-memory";
 import { dropRemovedProviders, loadConfig, parseConfig, type HarnessConfig } from "../../src/config";
-import { pruneTraces, readTrace, readTraceEnds } from "../../src/core/trace";
+import { TraceStore } from "./traces";
+import { SkillStore } from "./skills-store";
+import { ModelCache } from "./model-cache";
+import { RecommendCache } from "./recommend-cache";
+import { ConnectionCenter } from "./connection-center";
+import { ChannelLog } from "./channel-log";
+import { GroupDispatchBook } from "./group-dispatch";
+import { GroupRegistry } from "./group-registry";
+import { PluginRepoCenter } from "./plugin-repo-center";
+import { ChannelCenter } from "./channel-center";
+import { PluginCenter } from "./plugin-center";
+import { PluginHostCenter } from "./plugin-host-center";
 import type { AskAnswer, AskQuestion, HarnessEvent, Tool } from "../../src/core/types";
 import { McpManager } from "../../src/mcp/manager";
 import { firedPrompt, ScheduleBook, scheduleTool, waitTool } from "../../src/tools/schedule";
 import { loadProjectRules } from "../../src/prompt/rules";
-import { SKILL_NAME } from "../../src/prompt/skills";
 import { Runtime } from "../../src/runtime";
 import { probeKey } from "../../src/models/probe";
 import { CLI_PRESETS } from "../../src/models/cli-agent";
 import { checkAgyLogin, commandExists } from "../../src/models/cli-check";
 import { formatAcpError } from "../../src/models/acp-client";
 import { DEFAULT_ANTIGRAVITY_ACP_COMMAND } from "../../src/models/google-antigravity";
-import { pricingForModels } from "../../src/models/model-pricing";
 import { pingModel } from "../../src/models/ping";
 import { forgetAccount, listAccounts, rememberAccount, vendorKey } from "../../src/tools/provider-accounts";
-import { dwsCheckUpdate, dwsStatus, installCli, larkCheckUpdate, larkCreateProfile, larkProfileExists, larkStatus, loginCli, type LoginHooks } from "../../src/tools/cli-status";
+import { dwsCheckUpdate, dwsStatus, installCli, larkCheckUpdate, larkStatus, loginCli, type LoginHooks } from "../../src/tools/cli-status";
 import { feishuProjectSpaces, feishuProjectStatus } from "../../src/tools/feishu-project";
-import { PluginMarket } from "./plugins";
 import { AutomationEngine, type RunResult } from "./automation";
 import { DefectWatcher } from "./defects";
 import { dingtalkTransition, dingtalkTransitions, feishuRelatedBugs, feishuTransition, feishuTransitions, fetchDingtalkDefects, fetchFeishuDefects, fetchTesterMembers } from "./defects-source";
@@ -37,24 +42,21 @@ import { DbxBridge } from "./dbx";
 import { DshPlugins } from "./dsh-host";
 import { netError } from "./neterr";
 import { PluginHost } from "./pluginhost";
-import { PluginAi, type AiHost } from "./plugin-ai";
+import { PluginAi } from "./plugin-ai";
 import { ConnectionStore, plainBox, type SecretBox } from "./connections";
 import { SlsService } from "./sls-service";
 import type { SlsQueryReq } from "../shared/sls";
 import { testConnection } from "./conn-test";
 import { DbEngine } from "./db-engine";
-import { DEFAULTS, type ConnTestResult, type Connection, type ConnectionInput } from "../shared/connections";
+import { type ConnTestResult, type Connection, type ConnectionInput } from "../shared/connections";
 import { lostRepos, REPOS_BACKUP } from "./config-guard";
-import { checkRepoUrl, PluginRepos, seedRepos } from "./pluginrepos";
+import { checkRepoUrl, PluginRepos } from "./pluginrepos";
 import type { PluginReply, UiPlugin } from "../shared/pluginhost";
-import { TODO_PLUGIN_ID, pickTodayTodos, type HomeTodosDTO } from "../shared/todos";
+import { type HomeTodosDTO } from "../shared/todos";
 import type { Automation } from "../shared/automation";
-import { applyInstall, applyUninstall, DBX_CATALOG_URL, installedOf, isForeignId, OFFICIAL_REPO_URL, parseMarketplace, partsText, type LocalPluginInfo, type MarketResult, type PluginEntry, type PluginRepo, type PlatformInfo, type ResourceItem, type ResourceRec, type ResourceScan } from "../shared/plugins";
-import { fetchReadme, isRecKind, mcpRawFromReadme, topRepos, type RecRepo } from "./recommend";
-import { importGithubRepo, parseGithubUrl } from "./repo-import";
-import { copySkillFiles, PLATFORM_IDS, PLATFORM_NAME, platformFound, scanLocalFolder, scanPlatform, type LocalScan, type PlatformId } from "./local-import";
-import { ApprovalGate, approvalPrompt, replyBody, replyModeOf, type TaskGroupBinding } from "../../src/channels/group-task";
-import { sweepAttachments, withRetry } from "../../src/channels/feishu-api";
+import { DBX_CATALOG_URL, isForeignId, OFFICIAL_REPO_URL, type MarketResult, type PluginEntry, type PluginRepo, type PlatformInfo, type ResourceRec, type ResourceScan } from "../shared/plugins";
+import { topRepos } from "./recommend";
+import { ApprovalGate, approvalPrompt, replyBody, type TaskGroupBinding } from "../../src/channels/group-task";
 import { ProgressText, type StreamHandle } from "../../src/channels/stream";
 import type { IncomingMessage } from "../../src/channels/types";
 import { createChat, fetchWorkItemChat, inspectChat, parseChatRef, type WorkChat } from "../../src/tools/work-chat";
@@ -172,6 +174,94 @@ export class Backend {
   private rt!: Runtime;
   /** MCP 连接在配置重载之间保持，只重连有变化的服务 */
   private mcp = new McpManager();
+  /** 运行记录的列表/读取（从 backend 拆出的 traces.ts）：traceDir 惰性取当前配置 */
+  private traces = new TraceStore(() => this.resolve(this.config.traceDir));
+
+  // 通道日志（拆到 channel-log）：内存环+落盘+轮转在那边，这里只经 log() 委托打日志
+  private channelLog = new ChannelLog({ home: () => this.home, send: s => this.host.send("channel:log", s) });
+
+  // 群消息派发记账（拆到 group-dispatch）：在途登记/接单超时/ack-drop 在那边，界面就绪与群回复模式每次现取
+  // 群绑定登记（拆到 group-registry）：桌面端同步的群→任务映射三份状态在那边
+  private groupRegistry = new GroupRegistry();
+
+  // 插件仓库（拆到 plugin-repo-center）：种子预置读当前环境、测试读目录走 dbx 桥
+  // 插件市场/安装/资源导入（拆到 plugin-center）：配置与技能目录每次现取，插件宿主停机走回调
+  // 插件运行时与 AI 注入（拆到 plugin-host-center）：数据库/连接现取，DSH 桥走 PluginCenter
+  private pluginHostCenter = new PluginHostCenter({
+    home: () => this.home,
+    db: () => this.db,
+    clipboard: () => this.host.clipboard,
+    sendEvent: (id, method, params) => this.host.send("pluginhost:event", { id, method, params }),
+    sendBinary: (id, channel, data) => this.host.send("pluginhost:binary", { id, channel, data }),
+    listConnections: kind => this.connections.list().filter(c => c.kind === kind),
+    getConnection: id => {
+      const conn = this.connections.get(id);
+      return conn && { conn, secrets: this.connections.secretsOf(id) };
+    },
+    allConnections: () =>
+      this.connections.list().map(c => ({
+        name: c.name,
+        kind: c.kind,
+        ...(c.env ? { env: c.env } : {}),
+        ...(c.machine ? { machine: c.machine } : {}),
+        enabled: c.enabled,
+        ...(c.note ? { note: c.note } : {}),
+      })),
+    slsTools: () => this.sls.tools(),
+    dsh: () => this.pluginCenter.dsh(),
+  });
+
+  private pluginCenter = new PluginCenter({
+    home: () => this.home,
+    skillsDir: () => this.skillsDir,
+    configFile: () => this.configFile,
+    config: () => this.config,
+    saveConfig: t => this.saveConfig(t),
+    saveSkill: r => this.saveSkill(r),
+    stopPluginHost: async () => {
+      await this.pluginHostCenter.hostIfCreated()?.stopAll();
+    },
+    reposExtra: () => this.pluginRepos.extra(),
+  });
+
+  private pluginRepoCenter = new PluginRepoCenter({
+    file: () => path.join(this.home, "plugin-repos.json"),
+    dbxCatalogUrl: () => process.env.HARNESS_DBX_CATALOG || DBX_CATALOG_URL,
+    officialRepoUrl: () => {
+      const off = process.env.HARNESS_OFFICIAL_REPO;
+      return off === "none" ? null : off || OFFICIAL_REPO_URL;
+    },
+    testRepo: r => this.pluginCenter.dbx().testRepo(r),
+  });
+
+  private groupDispatchBook = new GroupDispatchBook({
+    ready: () => !!this.host.ready?.(),
+    sendInbound: p => this.host.send("group:inbound", p),
+    groupReply: () => this.config.channels.larkCli?.groupReply,
+  });
+
+  // 技能列表/读写（拆到 skills-store）：目录与工作区用惰性 getter、扫描走当前 Runtime，配置重载后仍取到新值
+  private skills = new SkillStore({ skillsDir: () => this.skillsDir, workspaceDir: () => this.workspaceDir, allSkills: ws => this.rt.allSkills(ws) });
+
+  // 模型列表缓存（拆到 model-cache）：provider 定义随配置重载变、探测走真实 probeKey，都用回调/注入取当前值
+  private modelListCache = new ModelCache({ cacheFile: () => path.join(this.home, "models-cache.json"), providerOf: n => this.config.providers[n], probe: probeKey });
+
+  // 推荐仓库缓存（拆到 recommend-cache）：落盘文件在数据 home、榜单拉取走真实 topRepos，都注入当前值
+  private recommend = new RecommendCache({ cacheFile: () => path.join(this.home, "recommend-cache.json"), fetchTop: kind => topRepos(fetch, kind) });
+
+  // 连接增删改查/测试/GitLab 一键建连/SLS（拆到 connection-center）：存储与 SLS 服务仍归 Backend 懒建，配置每次取当前值
+  private connectionCenter = new ConnectionCenter({
+    store: () => this.connections,
+    gitlab: () => ({ url: (this.config.gitHosts?.gitlab?.baseURL || "https://gitlab.com").trim().replace(/\/+$/, ""), token: this.getSecret("GITLAB_TOKEN"), enabled: hostEnabled(this.config.gitHosts, "gitlab") }),
+    evict: id => {
+      this.pluginHostCenter.hostIfCreated()?.forgetConnection(id);
+      void this._db?.closeConnection(id);
+    },
+    notifyChanged: () => this.host.send("connections:changed", null),
+    dbLogin: (fields, secrets) => this.db.probe({ fields } as never, secrets),
+    testConnection,
+    sls: () => this.sls,
+  });
   /** Agent 在对话里设的定时：到点把它留的话发回界面里同一个对话（只在内存里，关软件就没了） */
   private _schedules?: ScheduleBook;
   private get schedules(): ScheduleBook {
@@ -187,18 +277,34 @@ export class Backend {
     return this.runs.size > 0;
   }
   /** 飞书需求群里群主的消息：已派给界面里任务的对话、等着它开跑（reqId → 这条消息） */
-  private groupPending = new Map<string, { msg: IncomingMessage; mode: "stream" | "whole"; ack: (ok: boolean) => void; at: number; /** 任务名：卡片标题用 */ title?: string }>();
   /** 正在跑的群消息（runKey → 这条消息），/stop 和收尾用 */
   private groupActive = new Map<string, IncomingMessage>();
   /** 写 / 执行要不要继续：群里问群主，群主回「确认」才继续（群消息和群里的确认共用一个） */
   private groupGate = new ApprovalGate();
+
+  // 飞书通道生命周期（拆到 channel-center）：配置/Runtime 现取、群登记与审批门共用实例，见 channel-center.ts
+  private channelCenter = new ChannelCenter({
+    home: () => this.home,
+    config: () => this.config,
+    configText: () => this.configText(),
+    saveConfig: t => this.saveConfig(t),
+    runtime: () => this.rt,
+    log: l => this.log(l),
+    ready: () => !!this.host.ready?.(),
+    sendGroupLog: (taskId, e) => this.host.send("group:log", { taskId, ...e }),
+    keepAwake: on => this.host.keepAwake?.(on),
+    registry: this.groupRegistry,
+    gate: this.groupGate,
+    dispatch: (b, m) => this.groupDispatch(b, m),
+    stopGroup: chatId => this.groupStop(chatId),
+    cliSpec: k => this.cliSpec(k),
+    loggingIn: () => this.loggingIn,
+  });
   private pending = new Map<string, Pending>();
   private alwaysAllow = new Set<string>();
   private asks = new Map<string, { runKey: string; questions: AskQuestion[]; resolve: (a: AskAnswer[] | null) => void }>();
   private askSeq = 0;
   private approvalSeq = 0;
-  private lark?: LarkCliChannel;
-  private channelLogs: string[] = [];
   /** Antigravity 登录态缓存（提供方名 → 当时查的命令与是否已登录）：getState 同步读、refreshAgyLogin 异步刷 */
   private agyLogin = new Map<string, { cmd: string; ok: boolean }>();
 
@@ -346,7 +452,7 @@ export class Backend {
       if (!commandExists(cmd, this.home)) continue;
       void checkAgyLogin(cmd)
         .then(ok => this.agyLogin.set(name, { cmd, ok }))
-        .catch(() => {});
+        .catch(() => {}); // best-effort：失败不打断主流程，下次触发再试
     }
   }
 
@@ -380,7 +486,7 @@ export class Backend {
       .map(([n]) => n)
       .sort((a, b) => (a === this.config.defaultProvider ? -1 : b === this.config.defaultProvider ? 1 : 0))
       .slice(0, 4);
-    for (const n of names) void this.providerModels(n).catch(() => {});
+    for (const n of names) void this.providerModels(n).catch(() => {}); // 后台/预取失败不打断主流程，下次触发再试
   }
 
   /** 重新读取配置并重建 Runtime；失败时保留旧 Runtime */
@@ -391,13 +497,13 @@ export class Backend {
       config.traceDir = this.resolve(config.traceDir);
       // 桌面端默认放行：没明确写策略的风险等级一律 allow，不再弹「需要你确认」（危险命令规则、生产库只读、群访客只读仍然拦截）；想要审批，在设置 → 工具权限里改成「询问」
       config.guard = { ...config.guard, policy: { write: "allow", exec: "allow", network: "allow", ...config.guard.policy } };
-      this.rt = new Runtime(config, { mcp: this.mcp, home: this.home, extra: this.pluginAiExtra });
+      this.rt = new Runtime(config, { mcp: this.mcp, home: this.home, extra: this.pluginHostCenter.pluginAiExtra() });
       this.configError = undefined;
     } catch (e: any) {
       this.configError = e?.message ?? String(e);
       const fallback = parseConfig({});
       fallback.traceDir = this.resolve(fallback.traceDir);
-      this.rt ??= new Runtime(fallback, { mcp: this.mcp, home: this.home, extra: this.pluginAiExtra });
+      this.rt ??= new Runtime(fallback, { mcp: this.mcp, home: this.home, extra: this.pluginHostCenter.pluginAiExtra() });
     }
   }
 
@@ -448,7 +554,7 @@ export class Backend {
       providers,
       larkConfigured: !!this.config.channels.larkCli,
       larkBound: isBound(this.config.channels.larkCli),
-      channel: { running: !!this.lark, logs: this.channelLogs.slice(-200) },
+      channel: { running: this.channelCenter.running, logs: this.channelLog.recent() },
     };
   }
 
@@ -471,7 +577,7 @@ export class Backend {
       // 读不到旧文件就不备份，不挡保存
     }
     writeFileAtomic(this.configFile, text, { encoding: "utf8" });
-    const wasRunning = !!this.lark;
+    const wasRunning = this.channelCenter.running;
     this.channelStop();
     this.reload();
     void this.refreshAgyLogin();
@@ -480,7 +586,7 @@ export class Backend {
       if (autoStartDecision(this.config.channels.larkCli).start) this.channelStart();
       else {
         if (wasRunning) this.log("配置已更新，飞书通道已停止（没有可用的「允许的用户」）。");
-        void this.ensureChannel();
+        void this.channelCenter.ensureChannel();
       }
     }
     return { ok: true };
@@ -834,15 +940,9 @@ export class Backend {
     }
   }
 
-  private market = new PluginMarket();
-
-  /** 插件商店：自带插件 + 已启用的插件源 */
+  /** 插件商店：自带插件 + 已启用的插件源（在 PluginCenter，见 plugin-center.ts） */
   async pluginFetchUrl(url: string): Promise<{ ok: boolean; entries?: import("../shared/plugins").PluginEntry[]; skipped?: string[]; error?: string }> {
-    try {
-      return { ok: true, ...(await this.market.fetchPackage(url)) };
-    } catch (e) {
-      return { ok: false, error: e instanceof Error ? e.message : String(e) };
-    }
+    return this.pluginCenter.fetchUrl(url);
   }
 
   /** 插件仓库（官方 + 用户添加的第三方，存在数据目录里） */
@@ -867,84 +967,37 @@ export class Backend {
     }));
   }
 
-  private static readonly HOSTS_GITLAB_NAME = "GitLab（来自代码托管设置）";
-
-  /** 「设置 → 代码托管」里配过 GitLab 令牌吗？有的话可以一键建 GitLab 连接（令牌只在主进程里搬，不经过界面） */
+  // 连接的增删改查/测试、一键建 GitLab 连接、SLS 查询在 ConnectionCenter（connection-center.ts），这里只做委托，口径不变
   gitlabHostsInfo(): { hasToken: boolean; url: string; exists: boolean } {
-    const url = (this.config.gitHosts?.gitlab?.baseURL || "https://gitlab.com").trim().replace(/\/+$/, "");
-    return { hasToken: !!this.getSecret("GITLAB_TOKEN") && hostEnabled(this.config.gitHosts, "gitlab"), url, exists: this.connections.list().some(c => c.kind === "gitlab" && c.name === Backend.HOSTS_GITLAB_NAME) };
+    return this.connectionCenter.gitlabHostsInfo();
   }
 
   connectionFromHosts(): { ok: boolean; conn?: Connection; error?: string } {
-    const info = this.gitlabHostsInfo();
-    if (!info.hasToken) return { ok: false, error: "「设置 → 代码托管」里还没有填 GitLab 令牌" };
-    const exist = this.connections.list().find(c => c.kind === "gitlab" && c.name === Backend.HOSTS_GITLAB_NAME);
-    return this.connectionSave({
-      id: exist?.id,
-      kind: "gitlab",
-      name: Backend.HOSTS_GITLAB_NAME,
-      env: exist?.env ?? "生产",
-      machine: exist?.machine ?? "",
-      fields: { ...DEFAULTS.gitlab, ...(exist?.fields ?? {}), url: info.url, authMethod: "token" },
-      secrets: { token: this.getSecret("GITLAB_TOKEN") },
-    });
+    return this.connectionCenter.connectionFromHosts();
   }
 
   connectionList(): Connection[] {
-    return this.connections.list();
+    return this.connectionCenter.list();
   }
 
-  /** 打开编辑框时回显已保存的密码（框里默认是圆点，点眼睛才能看见） */
   connectionSecrets(id: string): Record<string, string> {
-    return this.connections.revealSecrets(String(id));
+    return this.connectionCenter.secrets(id);
   }
 
   connectionSave(input: ConnectionInput): { ok: boolean; conn?: Connection; error?: string } {
-    try {
-      const conn = this.connections.save(input);
-      if (input.id) {
-        this._pluginHost?.forgetConnection(input.id);
-        void this._db?.closeConnection(input.id);
-      }
-      this.host.send("connections:changed", null);
-      return { ok: true, conn };
-    } catch (e) {
-      return { ok: false, error: e instanceof Error ? e.message : String(e) };
-    }
+    return this.connectionCenter.save(input);
   }
 
   connectionRemove(id: string): { ok: boolean; error?: string } {
-    const r = this.connections.remove(id);
-    if (r.ok) {
-      this._pluginHost?.forgetConnection(id);
-      void this._db?.closeConnection(id);
-      this.host.send("connections:changed", null);
-      return { ok: true };
-    }
-    return { ok: false, error: r.usedBy ? `还有内嵌终端连接在用它：${r.usedBy.join("、")}，先改掉那边再删` : "这个连接已经不存在了" };
+    return this.connectionCenter.remove(id);
   }
 
   connectionToggle(id: string, enabled: boolean): { ok: boolean; error?: string } {
-    try {
-      this.connections.setEnabled(id, enabled);
-      if (!enabled) {
-        this._pluginHost?.forgetConnection(id);
-        void this._db?.closeConnection(id);
-      }
-      this.host.send("connections:changed", null);
-      return { ok: true };
-    } catch (e) {
-      return { ok: false, error: e instanceof Error ? e.message : String(e) };
-    }
+    return this.connectionCenter.setEnabled(id, enabled);
   }
 
-  /** 测试连接：用界面上填的内容，秘密留空时用已保存的 */
   connectionTest(input: ConnectionInput): Promise<ConnTestResult> {
-    const saved = input.id ? this.connections.secretsOf(input.id) : {};
-    return testConnection(input, saved, {
-      serverFields: id => this.connections.get(id)?.fields,
-      dbLogin: (fields, secrets) => this.db.probe({ fields } as never, secrets),
-    });
+    return this.connectionCenter.test(input);
   }
 
   private _sls?: SlsService;
@@ -953,249 +1006,77 @@ export class Backend {
     return (this._sls ??= new SlsService(() => this.connections));
   }
   slsProjects(connId: string) {
-    return this.sls.projects(String(connId));
+    return this.connectionCenter.slsProjects(connId);
   }
   slsLogstores(connId: string, project?: string) {
-    return this.sls.logstores(String(connId), project ? String(project) : undefined);
+    return this.connectionCenter.slsLogstores(connId, project);
   }
   slsQuery(req: SlsQueryReq) {
-    return this.sls.query({ ...req, connId: String(req.connId) });
+    return this.connectionCenter.slsQuery(req);
   }
 
-  private _repos?: PluginRepos;
+  // 插件仓库的预置/列表/增删启停/测试在 PluginRepoCenter（plugin-repo-center.ts），这里只做委托
   get pluginRepos(): PluginRepos {
-    // 起步预置官方仓库和 DBX 仓库；之后和别的仓库一样随便停用、删除。
-    // HARNESS_DBX_CATALOG / HARNESS_OFFICIAL_REPO（填 none 表示不预置）只在测试里用，让它们不联网
-    const off = process.env.HARNESS_OFFICIAL_REPO;
-    return (this._repos ??= new PluginRepos(path.join(this.home, "plugin-repos.json"), seedRepos(process.env.HARNESS_DBX_CATALOG || DBX_CATALOG_URL, off === "none" ? null : off || OFFICIAL_REPO_URL)));
+    return this.pluginRepoCenter.store();
   }
 
   pluginRepoList(): PluginRepo[] {
-    return this.pluginRepos.list();
+    return this.pluginRepoCenter.list();
   }
 
   async pluginRepoAdd(input: { id?: string; name?: string; url: string }): Promise<{ ok: boolean; error?: string }> {
-    try {
-      this.pluginRepos.add(input);
-      return { ok: true };
-    } catch (e) {
-      return { ok: false, error: e instanceof Error ? e.message : String(e) };
-    }
+    return this.pluginRepoCenter.add(input);
   }
 
-  /** 测试一个仓库地址：真的去读一次它的插件目录（不保存、不进缓存），成功给出插件数和几个名字，失败给原因 */
   async pluginRepoTest(input: { name?: string; url: string }): Promise<{ ok: boolean; count?: number; names?: string[]; error?: string }> {
-    try {
-      const url = checkRepoUrl(String(input.url ?? ""));
-      const got = await this.dbx.testRepo({ id: "test", name: String(input.name ?? "").trim() || "测试", url, enabled: true });
-      return { ok: true, count: got.entries.length, names: got.entries.slice(0, 5).map(e => e.name) };
-    } catch (e) {
-      return { ok: false, error: e instanceof Error ? e.message : String(e) };
-    }
+    return this.pluginRepoCenter.test(input);
   }
 
   pluginRepoRemove(id: string): { ok: boolean; error?: string } {
-    try {
-      return this.pluginRepos.remove(id) ? { ok: true } : { ok: false, error: "没有这个仓库" };
-    } catch (e) {
-      return { ok: false, error: e instanceof Error ? e.message : String(e) };
-    }
+    return this.pluginRepoCenter.remove(id);
   }
 
   pluginRepoToggle(id: string, enabled: boolean): { ok: boolean; error?: string } {
-    try {
-      this.pluginRepos.setEnabled(id, enabled);
-      return { ok: true };
-    } catch (e) {
-      return { ok: false, error: e instanceof Error ? e.message : String(e) };
-    }
+    return this.pluginRepoCenter.setEnabled(id, enabled);
   }
 
-  /** 装本地选的 / 拖进来的 .dbxp 包 */
   async pluginInstallPackage(bytes: Uint8Array): Promise<{ ok: boolean; id?: string; name?: string; version?: string; error?: string }> {
-    try {
-      await this._pluginHost?.stopAll(); // 覆盖安装时后台程序可能正占着文件
-      return { ok: true, ...this.dbx.installPackage(Buffer.from(bytes)) };
-    } catch (e) {
-      return { ok: false, error: e instanceof Error ? e.message : String(e) };
-    }
+    return this.pluginCenter.installPackage(bytes);
   }
 
   async pluginInstallUrl(url: string): Promise<{ ok: boolean; id?: string; name?: string; version?: string; error?: string }> {
-    try {
-      await this._pluginHost?.stopAll();
-      return { ok: true, ...(await this.dbx.installUrl(url)) };
-    } catch (e) {
-      return { ok: false, error: e instanceof Error ? e.message : String(e) };
-    }
+    return this.pluginCenter.installUrl(url);
   }
 
   pluginDir(): string {
-    return this.dbx.pluginDir;
+    return this.pluginCenter.pluginDir();
   }
 
-  private _dbx?: DbxBridge;
+  /** DBX 桥在 PluginCenter（见 plugin-center.ts），这里保留 getter 供插件安装/卸载路径使用 */
   private get dbx(): DbxBridge {
-    return (this._dbx ??= new DbxBridge(fetch, { repos: () => this.pluginRepos.extra(), localDir: process.env.HARNESS_PLUGINS_DIR || path.join(this.home, "plugins"), catalogUrl: process.env.HARNESS_DBX_CATALOG || undefined, dataDir: process.env.HARNESS_DBX_DIR || undefined, mcp: process.env.HARNESS_DBX_MCP ? { command: process.env.HARNESS_DBX_MCP, args: [] } : undefined }));
+    return this.pluginCenter.dbx();
   }
 
-  /** 插件商店：已启用的各个仓库里的插件（.dbxp），并带上本机 DBX 的情况。技能 / MCP / 规则 / 动作不是插件，在各自的设置页里管理 */
   async pluginMarket(refresh = false): Promise<MarketResult> {
-    const r: MarketResult = { entries: [], errors: [], dbx: this.dbx.info() };
-    const rep = await this.dbx.catalogReport(refresh);
-    r.entries = rep.entries;
-    r.errors.push(...rep.errors);
-    // 别家的插件（DSH、Codex、Claude）也放进「已安装」这张表里，界面不用分开处理
-    r.dbx!.local = { ...r.dbx!.local, ...this.dsh.localInfo(), ...this.bundleLocalInfo() };
-    return r;
+    return this.pluginCenter.marketList(refresh);
   }
 
-  /** 已装的插件包（Codex / Claude）：从配置里的安装记录读 */
-  private bundleLocalInfo(): Record<string, LocalPluginInfo> {
-    const out: Record<string, LocalPluginInfo> = {};
-    let cfg: Record<string, any>;
-    try {
-      cfg = this.readConfigObj();
-    } catch {
-      return out;
-    }
-    const all = installedOf(cfg);
-    for (const [id, rec] of Object.entries(all)) {
-      if (rec.kind !== "bundle") continue;
-      const parts = { skills: 0, mcp: 0, actions: 0, rules: 0 };
-      for (const m of rec.members ?? []) {
-        const k = all[m]?.kind;
-        if (k === "skill") parts.skills++;
-        else if (k === "mcp") parts.mcp++;
-        else if (k === "action") parts.actions++;
-        else if (k === "rule") parts.rules++;
-      }
-      out[id] = { version: rec.version ?? "", name: rec.name, ecosystem: rec.ecosystem, summary: `已装进本软件：${partsText(parts)}（可到对应的设置页里单独开关或删除）`, ui: false, backend: false, permissions: [], kinds: ["bundle"], tools: 0 };
-    }
-    return out;
-  }
-
-  private _dsh?: DshPlugins;
-  /** DSH 插件：安装和运行（装在 <数据目录>/dsh） */
+  /** DSH 桥在 PluginCenter（见 plugin-center.ts），这里保留 getter 供 AI 工具注入/信任/安装路径使用 */
   get dsh(): DshPlugins {
-    return (this._dsh ??= new DshPlugins({ dir: process.env.HARNESS_DSH_DIR || path.join(this.home, "dsh"), consentFile: path.join(this.home, "dsh-consent.json") }));
+    return this.pluginCenter.dsh();
   }
 
-  /** 装一个 Codex / Claude 插件包：把里面的技能、MCP、动作、规则拆开写进本软件的配置 */
+  /** 装/卸 Codex / Claude 插件包在 PluginCenter（见 plugin-center.ts），这里只做委托 */
   private async installBundle(id: string): Promise<{ version?: string; note?: string }> {
-    const entry = await this.dbx.findEntry(id);
-    if (!entry || entry.install.kind !== "bundle") throw new Error("插件目录里没有这个插件");
-    const got = await this.dbx.loadItems(id);
-    if (!got?.items.length) throw new Error(`这个插件包里没有本软件能用的内容（技能、MCP、命令、规则）${got?.notes.length ? `：${got.notes.slice(0, 2).join("；")}` : ""}`);
-    const items = got.items;
-    const cfg = this.readConfigObj();
-    const prev = installedOf(cfg)[id];
-    const members: string[] = [];
-    const notes: string[] = [...got.notes];
-    const skills: Array<{ it: PluginEntry }> = [];
-    for (const it of items) {
-      const ins = it.install;
-      if (ins.kind === "dbx" || ins.kind === "dsh" || ins.kind === "bundle") continue;
-      if (ins.kind === "skill" && !installedOf(cfg)[it.key] && fs.existsSync(path.join(this.skillsDir, ins.name))) {
-        notes.push(`技能「${ins.name}」本地已有同名的，没覆盖`);
-        continue;
-      }
-      applyInstall(cfg, it);
-      members.push(it.key);
-      if (ins.kind === "skill") skills.push({ it });
-    }
-    if (!members.length) throw new Error(notes.join("；") || "没有可以装的内容");
-    // 更新：新版本里没有了的旧内容一并清掉
-    for (const old of prev?.members ?? []) {
-      if (members.includes(old)) continue;
-      const r = applyUninstall(cfg, old);
-      if (r?.kind === "skill") this.removeSkillDir(r.ref);
-    }
-    cfg.plugins.installed[id] = { kind: "bundle", name: entry.name, version: entry.version, ref: id, at: Date.now(), members, ecosystem: entry.ecosystem };
-    const saved = this.saveConfig(JSON.stringify(cfg, null, 2));
-    if (!saved.ok) throw new Error(saved.error ?? "写入配置失败");
-    for (const { it } of skills) {
-      const ins = it.install as Extract<PluginEntry["install"], { kind: "skill" }>;
-      const w = this.saveSkill({ name: ins.name, description: ins.description, content: ins.content });
-      if (!w.ok) throw new Error(w.error);
-      const failed = await this.downloadSkillFiles(path.join(this.skillsDir, ins.name), ins.files ?? []);
-      if (failed.length) notes.push(`技能「${ins.name}」有 ${failed.length} 个附带文件没下载下来`);
-    }
-    return { version: entry.version, note: notes.length ? notes.join("；") : undefined };
-  }
-
-  private removeSkillDir(name: string): void {
-    const root = path.resolve(this.skillsDir);
-    const dir = path.resolve(root, name);
-    if (dir.startsWith(root + path.sep)) fs.rmSync(dir, { recursive: true, force: true });
+    return this.pluginCenter.installBundle(id);
   }
 
   private uninstallBundle(id: string): boolean {
-    const cfg = this.readConfigObj();
-    const rec = installedOf(cfg)[id];
-    if (!rec || rec.kind !== "bundle") return false;
-    for (const m of rec.members ?? []) {
-      const r = applyUninstall(cfg, m);
-      if (r?.kind === "skill") this.removeSkillDir(r.ref);
-    }
-    delete cfg.plugins.installed[id];
-    const saved = this.saveConfig(JSON.stringify(cfg, null, 2));
-    if (!saved.ok) throw new Error(saved.error ?? "写入配置失败");
-    return true;
+    return this.pluginCenter.uninstallBundle(id);
   }
 
   // ───────── 技能 / MCP / 规则 / 动作的「推荐」和「从 GitHub 导入」（不是插件，各在自己的设置页里用） ─────────
 
-  private resourceEntries = new Map<string, PluginEntry>();
-  private resourceScans = new Map<string, { at: number; entries: PluginEntry[]; skipped: string[] }>();
-
-  /** 这一项现在是不是还在配置里（用户在页面里删掉后，安装记录还在，所以要看实际有没有） */
-  private resourcePresent(cfg: Record<string, any>, rec: { kind: string; ref: string }): boolean {
-    if (rec.kind === "mcp") return !!cfg.mcpServers?.[rec.ref];
-    if (rec.kind === "action") return (cfg.actions ?? []).some((a: any) => a.id === rec.ref);
-    if (rec.kind === "rule") return (cfg.rules?.items ?? []).some((r: any) => r.id === rec.ref);
-    return fs.existsSync(path.join(this.skillsDir, rec.ref));
-  }
-
-  private toResourceItems(entries: PluginEntry[]): ResourceItem[] {
-    const cfg = this.readConfigObj();
-    const out: ResourceItem[] = [];
-    for (const e of entries) {
-      if (e.kind === "dbx" || e.kind === "dsh" || e.kind === "bundle") continue;
-      this.resourceEntries.set(e.key, e);
-      const rec = installedOf(cfg)[e.key];
-      out.push({
-        key: e.key,
-        kind: e.kind,
-        name: e.name,
-        description: e.description,
-        author: e.author,
-        tags: e.tags,
-        source: e.source,
-        homepage: e.homepage,
-        note: e.install.kind === "mcp" ? e.install.note : undefined,
-        added: !!rec && this.resourcePresent(cfg, rec),
-      });
-    }
-    return out;
-  }
-
-  private recCache: Record<string, { at: number; repos: RecRepo[] }> | undefined;
-  private recInflight = new Map<string, Promise<{ at: number; repos: RecRepo[] }>>();
-  private get recFile() {
-    return path.join(this.home, "recommend-cache.json");
-  }
-  private recLoad() {
-    if (!this.recCache) {
-      try {
-        const j = JSON.parse(fs.readFileSync(this.recFile, "utf8"));
-        this.recCache = j && typeof j === "object" ? j : {};
-      } catch {
-        this.recCache = {};
-      }
-    }
-    return this.recCache!;
-  }
 
   /**
    * 推荐：去 GitHub 按星标排行取这一类最高的 6 个仓库（不再是写死的列表）。
@@ -1203,300 +1084,63 @@ export class Backend {
    * 每一项是一个仓库；点「添加」时再去扫描它里面具体有什么（resourceScan），勾选后添加。
    */
   async resourceRecommended(kind: string, refresh = false): Promise<ResourceRec> {
-    if (!isRecKind(kind)) return { ok: false, items: [], error: `不支持的类型：${kind}` };
-    const cache = this.recLoad();
-    const hit = cache[kind];
-    const toItems = (repos: RecRepo[]): ResourceItem[] =>
-      repos.map(r => ({ key: `rec:${r.full}`, kind, name: r.full, description: r.description || "（仓库没有写简介）", author: r.full.split("/")[0], tags: r.topics.slice(0, 4), source: "GitHub 星标榜", homepage: r.url, added: false, stars: r.stars }));
-    if (hit && !refresh && Date.now() - hit.at < 12 * 3600_000) return { ok: true, items: toItems(hit.repos), at: hit.at };
-    let p = this.recInflight.get(kind);
-    if (!p) {
-      p = topRepos(fetch, kind).then(repos => ({ at: Date.now(), repos }));
-      this.recInflight.set(kind, p);
-      void p.finally(() => this.recInflight.delete(kind)).catch(() => {});
-    }
-    try {
-      const fresh = await p;
-      if (fresh.repos.length) {
-        cache[kind] = fresh;
-        try {
-          writeFileAtomic(this.recFile, JSON.stringify(cache));
-        } catch {
-          /* 缓存写不了不影响使用 */
-        }
-      }
-      return { ok: true, items: toItems(fresh.repos), at: fresh.at };
-    } catch (e) {
-      const error = e instanceof Error ? e.message : String(e);
-      if (hit) return { ok: true, items: toItems(hit.repos), stale: true, error, at: hit.at };
-      return { ok: false, items: [], error };
-    }
+    return this.recommend.recommended(kind, refresh);
   }
 
   /** 从 GitHub 仓库（链接或 owner/repo）或资源文件的直链里找技能 / MCP / 动作 / 规则；一次扫描的结果缓存 10 分钟 */
   async resourceScan(input: string, kind?: string): Promise<ResourceScan> {
-    try {
-      const raw = String(input ?? "").trim();
-      if (!raw) return { ok: false, error: "请填 GitHub 仓库链接（或 owner/repo）" };
-      const cacheKey = kind === "mcp" ? `${raw}|mcp` : raw;
-      const hit = this.resourceScans.get(cacheKey);
-      if (hit && Date.now() - hit.at < 10 * 60_000) return { ok: true, items: this.toResourceItems(hit.entries), skipped: hit.skipped };
-      const gh = parseGithubUrl(raw);
-      let got: { entries: PluginEntry[]; skipped: string[] };
-      if (gh) {
-        const name = `${gh.owner}/${gh.repo}${gh.dir ? `/${gh.dir}` : ""}`;
-        let found: { entries: PluginEntry[]; skipped: string[] } | undefined;
-        let failure: unknown;
-        try {
-          found = await importGithubRepo(fetch, gh, name, () => {
-            throw new Error("这是 DBX 插件目录，里面是插件不是技能 / MCP，请到「插件中心 → 设置 → 插件仓库」里添加");
-          });
-        } catch (e) {
-          failure = e;
-        }
-        // 大多数 MCP 项目没有 .mcp.json，只在 README 里贴一段配置：找 MCP 时再看一眼 README
-        if (kind === "mcp" && !gh.dir && !found?.entries.some(e => e.kind === "mcp")) {
-          try {
-            const md = await fetchReadme(fetch, `${gh.owner}/${gh.repo}`);
-            const extra = parseMarketplace(mcpRawFromReadme(gh.owner, gh.repo, md), name).entries;
-            if (extra.length) {
-              found = { entries: [...(found?.entries ?? []), ...extra], skipped: found?.skipped ?? [] };
-              failure = undefined;
-            }
-          } catch {
-            /* README 读不到就按原来的结果走 */
-          }
-        }
-        if (!found) throw failure;
-        got = found;
-      } else {
-        const url = checkRepoUrl(raw);
-        const res = await fetch(url, { signal: AbortSignal.timeout(20_000), headers: { accept: "application/json" } });
-        if (!res.ok) throw new Error(`HTTP ${res.status}`);
-        const text = await res.text();
-        if (text.length > 2_000_000) throw new Error("文件太大（超过 2MB）");
-        let json: unknown;
-        try {
-          json = JSON.parse(text);
-        } catch {
-          throw new Error("这个地址返回的不是 JSON 文件。请填 GitHub 仓库链接，或资源文件本身的直链");
-        }
-        const host = new URL(url).host;
-        const p = parseMarketplace(json, host);
-        got = { entries: p.entries, skipped: p.skipped };
-      }
-      this.resourceScans.set(cacheKey, { at: Date.now(), ...got });
-      return { ok: true, items: this.toResourceItems(got.entries), skipped: got.skipped };
-    } catch (e) {
-      return { ok: false, error: e instanceof Error ? e.message : String(e) };
-    }
+    return this.pluginCenter.resourceScan(input, kind);
   }
 
-  /** 本机来源的技能：条目 key → 技能所在的本机文件夹（添加时把附带文件拷过来） */
-  private localSkillDirs = new Map<string, string>();
-
-  private fromLocal(scan: LocalScan, source: string): ResourceScan {
-    const p = parseMarketplace(scan.raw, source);
-    for (const e of p.entries) {
-      const dir = scan.skillDirs.get(e.id);
-      if (dir) this.localSkillDirs.set(e.key, dir);
-    }
-    return { ok: true, items: this.toResourceItems(p.entries), skipped: [...scan.notes, ...p.skipped] };
-  }
-
-  /** 「加载」：用户选一个本机文件夹，在里面找技能 / MCP / 动作 / 规则 */
   async resourceScanLocal(dir: string): Promise<ResourceScan> {
-    try {
-      const d = String(dir ?? "").trim();
-      if (!d) return { ok: false, error: "请选择一个文件夹" };
-      return this.fromLocal(await scanLocalFolder(d), `本机:${d}`);
-    } catch (e) {
-      return { ok: false, error: e instanceof Error ? e.message : String(e) };
-    }
+    return this.pluginCenter.resourceScanLocal(dir);
   }
 
-  /** 「设置 → 模型」里添加过账号的平台（Cursor / Claude Code / Codex） */
-  private configuredPlatforms(): Set<PlatformId> {
-    const out = new Set<PlatformId>();
-    for (const c of Object.values(this.config.providers) as any[]) {
-      if (c?.type === "cursor-sdk") out.add("cursor");
-      else if (c?.type === "cli") {
-        const cmd = String(c.command ?? "").toLowerCase();
-        if (c.preset === "codex" || /codex/.test(cmd)) out.add("codex");
-        else if (c.preset === "claude-code" || /claude/.test(cmd)) out.add("claude");
-        else if (c.preset === "cursor-cli" || /cursor/.test(cmd)) out.add("cursor");
-      }
-    }
-    return out;
-  }
-
-  /** 「同步」能选的平台：哪些添加过账号、本机上有没有它的目录 */
   resourceSyncPlatforms(): PlatformInfo[] {
-    const have = this.configuredPlatforms();
-    return PLATFORM_IDS.map(id => ({ id, name: PLATFORM_NAME[id], configured: have.has(id), found: platformFound(id) }));
+    return this.pluginCenter.resourceSyncPlatforms();
   }
 
-  /** 「同步」：列出这个平台在本机已经有的技能 / MCP / 动作 / 规则，让用户挑着同步过来 */
   async resourceSyncScan(id: string): Promise<ResourceScan> {
-    try {
-      if (!(PLATFORM_IDS as string[]).includes(id)) return { ok: false, error: "不认识这个平台" };
-      return this.fromLocal(await scanPlatform(id as PlatformId), `同步:${PLATFORM_NAME[id as PlatformId]}`);
-    } catch (e) {
-      return { ok: false, error: e instanceof Error ? e.message : String(e) };
-    }
-  }
-
-  private readConfigObj(): Record<string, any> {
-    return JSON.parse(fs.readFileSync(this.configFile, "utf8").replace(/^\uFEFF/, "") || "{}");
+    return this.pluginCenter.resourceSyncScan(id);
   }
 
   /** 添加一项推荐 / 导入的技能、MCP、动作、规则：写进本软件的配置（技能同时写 SKILL.md） */
   async resourceAdd(key: string): Promise<{ ok: boolean; error?: string }> {
-    try {
-      const entry = this.resourceEntries.get(key);
-      if (!entry) return { ok: false, error: "找不到这一项了，请重新扫描一次" };
-      if (entry.install.kind === "dbx" || entry.install.kind === "dsh" || entry.install.kind === "bundle") return { ok: false, error: "这是插件，请到插件中心安装" };
-      const cfg = this.readConfigObj();
-      const ins = entry.install;
-      if (ins.kind === "skill" && !installedOf(cfg)[key] && fs.existsSync(path.join(this.skillsDir, ins.name))) {
-        return { ok: false, error: `已经有一个叫「${ins.name}」的技能了，先把它删掉或改名，免得被覆盖` };
-      }
-      applyInstall(cfg, entry);
-      const saved = this.saveConfig(JSON.stringify(cfg, null, 2));
-      if (!saved.ok) return { ok: false, error: saved.error ?? "写入配置失败" };
-      if (ins.kind === "skill") {
-        const w = this.saveSkill({ name: ins.name, description: ins.description, content: ins.content });
-        if (!w.ok) return { ok: false, error: w.error };
-        const localDir = this.localSkillDirs.get(key);
-        const skipped = localDir ? copySkillFiles(localDir, path.join(this.skillsDir, ins.name)) : await this.downloadSkillFiles(path.join(this.skillsDir, ins.name), ins.files ?? []);
-        if (skipped.length) return { ok: true, error: `技能已添加，但有 ${skipped.length} 个附带文件没${localDir ? "拷" : "下载"}过来：${skipped.slice(0, 3).join("、")}` };
-      }
-      return { ok: true };
-    } catch (e) {
-      return { ok: false, error: e instanceof Error ? e.message : String(e) };
-    }
+    return this.pluginCenter.resourceAdd(key);
   }
 
-  /** 把技能文件夹里的附带文件（脚本、参考资料）下载到技能目录；返回没下下来的文件。每个最大 1MB，总共最多 8MB */
-  private async downloadSkillFiles(dir: string, files: Array<{ path: string; url: string }>): Promise<string[]> {
-    const failed: string[] = [];
-    let total = 0;
-    const root = path.resolve(dir);
-    for (const f of files) {
-      try {
-        const target = path.resolve(root, f.path);
-        if (!target.startsWith(root + path.sep)) throw new Error("路径不安全");
-        let res = await fetch(f.url, { signal: AbortSignal.timeout(20_000) }).catch(() => undefined);
-        if (!res?.ok) {
-          // raw.githubusercontent.com 连不上时换 jsDelivr 的镜像：raw.../owner/repo/ref/path → cdn.jsdelivr.net/gh/owner/repo@ref/path
-          const m = /^https:\/\/raw\.githubusercontent\.com\/([^/]+)\/([^/]+)\/([^/]+)\/(.+)$/.exec(f.url);
-          res = m ? await fetch(`https://cdn.jsdelivr.net/gh/${m[1]}/${m[2]}@${m[3]}/${m[4]}`, { signal: AbortSignal.timeout(20_000) }) : res;
-        }
-        if (!res?.ok) throw new Error(`HTTP ${res?.status ?? "连不上"}`);
-        const buf = Buffer.from(await res.arrayBuffer());
-        if (buf.length > 1_000_000 || (total += buf.length) > 8_000_000) throw new Error("文件太大");
-        fs.mkdirSync(path.dirname(target), { recursive: true });
-        fs.writeFileSync(target, buf);
-      } catch {
-        failed.push(f.path);
-      }
-    }
-    return failed;
-  }
 
-  private _pluginHost?: PluginHost;
-  /** 插件运行时：界面文件服务 + 后台程序管理 */
+  /** 插件运行时与 AI 注入在 PluginHostCenter（见 plugin-host-center.ts），这里保留 getter 供内部路径使用 */
   get pluginHost(): PluginHost {
-    return (this._pluginHost ??= new PluginHost({
-      localDir: process.env.HARNESS_PLUGINS_DIR || path.join(this.home, "plugins"),
-      dataRoot: path.join(this.home, "plugin-data"),
-      consentFile: path.join(this.home, "plugin-consent.json"),
-      grantsFile: path.join(this.home, "plugin-db-grants.json"),
-      scopeSource: () => {
-        let config: unknown = {};
-        try {
-          config = JSON.parse(fs.readFileSync(path.join(this.home, "harness.config.json"), "utf8").replace(/^\uFEFF/, ""));
-        } catch {
-          /* 没有配置文件就按默认 */
-        }
-        const td = (config as { traceDir?: unknown } | null)?.traceDir;
-        return { traceDir: path.resolve(this.home, typeof td === "string" && td ? td : ".traces"), config };
-      },
-      db: this.db,
-      clipboard: this.host.clipboard,
-      // 仅自动化测试用：让后台程序可以是一段脚本（正式插件都是原生程序）
-      launch: process.env.HARNESS_PLUGIN_SCRIPT_HOST ? exe => ({ command: process.execPath, args: [exe], env: { ELECTRON_RUN_AS_NODE: "1" } }) : undefined,
-      onEvent: (id, method, params) => this.host.send("pluginhost:event", { id, method, params }),
-      onBinary: (id, channel, data) => this.host.send("pluginhost:binary", { id, channel, data }),
-      connections: {
-        list: kind => this.connections.list().filter(c => c.kind === kind),
-        get: id => {
-          const conn = this.connections.get(id);
-          return conn && { conn, secrets: this.connections.secretsOf(id) };
-        },
-      },
-    }));
+    return this.pluginHostCenter.host();
   }
 
-  private _pluginAi?: PluginAi;
-  /** 让 AI 使用已装插件的工具（开关记在 plugin-ai.json） */
   get pluginAi(): PluginAi {
-    return (this._pluginAi ??= new PluginAi(() => this.aiHost, path.join(this.home, "plugin-ai.json")));
+    return this.pluginHostCenter.ai();
   }
-
-  /** AI 能用的插件来自两处：DBX 插件（PluginHost）和 DSH 插件（DshPlugins），按 id 前缀分流 */
-  private aiHost: AiHost = {
-    aiPlugins: () => [...this.pluginHost.aiPlugins(), ...this.dsh.aiPlugins()],
-    aiTools: id => (id.startsWith("dsh:") ? this.dsh.aiTools(id) : this.pluginHost.aiTools(id)),
-    aiCall: (id, tool, args, conn, timeoutMs) => (id.startsWith("dsh:") ? this.dsh.aiCall(id, tool, args, conn, timeoutMs) : this.pluginHost.aiCall(id, tool, args, conn, timeoutMs)),
-  };
-
-  /** 交给 Runtime 的：用到时才建插件运行时，没开 AI 使用时什么都不做 */
-  private pluginAiExtra = {
-    tools: () => this.pluginAi.tools(),
-    prepare: () => this.pluginAi.prepare(),
-    readTools: () => this.sls.tools(),
-    connections: () =>
-      this.connections.list().map(c => ({
-        name: c.name,
-        kind: c.kind,
-        ...(c.env ? { env: c.env } : {}),
-        ...(c.machine ? { machine: c.machine } : {}),
-        enabled: c.enabled,
-        ...(c.note ? { note: c.note } : {}),
-      })),
-  };
 
   pluginAiList(): Promise<import("../shared/pluginhost").PluginAiInfo[]> {
-    return this.pluginAi.list();
+    return this.pluginHostCenter.aiList();
   }
 
   pluginAiSet(id: string, on: boolean): void {
-    this.pluginAi.setEnabled(String(id), !!on);
+    this.pluginHostCenter.aiSetEnabled(id, on);
   }
 
-  /** 连接类插件可选的连接 */
   pluginConnections(id: string): import("../shared/pluginhost").PluginConn[] {
-    return this.pluginHost.connectionsFor(id);
+    return this.pluginHostCenter.connectionsFor(id);
   }
 
   pluginUiList(): UiPlugin[] {
-    return this.pluginHost.list();
+    return this.pluginHostCenter.uiList();
   }
 
-  /** 首页「今日待办」：读「待办 Todo」插件的数据（用它自己的后台程序，和打开插件看到的是同一份） */
   async homeTodos(): Promise<HomeTodosDTO> {
-    const p = this.pluginHost.list().find(x => x.id.toLowerCase() === TODO_PLUGIN_ID);
-    if (!p) return { state: "none", items: [] };
-    if (!p.trusted) return { state: "untrusted", items: [] };
-    const r = await this.pluginHost.request(p.id, "backend.invoke", { method: "todos/load", params: {}, timeoutMs: 15_000 });
-    if (!r.ok) return { state: "error", items: [], error: r.error };
-    return { state: "ok", items: pickTodayTodos((r.result as { data?: unknown } | null)?.data) };
+    return this.pluginHostCenter.homeTodos();
   }
 
   pluginTrust(id: string, grants?: string[]): boolean {
-    if (isForeignId(id)) return this.dsh.trust(id);
-    return this.pluginHost.trust(id, Array.isArray(grants) ? grants.map(String) : undefined);
+    return this.pluginHostCenter.trust(id, grants);
   }
 
   /** 数据库页（工作台）：界面调用都走这里，异常变成 {ok:false}，不让它穿过进程边界 */
@@ -1508,17 +1152,16 @@ export class Backend {
     }
   }
 
-  /** 数据库类插件：能选的数据库连接，和已授权的 */
   pluginDbAccess(id: string): import("../shared/pluginhost").PluginDbAccess {
-    return this.pluginHost.dbAccess(id);
+    return this.pluginHostCenter.dbAccess(id);
   }
 
   pluginSetGrants(id: string, ids: string[]): void {
-    this.pluginHost.setGrants(id, Array.isArray(ids) ? ids.map(String) : []);
+    this.pluginHostCenter.setGrants(id, ids);
   }
 
   pluginRequest(id: string, method: string, params: unknown, scope?: unknown): Promise<PluginReply> {
-    return this.pluginHost.request(id, method, params, scope);
+    return this.pluginHostCenter.request(id, method, params, scope);
   }
 
   /** 直接把目录里的插件装到本软件的插件目录（下载 + 校验 + 解压），不需要 DBX */
@@ -1528,13 +1171,13 @@ export class Backend {
         if (id.startsWith("dsh:")) {
           const e = await this.dbx.findEntry(id);
           if (!e) throw new Error("插件目录里没有这个插件");
-          this.pluginAi.forget(id);
+          this.pluginHostCenter.forgetAi(id);
           const version = await this.dsh.install(e);
           return { ok: true, version, note: this.dsh.noteOf(id) };
         }
         return { ok: true, ...(await this.installBundle(id)) };
       }
-      await this._pluginHost?.stop(id); // 更新时先停掉后台程序，不然文件被占用
+      await this.pluginHostCenter.hostIfCreated()?.stop(id); // 更新时先停掉后台程序，不然文件被占用
       return { ok: true, version: await this.dbx.install(id) };
     } catch (e) {
       return { ok: false, error: netError(e) };
@@ -1545,16 +1188,16 @@ export class Backend {
     try {
       if (isForeignId(id)) {
         const done = id.startsWith("dsh:") ? await this.dsh.uninstall(id) : this.uninstallBundle(id);
-        if (done) this.pluginAi.forget(id, true);
+        if (done) this.pluginHostCenter.forgetAi(id, true);
         return done ? { ok: true } : { ok: false, error: "本软件里没有装这个插件" };
       }
       // 先挂上「卸载中」，再停后台：界面里的定时请求会把刚停掉的后台又拉起来，Windows 上它占着目录就删不掉
-      this._pluginHost?.beginRemove(id);
+      this.pluginHostCenter.hostIfCreated()?.beginRemove(id);
       try {
-        await this._pluginHost?.stop(id);
+        await this.pluginHostCenter.hostIfCreated()?.stop(id);
         return (await this.dbx.uninstallAsync(id)) ? { ok: true } : { ok: false, error: "本软件里没有装这个插件" };
       } finally {
-        this._pluginHost?.endRemove(id);
+        this.pluginHostCenter.hostIfCreated()?.endRemove(id);
       }
     } catch (e) {
       return { ok: false, error: e instanceof Error ? e.message : String(e) };
@@ -1566,7 +1209,7 @@ export class Backend {
   }
 
   async listTools(): Promise<ToolInfo[]> {
-    await this.rt.prepare().catch(() => {});
+    await this.rt.prepare().catch(e => console.error("[listTools] prepare 失败，工具列表可能不完整:", e));
     return this.rt.tools.map(t => ({ name: t.name, desc: t.description.split(/\r?\n/)[0].slice(0, 120), risk: t.risk }));
   }
 
@@ -1602,41 +1245,21 @@ export class Backend {
     return path.join(this.home, "skills");
   }
 
+  // 技能的列表/读取/新建/删除在 SkillStore（skills-store.ts），这里只做委托，口径不变
   listSkills(): SkillDTO[] {
-    const home = path.resolve(this.skillsDir).toLowerCase();
-    return this.rt.allSkills(this.workspaceDir).map(s => ({
-      name: s.name,
-      description: s.description,
-      source: s.source,
-      dir: s.dir,
-      enabled: s.enabled,
-      editable: s.source === "app" && path.resolve(s.dir).toLowerCase().startsWith(home),
-    }));
+    return this.skills.list();
   }
 
   readSkill(name: string): { ok: boolean; content?: string; error?: string } {
-    const s = this.rt.allSkills(this.workspaceDir).find(x => x.name === name);
-    if (!s) return { ok: false, error: "找不到该技能" };
-    return { ok: true, content: fs.readFileSync(s.file, "utf8") };
+    return this.skills.read(name);
   }
 
   saveSkill(req: { name: string; description: string; content: string }): { ok: boolean; error?: string } {
-    const name = String(req.name ?? "").trim();
-    if (!SKILL_NAME.test(name)) return { ok: false, error: "技能名只能包含字母、数字、短横线和下划线，且不超过 64 个字符" };
-    const desc = String(req.description ?? "").replace(/\r?\n/g, " ").trim();
-    const body = String(req.content ?? "").trim();
-    if (!body) return { ok: false, error: "技能内容不能为空" };
-    const dir = path.join(this.skillsDir, name);
-    fs.mkdirSync(dir, { recursive: true });
-    writeFileAtomic(path.join(dir, "SKILL.md"), `---\nname: ${name}\ndescription: ${JSON.stringify(desc)}\n---\n${body}\n`);
-    return { ok: true };
+    return this.skills.save(req);
   }
 
   deleteSkill(name: string): { ok: boolean; error?: string } {
-    const s = this.listSkills().find(x => x.name === name);
-    if (!s?.editable) return { ok: false, error: "只能删除在这里新建的技能" };
-    fs.rmSync(s.dir, { recursive: true, force: true });
-    return { ok: true };
+    return this.skills.remove(name);
   }
 
   rulesPreview(): RuleFileDTO[] {
@@ -1644,69 +1267,9 @@ export class Backend {
     return loadProjectRules(this.workspaceDir).map(f => ({ file: f.file, title: f.title, kind: f.kind, description: f.description, chars: f.chars }));
   }
 
-  private modelCache?: Record<string, { at: number; res: KeyProbeDTO }>;
-  private modelInflight = new Map<string, Promise<KeyProbeDTO>>();
-  private static MODEL_TTL = 10 * 60_000;
-
-  private modelCacheFile(): string {
-    return path.join(this.home, "models-cache.json");
-  }
-
-  private loadModelCache(): Record<string, { at: number; res: KeyProbeDTO }> {
-    if (!this.modelCache) {
-      try {
-        this.modelCache = JSON.parse(fs.readFileSync(this.modelCacheFile(), "utf8"));
-      } catch {
-        this.modelCache = {};
-      }
-    }
-    return this.modelCache!;
-  }
-
-  /**
-   * 某个 provider 的可选模型：先看缓存（内存 + 磁盘，Key 变了自动失效），过期或 refresh 才联网；
-   * 同一 provider 的并发请求合并成一次；只取模型，不查账号信息。
-   */
+  // 某个 provider 的可选模型走 ModelCache（model-cache.ts）：内存+磁盘缓存/Key 指纹失效/并发去重都在那边，这里只做委托
   providerModels(name: string, opts: { refresh?: boolean; cacheOnly?: boolean } = {}): Promise<KeyProbeDTO> {
-    const c: any = this.config.providers[name];
-    if (!c) return Promise.resolve({ ok: false, error: `未知 provider：${name}` });
-    // 版本段（v3）：Google 改 ACP 后列表口径变了，旧缓存自动失效
-    const key = [
-      name,
-      c.type,
-      "v3",
-      c.baseURL ?? "",
-      c.command ?? "",
-      createHash("sha1")
-        .update(String(c.apiKey ?? ""))
-        .digest("hex")
-        .slice(0, 12),
-    ].join("|");
-    const cache = this.loadModelCache();
-    const hit = cache[key];
-    const withPricing = (res: KeyProbeDTO): KeyProbeDTO => (res.models?.length ? { ...res, pricing: pricingForModels(c.type, res.models) } : res);
-    if (opts.cacheOnly) return Promise.resolve(hit ? { ...withPricing(hit.res), cached: true, at: hit.at } : { ok: false, cached: true });
-    if (hit && !opts.refresh && Date.now() - hit.at < Backend.MODEL_TTL) return Promise.resolve({ ...withPricing(hit.res), cached: true, at: hit.at });
-    const running = this.modelInflight.get(key);
-    if (running) return running;
-    const p = probeKey({ type: c.type, baseURL: c.baseURL, apiKey: c.apiKey, command: c.command, skipUser: true })
-      .then((r): KeyProbeDTO => {
-        const at = Date.now();
-        if (r.ok && r.models?.length) {
-          cache[key] = { at, res: { ok: true, models: r.models, labels: r.labels, ...(r.pricing ? { pricing: r.pricing } : {}) } };
-          try {
-            writeFileAtomic(this.modelCacheFile(), JSON.stringify(cache));
-          } catch {
-            /* 缓存写不进去不影响使用 */
-          }
-          return { ...r, at };
-        }
-        // 联网失败但手上有旧列表：继续给旧的（标明是缓存），比报错有用
-        return hit ? { ...withPricing(hit.res), cached: true, at: hit.at } : r;
-      })
-      .finally(() => this.modelInflight.delete(key));
-    this.modelInflight.set(key, p);
-    return p;
+    return this.modelListCache.list(name, opts);
   }
 
   // ───────────── API Key（.env）与模型列表 ─────────────
@@ -1802,8 +1365,7 @@ export class Backend {
       if (Date.now() - tomb < 120_000) ac.abort();
     }
     // 这一轮是群里问的：过程 / 结果发回群里；写 / 执行要不要继续在群里问群主（不是等界面上点）；不向群主「提问」，因为人可能不在电脑前
-    const g = req.groupReq ? this.groupPending.get(req.groupReq) : undefined;
-    if (req.groupReq) this.groupPending.delete(req.groupReq);
+    const g = req.groupReq ? this.groupDispatchBook.take(req.groupReq) : undefined;
     if (g) this.groupActive.set(req.runKey, g.msg);
     // 卡片上要展示的：任务名当标题、被问的问题（原始消息，不带任务提示）、模型名；工具清单随运行过程更新
     const cardModel = req.model || (g ? this.rt.registry.modelOf(req.provider) : undefined);
@@ -2096,7 +1658,7 @@ export class Backend {
   private async runAutomation(a: Automation, signal: AbortSignal): Promise<RunResult> {
     const key = `auto:${a.id}:${Date.now()}`;
     try {
-      await this.rt.prepare().catch(() => {});
+      await this.rt.prepare().catch(e => console.error("[runAutomation] prepare 失败，继续跑:", e));
       const off = a.access === "ask" ? undefined : this.rt.tools.filter(t => t.risk === "write" || t.risk === "exec").map(t => t.name);
       const loginErr = await this.antigravityLoginError(a.provider || this.config.defaultProvider);
       if (loginErr) throw new Error(loginErr);
@@ -2202,101 +1764,22 @@ export class Backend {
   // ───────────── Trace ─────────────
 
   listTraces(): TraceInfo[] {
-    const dir = this.resolve(this.config.traceDir);
-    if (!fs.existsSync(dir)) return [];
-    // 很久以前的旧 trace 顺手清掉（超 30 天且不在最近 200 个里），不然会越攒越多几百 MB
-    pruneTraces(dir);
-    const files = fs
-      .readdirSync(dir)
-      .filter(f => f.endsWith(".jsonl"))
-      .map(f => {
-        const file = path.join(dir, f);
-        try {
-          const st = fs.statSync(file);
-          return { f, file, mtime: st.mtimeMs, size: st.size };
-        } catch {
-          return undefined;
-        }
-      })
-      .filter((x): x is { f: string; file: string; mtime: number; size: number } => !!x)
-      .sort((a, b) => b.mtime - a.mtime)
-      .slice(0, 300);
-    return files.map(({ f, file, mtime, size }) => {
-      let input = "";
-      let provider = "";
-      let reason = "";
-      // 只读首尾两行，不把每个几 MB 的 trace 整份读进来（否则打开「历史运行」会卡住主进程）
-      const { first, last } = readTraceEnds(file);
-      const e = first?.event;
-      if (e?.type === "run_start") {
-        input = e.input;
-        provider = e.provider;
-      }
-      const l = last?.event;
-      if (l?.type === "done") reason = l.reason;
-      return { file, name: f.replace(/\.jsonl$/, ""), mtime, size, input, provider, reason };
-    });
+    return this.traces.list();
   }
 
   readTrace(file: string): TraceLineDTO[] {
-    const dir = this.resolve(this.config.traceDir);
-    const abs = path.resolve(file);
-    // 只允许读 trace 目录内的 jsonl，防止渲染进程被利用来读任意文件
-    if (path.dirname(abs).toLowerCase() !== dir.toLowerCase() || !abs.endsWith(".jsonl")) {
-      throw new Error("非法的 trace 路径");
-    }
-    return readTrace(abs).map(l => ({ ts: l.ts, event: l.event }));
+    return this.traces.read(file);
   }
 
   // ───────────── 飞书通道 ─────────────
 
+  /** 通道日志统一入口：内存环+落盘+轮转在 ChannelLog（channel-log.ts），这里只做委托 */
   private log(line: string) {
-    const s = `${new Date().toLocaleTimeString()} ${line}`;
-    this.channelLogs.push(s);
-    if (this.channelLogs.length > 500) this.channelLogs.splice(0, 100);
-    this.host.send("channel:log", s);
+    this.channelLog.log(line);
   }
 
   channelStart(): { ok: boolean; error?: string } {
-    if (this.lark) return { ok: true };
-    const cfg = this.config.channels.larkCli;
-    if (!cfg) return { ok: false, error: "配置里没有 channels.larkCli，请先在「设置」里添加" };
-    const sessions = new SessionManager(
-      this.rt,
-      l => this.log(l),
-      {
-        binding: chatId => this.taskGroups.get(chatId),
-        repoPath: name => this.config.repos[name]?.path,
-        defaultReply: () => this.config.channels.larkCli?.groupReply ?? "stream",
-        siblings: chatId => this.groupSiblings.get(chatId) ?? [],
-        dispatch: (b, msg) => this.groupDispatch(b, msg),
-        stop: chatId => this.groupStop(chatId),
-        tasks: () => this.openTasks,
-        // 群成员在群里问的、主进程里答的：同步给界面，记进任务的事件流（界面没开就算了，只是少一条记录）
-        record: (b, e) => {
-          if (this.host.ready?.()) this.host.send("group:log", { taskId: b.taskId, ...e });
-        },
-      },
-      this.groupGate,
-      undefined,
-      undefined,
-      // 群记忆落数据目录，重启后还在（群里交代的找谁/负责人等信息记下来，答疑时带上）
-      new GroupMemory(path.join(this.home, "group-memory.jsonl"), { onError: e => this.log(`[group-memory] 写入群记忆失败：${e instanceof Error ? e.message : String(e)}`) }),
-    );
-    // 群里发来的图片 / 文件下载到数据目录下（超过 30 天的顺手清掉）
-    const attachDir = path.join(this.home, "feishu-attachments");
-    sweepAttachments(attachDir);
-    const ch = new LarkCliChannel(cfg, l => this.log(l), undefined, { attachDir, stateFile: path.join(this.home, "feishu-seen.json"), mentionFile: path.join(this.home, "group-mentions.json") });
-    ch.start(
-      m => void sessions.handle(m),
-      a => {
-        if (!sessions.handleAction(a)) this.log("[feishu-cli] 收到卡片点击，但对应的确认已经过期或不是你本人点的");
-      },
-    );
-    this.lark = ch;
-    this.host.keepAwake?.(true);
-    this.log("飞书通道启动中…");
-    return { ok: true };
+    return this.channelCenter.start();
   }
 
   /**
@@ -2304,41 +1787,15 @@ export class Backend {
    * 界面还没加载好、或界面说接不了（任务被删了等）就返回 false，由会话在主进程里答
    */
   private async groupDispatch(b: TaskGroupBinding, msg: IncomingMessage): Promise<boolean> {
-    if (!this.host.ready?.()) return false;
-    // 派出去很久都没开跑的（任务被删了、界面重载过）清掉，免得越攒越多
-    for (const [k, v] of this.groupPending) if (Date.now() - v.at > 6 * 3600_000) this.groupPending.delete(k);
-    const reqId = `g${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`;
-    const ok = await new Promise<boolean>(resolve => {
-      const timer = setTimeout(() => resolve(false), 8000);
-      this.groupPending.set(reqId, {
-        msg,
-        mode: replyModeOf(b, this.config.channels.larkCli?.groupReply),
-        title: b.title,
-        at: Date.now(),
-        ack: v => (clearTimeout(timer), resolve(v)),
-      });
-      this.host.send("group:inbound", { reqId, taskId: b.taskId, text: msg.text, ...(msg.guest ? { guest: true, from: msg.userName ?? "" } : {}), ...(msg.fromBot ? { fromBot: true, from: msg.userName ?? "" } : {}), ...(msg.context ? { context: msg.context } : {}), ...(msg.images?.length ? { images: msg.images } : {}) });
-    });
-    if (!ok) this.groupPending.delete(reqId);
-    return ok;
+    return this.groupDispatchBook.dispatch(b, msg);
   }
 
-  /** 界面回复：这条群消息接了没有、前面有任务在跑要不要排队 */
   groupAck(reqId: string, ok: boolean, queued: boolean): boolean {
-    const p = this.groupPending.get(reqId);
-    // 已经超时被主进程自己接手了（或不存在）：返回 false，界面就不要再跑这一条，免得同一条消息跑两遍
-    if (!p) return false;
-    p.ack(ok);
-    if (ok && queued) void p.msg.reply("收到，前面这个任务还在进行，做完就处理你这条。").catch(() => {});
-    return ok;
+    return this.groupDispatchBook.ack(reqId, ok, queued);
   }
 
-  /** 界面接了又没法处理（排队期间任务被删了等）：告诉群里 */
   groupDrop(reqId: string, why: string): void {
-    const p = this.groupPending.get(reqId);
-    if (!p) return;
-    this.groupPending.delete(reqId);
-    void p.msg.reply(why).catch(() => {});
+    this.groupDispatchBook.drop(reqId, why);
   }
 
   /** 群主在群里发 /stop：中断这个群正在跑的任务 */
@@ -2353,37 +1810,11 @@ export class Backend {
     return n > 0;
   }
 
-  /** 软件里的对话和结果同步到飞书智能体（配置每次现读，设置里改了立刻生效） */
-  /** 需求群 → 绑定的任务（桌面端同步过来；飞书群里的提问据此按需求回答） */
-  private taskGroups = new Map<string, TaskGroupBinding>();
-  private openTasks: TaskGroupBinding[] = [];
-  /** 群 → 绑定在它上面的所有任务标题（一个群绑了好几个任务时，只有第一个生效，群里会提示） */
-  private groupSiblings = new Map<string, string[]>();
+  /** 桌面端同步群绑定（登记在 GroupRegistry，见 group-registry.ts） */
   syncTaskGroups(list: TaskGroupBindingDTO[]): void {
-    const m = new Map<string, TaskGroupBinding>();
-    const sib = new Map<string, string[]>();
-    // 所有没完成的任务（含没关联群的）：飞书里发 /任务 列出来给你选
-    this.openTasks = list
-      .filter(b => b && typeof b.taskId === "string" && b.taskId && typeof b.title === "string")
-      .sort((a, b) => (b.updated ?? 0) - (a.updated ?? 0))
-      .map(b => ({ groupId: typeof b.groupId === "string" ? b.groupId : "", taskId: b.taskId, title: b.title, briefing: String(b.briefing ?? ""), repos: Array.isArray(b.repos) ? b.repos : [], reply: b.reply, provider: b.provider, model: b.model }));
-    for (const b of list) {
-      if (!b || typeof b.groupId !== "string" || !b.groupId) continue;
-      if (!m.has(b.groupId)) m.set(b.groupId, { ...b, repos: Array.isArray(b.repos) ? b.repos : [] });
-      sib.set(b.groupId, [...(sib.get(b.groupId) ?? []), String(b.title ?? "")]);
-    }
-    this.taskGroups = m;
-    this.groupSiblings = sib;
+    this.groupRegistry.sync(list);
   }
 
-  private _mirror?: FeishuMirror;
-  private mirror(): FeishuMirror {
-    return (this._mirror ??= new FeishuMirror(
-      () => this.config.channels.larkCli,
-      cfg => withRetry((a, s) => runOnce(cfg, a, s), l => this.log(l)),
-      l => this.log(l),
-    ));
-  }
 
   /**
    * 飞书「登录」（设置 → 办公集成）：没有专属机器人就创建，有就直接连接。
@@ -2393,167 +1824,44 @@ export class Backend {
    * 3. 把配置绑定到 M-Harness（binArgs 指向专属配置）、把你加进「允许的用户」，启动通道，并发一条欢迎语
    */
   async feishuSetup(hooks: LoginHooks): Promise<FeishuSetupResult> {
-    const bin = this.config.channels.larkCli?.bin ?? "lark-cli";
-    const base = { bin };
-    const spec = { bin, binArgs: ["--profile", MH_PROFILE] };
-    const v = await larkStatus(base);
-    if (!v.installed) return { ok: false, message: v.detail ?? "没有找到 lark-cli，请重装软件或在设置里指定路径" };
-    if (this.loggingIn.has("lark")) return { ok: false, message: "已经有一个飞书登录流程在进行" };
-    this.loggingIn.add("lark");
-    try {
-      const had = await larkProfileExists(base, MH_PROFILE);
-      if (!had) {
-        hooks.onStep?.("正在创建 M-Harness 专属的飞书机器人…");
-        const c = await larkCreateProfile(base, MH_PROFILE, hooks);
-        if (!c.ok) return { ok: false, message: c.message };
-      }
-      let st = await larkStatus(spec);
-      if (!st.openId) {
-        hooks.onStep?.("正在授权登录飞书…");
-        const r = await loginCli("lark", spec, hooks);
-        if (!r.ok) return { ok: false, message: r.message };
-        st = await larkStatus(spec);
-      }
-      if (!st.openId) return { ok: false, message: "没有读到你的飞书账号，请重试一次" };
-      if (!st.botReady) return { ok: false, message: "机器人还没就绪（应用配置没有完成），请重试一次" };
-
-      hooks.onStep?.("正在保存设置并启动飞书通道…");
-      const bound = this.bindLark(st.openId);
-      if (!bound.ok) return { ok: false, message: bound.error };
-      this.channelStart();
-
-      hooks.onStep?.("正在飞书里给你发一条欢迎消息…");
-      const w = await this.mirror().welcome(
-        ["🤖 **你的 M-Harness 智能体已就绪**", "", "- 在这里给我发消息，就能和软件里的模型对话（默认只读）", "- 你在软件里的对话和运行结果，也会同步到这个聊天里，手机上随时能看"].join("\n"),
-      );
-      if (!w.ok) this.log(`欢迎消息没发出去：${w.error}`);
-      return { ok: true, message: had ? "已连接 M-Harness 专属的飞书机器人" : "已创建 M-Harness 专属的飞书机器人并启动", user: st.user, welcomed: w.ok };
-    } finally {
-      this.loggingIn.delete("lark");
-    }
+    return this.channelCenter.feishuSetup(hooks);
   }
 
-  /** 机器人前置检查（不发消息）：绑定 / 登录 / 机器人身份 / 通道 / 最近收到消息 */
+  /** 飞书镜像同步在 ChannelCenter（通道本体随 M6 第十块搬走），这里只做委托 */
+  private mirror(): FeishuMirror {
+    return this.channelCenter.mirror();
+  }
+
   async feishuBotCheck(): Promise<FeishuBotTestResult> {
-    const steps: FeishuBotTestResult["steps"] = [];
-    const push = (name: string, ok: boolean, detail?: string) => void steps.push({ name, ok, detail });
-    const done = (message: string, lastInboundAt?: number): FeishuBotTestResult => ({ ok: steps.every(s => s.ok), steps, message, lastInboundAt });
-    const cfg = this.config.channels.larkCli;
-    if (!cfg || !isBound(cfg)) {
-      push("机器人已绑定", false, "还没有 M-Harness 专属的飞书机器人：点上面飞书（lark-cli）的「登录」会自动创建并绑定");
-      return done("还没有机器人");
-    }
-    const st = await larkStatus(this.cliSpec("lark"));
-    push("飞书连接就绪", st.authenticated && !!st.botReady, st.authenticated ? (st.botReady ? undefined : "机器人应用还没配置完成，重新点一次「登录」") : st.detail ?? "还没登录飞书");
-    if (!(st.authenticated && st.botReady)) return done("飞书还没连通");
-    const at = this.lark?.lastInboundAt;
-    push("消息通道运行中", !!this.lark, this.lark ? undefined : cfg.allowUsers?.length ? "通道没有运行，查看通道运行日志" : "还没有「允许的用户」，通道不会启动");
-    return done(steps.every(s => s.ok) ? "前置检查全部通过" : "有一项没通过", at);
+    return this.channelCenter.feishuBotCheck();
   }
 
-  /** 机器人打招呼：往你和机器人的聊天里真发一条消息，用来确认「发消息」是通的 */
   async feishuBotHello(): Promise<{ ok: boolean; message: string }> {
-    const cfg = this.config.channels.larkCli;
-    if (!cfg || !isBound(cfg)) return { ok: false, message: "还没有机器人，先点飞书（lark-cli）的「登录」" };
-    const w = await this.mirror().welcome(["👋 **我是 M-Harness 机器人**", "", "收到这条消息，说明「发消息」是通的。", "再给我回复一句话，就能测试「收消息」。"].join("\n"));
-    return w.ok ? { ok: true, message: "已发送，去飞书里看看机器人的聊天；再回复它一句话可以测试接收" } : { ok: false, message: w.error ?? "发送失败" };
+    return this.channelCenter.feishuBotHello();
   }
 
-  /** 把 M-Harness 绑定到专属机器人：binArgs 指向专属配置，并把登录的本人加进「允许的用户」（保存后按新配置自动启动通道） */
-  private bindLark(openId: string): { ok: true } | { ok: false; error: string } {
-    let cfg: any;
-    try {
-      cfg = JSON.parse(this.configText().replace(/^\uFEFF/, ""));
-    } catch {
-      return { ok: false, error: "配置文件读不了，请先修好配置文件" };
-    }
-    cfg.channels ??= {};
-    const lark = (cfg.channels.larkCli ??= { bin: "lark-cli" });
-    // open_id 是跟着机器人（应用）走的：换了机器人，旧名单里的 id 在新机器人这里没用，要重来
-    const keep = isBound(lark) && Array.isArray(lark.allowUsers) ? lark.allowUsers : [];
-    lark.binArgs = ["--profile", MH_PROFILE];
-    lark.allowUsers = Array.from(new Set([...keep, openId]));
-    const saved = this.saveConfig(JSON.stringify(cfg, null, 2));
-    return saved.ok ? { ok: true } : { ok: false, error: saved.error ?? "保存设置失败" };
-  }
-
-  /** 打开软件时自动启动飞书通道（默认开启，没有手动启停的按钮） */
   autoStartChannel(): void {
-    if (process.env.HARNESS_NO_SETUP) return;
-    void this.ensureChannel();
+    this.channelCenter.autoStart();
   }
 
-  /**
-   * 打开软件时飞书全自动对接（办公平台是飞书时）：
-   * 已绑定 → 直接启动通道；专属机器人已登录但没绑定 → 补绑定；本机还没有专属机器人 → 自动创建（浏览器里确认一次）并绑定、启动、发欢迎语。
-   * 每次启动只尝试一次；失败只记日志，不弹窗打扰，也不影响其它功能。
-   */
   async autoConnectFeishu(hooks: LoginHooks): Promise<void> {
-    if (process.env.HARNESS_NO_SETUP) return;
-    const active = this.config.office?.active;
-    if (active && active !== "feishu") return;
-    if (this.config.channels.larkCli?.autoStart === false) return;
-    await this.ensureChannel();
-    if (isBound(this.config.channels.larkCli)) return;
-    this.log("本机还没有 M-Harness 专属的飞书机器人，正在自动创建（需要在浏览器里确认一次）…");
-    const r = await this.feishuSetup(hooks);
-    this.log(r.ok ? `飞书自动对接完成：${r.message}` : `飞书自动对接没有完成：${r.message}（可到「设置 → 办公集成」点飞书的「登录」重试）`);
+    return this.channelCenter.autoConnect(hooks);
   }
 
-  private ensuring = false;
-  /**
-   * 通道默认开启：绑定了 M-Harness 专属机器人就自动启动。
-   * - 没绑定：不借用本机别的软件的机器人。专属机器人已经登录好（比如上次创建到一半退出）就补绑定，否则等用户在「设置 → 办公集成」点飞书的「登录」创建
-   * - 绑定了但没设「允许的用户」：用这个机器人登录的本人补上（只有你自己能驱动它）再启动
-   */
-  private async ensureChannel(): Promise<void> {
-    const cfg = this.config.channels.larkCli;
-    if (this.lark || this.ensuring) return;
-    if (cfg?.autoStart === false) return;
-    if (cfg && autoStartDecision(cfg).start) {
-      this.channelStart();
-      return;
-    }
-    this.ensuring = true;
-    try {
-      const st = await larkStatus(this.cliSpec("lark"));
-      if (!st.openId || !st.botReady) {
-        this.log("飞书通道还没启动：还没有 M-Harness 专属的飞书机器人");
-        return;
-      }
-      const b = this.bindLark(st.openId); // 保存后会按新配置自动启动
-      if (b.ok) this.log("已绑定 M-Harness 专属飞书机器人，并把你自己加进「允许的用户」，飞书通道自动启动");
-    } finally {
-      this.ensuring = false;
-    }
-  }
-
-  /** 打开软件时：用你自己的飞书机器人给你本人发一条「已上线」。没配飞书 / 关了开关 / 发不出去都只记一行日志，不影响使用 */
   async onlineNotice(version: string): Promise<void> {
-    const cfg = this.config.channels.larkCli;
-    if (!cfg || !isBound(cfg)) return; // 没绑定自己的机器人时不发，免得借本机别的软件的机器人
-    try {
-      const r = await sendOnlineNotice(cfg, { version, host: os.hostname(), at: new Date() }, (a, s) => runOnce(cfg, a, s));
-      this.log(r.sent ? `已在飞书里提醒你「M-Harness 已上线」（${r.to}）` : `没有发「已上线」提醒：${r.reason}`);
-    } catch (e: any) {
-      this.log(`没有发「已上线」提醒：${e?.message ?? e}`);
-    }
+    return this.channelCenter.onlineNotice(version);
   }
 
   channelStop(): void {
-    if (!this.lark) return;
-    this.lark.stop();
-    this.lark = undefined;
-    this.host.keepAwake?.(false);
-    this.log("飞书通道已停止");
+    this.channelCenter.stop();
   }
 
   dispose(): void {
     for (const ac of this.runs.values()) ac.abort();
     this._auto?.stop();
     this._defects?.stop();
-    void this._pluginHost?.stopAll();
-    void this._dsh?.stopAll();
+    void this.pluginHostCenter.hostIfCreated()?.stopAll();
+    void this.pluginCenter.dshIfCreated()?.stopAll();
     void this._db?.closeAll();
     for (const a of this._auto?.list() ?? []) this._auto?.abort(a.id);
     this.channelStop();

@@ -235,7 +235,7 @@ export class LarkCliChannel {
     let atIds: string[] = isBotSender ? [sender, ...otherMentions] : humanAt ? [humanAt] : [];
     const reply = (text: string) => this.reply(messageId, text, atIds);
     if (guest && !this.guestAllowed(sender)) {
-      await reply("提问太频繁了，请稍等一会儿再问。").catch(() => {});
+      await reply("提问太频繁了，请稍等一会儿再问。").catch(() => {}); // 通知类失败不能打断主流程，失败下次再发
       return;
     }
 
@@ -248,7 +248,7 @@ export class LarkCliChannel {
 
     const mt: string = ev.message_type ?? "text";
     if (!["text", "post", "image", "file"].includes(mt)) {
-      await reply("暂时只支持文字、图片和文件消息。").catch(() => {});
+      await reply("暂时只支持文字、图片和文件消息。").catch(() => {}); // 通知类失败不能打断主流程，失败下次再发
       return;
     }
 
@@ -587,7 +587,7 @@ export class LarkCliChannel {
       open: async (token, prompt) => {
         const id = await this.sendCard(messageId, approvalCard(prompt, token));
         if (!id) return undefined;
-        return (verdict, by) => void this.patchCard(id, approvalDoneCard(prompt, verdict, by)).catch(() => {});
+        return (verdict, by) => void this.patchCard(id, approvalDoneCard(prompt, verdict, by)).catch(() => {}); // 通知类失败不能打断主流程，失败下次再发
       },
     };
   }
@@ -598,7 +598,7 @@ export class LarkCliChannel {
       open: async (token, q, index, total) => {
         const id = await this.sendCard(messageId, askCard(q, index, total, token));
         if (!id) return undefined;
-        return (result, by) => void this.patchCard(id, askDoneCard(q.question, result, by)).catch(() => {});
+        return (result, by) => void this.patchCard(id, askDoneCard(q.question, result, by)).catch(() => {}); // 通知类失败不能打断主流程，失败下次再发
       },
     };
   }

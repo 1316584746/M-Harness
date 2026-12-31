@@ -98,7 +98,7 @@ function KeyAccounts({
         ...(u.keyName ? { keyName: u.keyName } : {}),
       })
       .then(setList)
-      .catch(() => {});
+      .catch(() => {}); // 失败不阻塞界面：显示空态/旧数据，下次刷新重试
     // eslint-disable-next-line react-hooks/exhaustive-deps -- 见上：只跟 probe 结果走
   }, [probe.status, probe.res]);
 

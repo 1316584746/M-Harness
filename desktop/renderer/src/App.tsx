@@ -159,7 +159,7 @@ function Shell({ state, refresh }: { state: AppState; refresh: () => void }) {
       const sig = JSON.stringify(list);
       if (sig === lastSync.current) return;
       lastSync.current = sig;
-      void api.syncTaskGroups(list).catch(() => {});
+      void api.syncTaskGroups(list).catch(() => {}); // 失败不阻塞界面：显示空态/旧数据，下次刷新重试
     })();
     }, 400);
     return () => {
@@ -339,7 +339,7 @@ function Shell({ state, refresh }: { state: AppState; refresh: () => void }) {
       api
         .pluginUiList()
         .then(l => live && setUiPlugins(l))
-        .catch(() => {});
+        .catch(() => {}); // 失败不阻塞界面：显示空态/旧数据，下次刷新重试
     void load();
     window.addEventListener("harness:plugins-changed", load);
     return () => {
@@ -453,7 +453,7 @@ function Shell({ state, refresh }: { state: AppState; refresh: () => void }) {
       taskChat.remove(t.sessionId);
       // 清掉它的独立工作区目录（有没提交的改动 git 会拒绝，那就留着；分支一直保留）
       const wts = Object.entries(t.worktrees ?? {}).map(([name, w]) => ({ name, path: w.path }));
-      if (wts.length) void api.taskWorktreeRemove(wts).catch(() => {});
+      if (wts.length) void api.taskWorktreeRemove(wts).catch(() => {}); // 失败不阻塞界面：显示空态/旧数据，下次刷新重试
     }
     tasks.remove(id);
     if (activeTask === id) {

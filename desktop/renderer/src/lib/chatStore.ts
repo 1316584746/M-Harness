@@ -616,7 +616,7 @@ export function useChatStore(state: AppState, storageKey = KEY) {
       .then(list => {
         if (list?.length) setAsks(a => [...a, ...list.filter(r => !a.some(x => x.id === r.id))]);
       })
-      .catch(() => {});
+      .catch(() => {}); // 失败不阻塞界面：显示空态/旧数据，下次刷新重试
     return off;
   }, []);
   const answerAsk = useCallback((id: string, answers: Array<{ id: string; picked: string[]; text?: string }> | null) => {

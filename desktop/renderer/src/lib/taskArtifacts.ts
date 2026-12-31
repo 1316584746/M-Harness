@@ -212,18 +212,29 @@ export function isProductRevision(text: string, stepName?: string): boolean {
 export function isPlainQuestion(text: string): boolean {
   const t = text.replace(/\s+/g, " ").trim();
   if (!t || waitsForApproval(t) || isApprovalToApply(t) || !asksQuestion(t)) return false;
+  // 否定式改法（「不要把65天改成62天，对吗？」）是发问/反对，不是动手口令，按纯提问算
+  if (NEGATED_EDIT.test(t)) return true;
   if (/(?:重新跑|再跑|重跑|重试|重新执行|再执行|跑一遍|执行一遍)/.test(t)) return false;
   if (/(?:直接|马上|立刻)(?:去|给|帮|把)?.{0,12}(?:改|补|更新|写入|写进|同步|删|覆盖|重写|调整|加上)/.test(t)) return false;
-  if (/把.{0,40}(?:改成|改为|换成|改写|修改成|删掉|删除|去掉|移除|补上|补全|加上|增加|新增|写入|写进|更新|调整)/.test(t)) return false;
+  // 动词表须与 hasProductEditIntent 的「把…」式一致（含改短/改长/重写/补充）：少一个词，
+  // 「把第三节改短一点，可以吗？」就会被误判纯提问、走只回答不重跑
+  if (/把.{0,40}(?:改成|改为|换成|改写|改短|改长|修改成|删掉|删除|去掉|移除|补上|补全|补充(?!说明|解释)|加上|增加|新增|写入|写进|更新|调整|重写|完善|润色|扩写|精简)/.test(t)) return false;
   if (/^(?:请|麻烦|帮我)?\s*(?:改|补上|补全|更新|调整|重写|完善|润色|补充(?!说明|解释)|加上|删掉|去掉|删除|修改)/.test(t)) return false;
   if (/(?:改成|改为|换成|修改成|更新成|调整为|调整成)\s*\S+/.test(t)) return false;
   return true;
 }
 
-/** 这句话里有没有明确的动手改稿词（不看问句/拍板/先行确认）：判断「带问句的那半句是不是也要改产物」用 */
+/**
+ * 否定作用域的动手词不算改稿口令：「不要把65天改成62天 / 别把第三节改短 / 不用把接口清单补上」
+ * 说的是别做这件事，若只按动手词匹配会判反（往用户明说不要的方向改产物）。
+ * 只认「否定词直接管着具体改法动词」的形态；「别把字段改错了」这类管的是「错」不在此列，不误拦。
+ */
+const NEGATED_EDIT = /(?:不要|别|不用|无需|不必|先别|先不要|切勿)(?:请)?\s*(?:把|将).{0,24}?(?:改成|改为|换成|改写|修改成|改短|改长|删掉|删除|删了|去掉|移除|补上|补全|加上|增加|新增|更新|调整|重写|覆盖)|(?:不要|别|不用|无需|不必|先别|先不要|切勿)(?:改成|改为|换成|修改|改写|删除|删掉|删了|去掉|移除|补上|补全|加上|新增|更新|调整|重写)/;
+
+/** 这句话里有没有明确的动手改稿词（不看问句/拍板/先行确认）：判断「带问句的那半句是不是也要改产物」用（否定作用域的改法词除外） */
 export function hasProductEditIntent(text: string, stepName?: string): boolean {
   const t = text.replace(/\s+/g, " ").trim();
-  if (!t) return false;
+  if (!t || NEGATED_EDIT.test(t)) return false;
   const edit = /改|补上|补全|更新|删|加上|增加|新增|调整|重写|完善|润色|扩写|精简|同步|覆盖|替换|插入|合并|写进|写到/;
   if (/改(?:一下)?(?:左侧)?产物|更新产物|同步(?:到)?左侧|覆盖(?:左侧)?产物/.test(t)) return true;
 

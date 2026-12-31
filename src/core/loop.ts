@@ -337,7 +337,10 @@ export async function runAgent(
         output = p.output;
       } else {
         output = outputs.get(p.id) ?? "";
-        if (p.tool.name !== "read_tool_output") output = store.cap(p.id, output, context.maxToolOutput);
+        // ask_user 的结果是操作人的输入（问题+回答），不是给模型摘要的工具输出：
+        // 截中间会把 JSON 截碎、回答丢条（记录卡少显示），模型那边也会拿到残缺的自定义回答。
+        // 它构造上有界（问题≤500 字、自定义文本桌面端≤2000 字/条），故豁免截断，同 read_tool_output 口径
+        if (p.tool.name !== "read_tool_output" && p.tool.name !== "ask_user") output = store.cap(p.id, output, context.maxToolOutput);
         if (store.used && !byName.has("read_tool_output")) {
           const t = store.tool();
           tools.push(t);
@@ -345,7 +348,7 @@ export async function runAgent(
         }
         emit({ type: "tool_result", step, name: p.tool.name, output, ms: elapsed.get(p.id) ?? 0, id: p.id });
       }
-      messages.push({ role: "tool", toolCallId: p.id, content: output.length > context.maxToolOutput + 400 ? truncate(output, context.maxToolOutput) : output });
+        messages.push({ role: "tool", toolCallId: p.id, content: (p.kind !== "immediate" && p.tool.name === "ask_user") || output.length <= context.maxToolOutput + 400 ? output : truncate(output, context.maxToolOutput) });
     }
     // 步数软预算：到阈值提醒模型收尾（不硬切断；重复调用检测、步数上限与超时仍在）。提示以「步数提醒」开头，结束时会被滤出历史
     const budgetHint = BUDGET_HINTS.find(h => h.at === step);

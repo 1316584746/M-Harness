@@ -618,7 +618,7 @@ export class PluginHost {
     for (const [key, v] of [...this.connected]) {
       if (key.split("\n")[1] !== connId) continue;
       this.connected.delete(key);
-      v.sc.call("connection/disconnect", { connectionId: connId, id: connId }, 5000).catch(() => {});
+      v.sc.call("connection/disconnect", { connectionId: connId, id: connId }, 5000).catch(() => {}); // 清理失败不能盖掉原始错误（不变式 4）
     }
   }
 

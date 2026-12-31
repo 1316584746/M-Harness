@@ -1,5 +1,18 @@
 import { describe, expect, it } from "vitest";
-import { builtinPrompt, SERVICES_PROMPT } from "../desktop/renderer/src/lib/actionPrompts";
+import { ACTION_ATTACH, builtinPrompt, SERVICES_PROMPT } from "../desktop/renderer/src/lib/actionPrompts";
+import { BUILTIN_STEPS } from "../desktop/renderer/src/lib/actionSteps";
+
+describe("动作附带项标记化（单一来源）", () => {
+  it("BUILTIN_STEPS 的 attach/upstream 标记与 ACTION_ATTACH 一致，不再各维护一份名单", () => {
+    for (const s of BUILTIN_STEPS) {
+      expect(s.attachServices).toBe(ACTION_ATTACH[s.id]?.attachServices);
+      expect(s.attachAlibaba).toBe(ACTION_ATTACH[s.id]?.attachAlibaba);
+      expect(s.upstream).toEqual(ACTION_ATTACH[s.id]?.upstream);
+    }
+    expect(BUILTIN_STEPS.find(s => s.id === "ship")!.upstream).toContain("review");
+    expect(BUILTIN_STEPS.find(s => s.id === "analysis")!.upstream).toEqual([]);
+  });
+});
 
 describe("自带动作提示词", () => {
   it("业务分析、方案设计都附上《服务识别方法》，别的动作不附", () => {

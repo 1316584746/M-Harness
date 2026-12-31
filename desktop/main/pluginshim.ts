@@ -100,16 +100,16 @@ export const PLUGIN_SHIM = `(function () {
       readyRes(ctx);
       focusTab(ctx && ctx.focus && ctx.focus.tab);
       hideParts(ctx && ctx.focus && ctx.focus.hide);
-      onInit.slice().forEach(function (f) { try { f(ctx); } catch (_) {} });
+      onInit.slice().forEach(function (f) { try { f(ctx); } catch (_) {} }); // 插件回调隔离（不变式 12）：单个回调抛错不影响宿主与其它回调
     } else if (m.kind === "context") {
       ctx = m.context;
-      onCtx.slice().forEach(function (f) { try { f(ctx); } catch (_) {} });
+      onCtx.slice().forEach(function (f) { try { f(ctx); } catch (_) {} }); // 插件回调隔离（不变式 12）：单个回调抛错不影响宿主与其它回调
     } else if (m.kind === "theme") {
       th = m.theme; applyTheme();
     } else if (m.kind === "event") {
-      onEv.slice().forEach(function (f) { try { f({ method: m.method, params: m.params }); } catch (_) {} });
+      onEv.slice().forEach(function (f) { try { f({ method: m.method, params: m.params }); } catch (_) {} }); // 插件回调隔离（不变式 12）：单个回调抛错不影响宿主与其它回调
     } else if (m.kind === "binary") {
-      onBin.slice().forEach(function (f) { try { f({ channel: m.channel, data: m.data instanceof Uint8Array ? m.data : new Uint8Array(m.data || []) }); } catch (_) {} });
+      onBin.slice().forEach(function (f) { try { f({ channel: m.channel, data: m.data instanceof Uint8Array ? m.data : new Uint8Array(m.data || []) }); } catch (_) {} }); // 插件回调隔离（不变式 12）：单个回调抛错不影响宿主与其它回调
     }
   });
   var api = {
@@ -124,7 +124,7 @@ export const PLUGIN_SHIM = `(function () {
     request: request,
     notify: function (method, params) { post({ kind: "notify", method: method, params: params === undefined ? {} : params }); },
     onContext: function (fn) { onCtx.push(fn); return off(onCtx, fn); },
-    onInit: function (fn) { onInit.push(fn); if (ctx) { try { fn(ctx); } catch (_) {} } return off(onInit, fn); },
+    onInit: function (fn) { onInit.push(fn); if (ctx) { try { fn(ctx); } catch (_) {} } return off(onInit, fn); }, // 插件回调隔离（不变式 12）：单个回调抛错不影响宿主与其它回调
     onEvent: function (fn) { onEv.push(fn); return off(onEv, fn); },
     onBinary: function (fn) { onBin.push(fn); return off(onBin, fn); },
     decodeBase64: function (s) {

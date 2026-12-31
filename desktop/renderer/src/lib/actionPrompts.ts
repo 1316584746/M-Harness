@@ -24,22 +24,42 @@ export const ACTION_FILES: Record<string, { file: string; body: string }> = {
   release: { file: "action-release.md", body: release.trim() },
 };
 
-/** 共享规范 + 动作自己的那份 */
+/**
+ * 动作附带项的单一来源标记（与 BUILTIN_STEPS 的 readOnly/requiresRepo 同法）：
+ * - attachServices：附「服务识别方法」；
+ * - attachAlibaba：附完整阿里巴巴 Java 开发手册；
+ * - upstream：推进时带上游哪几步的产物（见 upstream.ts；没写 = 自定义动作默认带方案设计，analysis 显式写 [] 表示不带）。
+ * 新增内置动作只改这一处，withShared 与 upstreamBlock 都认它，不再各维护一份 id 名单。
+ */
+export interface ActionAttachMeta {
+  attachServices?: boolean;
+  attachAlibaba?: boolean;
+  upstream?: readonly string[];
+}
+export const ACTION_ATTACH: Record<string, ActionAttachMeta> = {
+  analysis: { attachServices: true, upstream: [] },
+  plan: { attachServices: true, attachAlibaba: true, upstream: ["analysis"] },
+  build: { attachAlibaba: true, upstream: ["plan"] },
+  review: { attachAlibaba: true, upstream: ["plan", "build"] },
+  dev: { upstream: ["plan", "build"] },
+  // 提测 / 上线检查带 CR 结论：CR 回复只有三行（链接+计数），完整报告在 HTML 文件里，靠 upstream.ts 的提示去读
+  ship: { upstream: ["plan", "build", "review"] },
+  release: { upstream: ["plan", "build", "review"] },
+};
+
+/** 共享规范 + 动作自己的那份（附带项按 ACTION_ATTACH 标记拼） */
 export function withShared(body: string, id?: string): string {
   let out = `${SHARED_PROMPT}\n\n---\n\n${body}`;
-  if (id && SERVICES_ACTIONS.includes(id)) out += `\n\n---\n\n${SERVICES_PROMPT}`;
-  if (id && ALIBABA_ACTIONS.includes(id)) out += `\n\n---\n\n${ALIBABA_PROMPT}`;
+  const meta = id ? ACTION_ATTACH[id] : undefined;
+  if (meta?.attachServices) out += `\n\n---\n\n${SERVICES_PROMPT}`;
+  if (meta?.attachAlibaba) out += `\n\n---\n\n${ALIBABA_PROMPT}`;
   return out;
 }
 
 export const ALIBABA_PROMPT = alibaba.trim();
 
-/** 服务识别方法：从 PRD 自己判断要改哪些服务（候选仓库、全仓库关键词扫描、调用链、定性）。业务分析、方案设计都要用 */
+/** 服务识别方法：从 PRD 自己判断要改哪些服务（候选仓库、全仓库关键词扫描、调用链、定性） */
 export const SERVICES_PROMPT = services.trim();
-export const SERVICES_ACTIONS = ["analysis", "plan"];
-
-/** 需要附上完整阿里巴巴 Java 开发手册的动作：方案设计、进行开发、代码CR（withShared 传了 id 才附） */
-export const ALIBABA_ACTIONS = ["plan", "build", "review"];
 
 /** 实际发给 AI 的完整提示词：共享规范 + 动作本身 */
 export function builtinPrompt(id: string): string {

@@ -130,7 +130,7 @@ export class SessionManager {
         }
         await this.runOne(s, msg);
       })
-      .catch(() => {})
+      .catch(() => {}) // 顶层派发兜底：runOne 内部已落日志并回错，这里只防未处理异常打断通道
       .finally(() => {
         s.waiting--;
         const n = (s.bySender.get(msg.userId) ?? 1) - 1;
@@ -167,7 +167,7 @@ export class SessionManager {
     if (!e || Date.now() - e.at > RETRY_TTL_MS || e.msg.userId !== operator) return false;
     this.retries.delete(token);
     const { images: _i, context: _c, ...rest } = e.msg;
-    void this.handle(e.kind === "continue" ? { ...rest, text: "继续" } : e.msg).catch(() => {});
+    void this.handle(e.kind === "continue" ? { ...rest, text: "继续" } : e.msg).catch(() => {}); // 顶层派发兜底：runOne 内部已落日志并回错，这里只防未处理异常打断通道
     return true;
   }
 
@@ -453,7 +453,7 @@ export class SessionManager {
       const err = `出错了：${e?.message ?? e}`;
       remember("error", { error: String(e?.message ?? e), tools: s.last?.tools ?? [] });
       if (stream && !msg.guest) stream.setMeta?.({ retry: this.offerRetry(msg, "retry") });
-      if (stream) await stream.finish(err, true).catch(() => {});
+      if (stream) await stream.finish(err, true).catch(() => {}); // 通知类失败不能打断主流程，失败下次再发
       else await this.safeReply(msg, err);
       this.record(bind, msg, err, false, startedAt);
     } finally {

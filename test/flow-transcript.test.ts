@@ -167,9 +167,12 @@ describe("运行中的状态行（参照 Flowship：正在执行 shell · 时长
     expect(st.text).toBe("正在执行 shell");
     expect(st.detail).toContain("$ mvn -o compile");
     expect(st.since).toBe(2000);
+    // 工具在跑标记供界面在久等（>2 分钟无输出）时给提示；跑完后不再是「在执行」
+    expect(st.toolRunning).toBe(true);
     // 工具跑完了：显示在分析结果
     const done = [...ev, p("   ✓ run_command → ok", "tool")] as any;
     expect(liveStatus(done, [1000, 2000, 3000], 1000)).toMatchObject({ text: "正在分析 shell 的结果" });
+    expect(liveStatus(done, [1000, 2000, 3000], 1000).toolRunning).toBeUndefined();
   });
 
   it("文件已经改完：状态说在分析结果，而不是还停在思考中", () => {

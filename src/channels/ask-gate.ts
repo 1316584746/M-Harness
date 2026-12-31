@@ -136,7 +136,7 @@ export class AskGate {
       timer = setTimeout(() => {
         const hadCard = !!settle;
         p.finish(null, "⏱ 超时未回答，按跳过处理");
-        if (!hadCard) void io.send("⏱ 10 分钟没收到回答，我按自己的判断继续。").catch(() => {});
+        if (!hadCard) void io.send("⏱ 10 分钟没收到回答，我按自己的判断继续。").catch(() => {}); // 通知类失败不能打断主流程，失败下次再发
       }, this.timeoutMs);
       this.pending.set(conv, p);
 
@@ -167,7 +167,7 @@ export class AskGate {
     if (!p || sender !== p.owner || text.trim().startsWith("/")) return false;
     const r = parseAskReply(p.q, text);
     if ("invalid" in r) {
-      void p.send(r.invalid).catch(() => {});
+      void p.send(r.invalid).catch(() => {}); // 通知类失败不能打断主流程，失败下次再发
       return true;
     }
     if ("skip" in r) p.finish(null, "⏭ 已跳过");

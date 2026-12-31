@@ -228,7 +228,15 @@ export function Mcp({ state, onChanged }: { state: AppState; onChanged: () => vo
   const timer = useRef<number>(0);
   const tools = useResourceTools("mcp", onChanged);
 
-  const refresh = useCallback(() => void api.mcpStatus().then(setStatus), []);
+  // 状态刷新的请求序号守卫：配置变化、轮询、重连按钮会同时发出多次 mcpStatus，慢机器上响应可能乱序回来，
+  // 无守卫时旧快照会覆盖新快照（已连接服务的 ok 标记闪烁消失又出现）；只认最新一次请求的结果，过期响应丢弃
+  const statusSeq = useRef(0);
+  const refresh = useCallback(() => {
+    const seq = ++statusSeq.current;
+    void api.mcpStatus().then(dto => {
+      if (seq === statusSeq.current) setStatus(dto);
+    });
+  }, []);
   useEffect(refresh, [refresh, state.configText]);
   // 有服务还在连接时轮询
   useEffect(() => {
@@ -317,7 +325,7 @@ export function Mcp({ state, onChanged }: { state: AppState; onChanged: () => vo
             )}
             <div className="pcard-actions">
               {enabled && (
-                <button className="btn sm" data-testid="mcp-reconnect" onClick={() => void api.mcpReconnect(n).then(setStatus)}>
+                <button className="btn sm" data-testid="mcp-reconnect" onClick={() => void api.mcpReconnect(n).then(() => void refresh())}>
                   <Icon name="refresh" size={13} /> 重连
                 </button>
               )}

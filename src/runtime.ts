@@ -238,7 +238,7 @@ export class Runtime {
       (async () => {
         // MCP 连接与插件准备互不依赖，并行做省掉冷启动时串行叠加的等待（各自已有超时，预算仍是总兜底）
         const jobs: Promise<unknown>[] = [this.mcp.ensure()];
-        if (this.extra) jobs.push(this.extra.prepare().catch(() => {}));
+        if (this.extra) jobs.push(this.extra.prepare().catch(e => console.error("[prepare] 插件准备失败，本轮跳过插件能力继续跑:", e)));
         await Promise.all(jobs);
       })(),
       signal,

@@ -43,8 +43,8 @@ export function useSlashMenu({
   useEffect(() => {
     if (!open) return;
     let alive = true;
-    void api.listSkills().then(s => alive && setSkills(s)).catch(() => {});
-    void api.mcpStatus().then(s => alive && setMcp(s)).catch(() => {});
+    void api.listSkills().then(s => alive && setSkills(s)).catch(() => {}); // 失败不阻塞界面：显示空态/旧数据，下次刷新重试
+    void api.mcpStatus().then(s => alive && setMcp(s)).catch(() => {}); // 失败不阻塞界面：显示空态/旧数据，下次刷新重试
     return () => void (alive = false);
   }, [open]);
 

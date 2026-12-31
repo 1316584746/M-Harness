@@ -26,6 +26,25 @@ describe("parseAsked", () => {
     expect(r.result?.answers).toEqual([{ question: "Q", answer: "A" }]);
   });
 
+  it("结果尾部被截断（第二条答案没收尾）：已答完的保留，截断那条抠出已有部分，不整条丢弃", () => {
+    // 复现 2026-12-31 实证形状：MCP 包裹的结果在第二条答案中间被截到 600 字
+    const inner = JSON.stringify({
+      answered: true,
+      answers: [
+        { question: "先从哪章返工？", picked: ["按00顺序逐章返工"], answer: "按00顺序逐章返工" },
+        { question: "全链路追到哪一层为止？", picked: ["一直追到最终源头"], text: "需要知道整体链路，因为花果是中间服务，有些业务逻辑不是很详细，所以需要全链路的业务，这样才会更加的清晰", answer: "一直追到最终源头；需要知道整体链路，因为花果是中间服务，有些业务逻辑不是很详细，所以需要全链路的业务，这样才会更加的清晰" },
+      ],
+    });
+    const wrapped = JSON.stringify({ status: "success", value: { content: [{ text: { text: inner } }] } });
+    const truncated = wrapped.slice(0, 600) + "…";
+    const r = parseAsked("{}", truncated);
+    expect(r.result?.answered).toBe(true);
+    expect(r.result?.answers).toHaveLength(2);
+    expect(r.result?.answers?.[0]).toEqual({ question: "先从哪章返工？", answer: "按00顺序逐章返工" });
+    expect(r.result?.answers?.[1].question).toBe("全链路追到哪一层为止？");
+    expect(r.result?.answers?.[1].answer).toContain("一直追到最终源头；需要知道整体链路");
+  });
+
   it("用户跳过：answered=false", () => {
     expect(parseAsked("{}", '{"answered":false}').result?.answered).toBe(false);
   });

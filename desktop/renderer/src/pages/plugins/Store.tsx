@@ -33,7 +33,7 @@ export function Store({ market, loading, reload }: { market: MarketResult | null
     void api
       .pluginRepos()
       .then(rs => alive && setRepoNames(rs.filter(r => r.enabled).map(r => r.name)))
-      .catch(() => {});
+      .catch(() => {}); // 失败不阻塞界面：显示空态/旧数据，下次刷新重试
     return () => {
       alive = false;
     };

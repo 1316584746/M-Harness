@@ -143,7 +143,7 @@ export class ReplyStream implements StreamHandle {
       }
       if (ok) {
         for (const p of parts.slice(1)) await this.io.reply(p);
-        await this.io.done?.(failed, this.now() - this.startedAt).catch(() => {});
+        await this.io.done?.(failed, this.now() - this.startedAt).catch(() => {}); // 通知类失败不能打断主流程，失败下次再发
         return;
       }
       this.broken = true;

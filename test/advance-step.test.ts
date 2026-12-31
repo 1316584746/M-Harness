@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { blockedSteps, builtinSteps, composeStep, computeSlotStates, correspondingStepId, flowSteps, landingStepName, moveItem, READ_ONLY_STEP_IDS, skillTemplate, templateOf, visibleSteps, type FlowSlot, type SlotState } from "../desktop/renderer/src/lib/actionSteps";
+import { blockedSteps, builtinSteps, composeStep, computeSlotStates, continuationOkOf, correspondingStepId, flowSteps, landingStepName, moveItem, READ_ONLY_STEP_IDS, skillTemplate, templateOf, visibleSteps, type FlowSlot, type SlotState } from "../desktop/renderer/src/lib/actionSteps";
 
 describe("推进任务：合成要发出去的话", () => {
   it("模板里有 {{input}}：替换成指令", () => {
@@ -305,5 +305,21 @@ describe("流程条节点状态：单一事实来源 computeSlotStates", () => {
     const m = byId(computeSlotStates(slots, [r("plan", "方案设计", "done"), { status: "done" }]).states);
     expect(m.plan.state).toBe("current");
     expect(m.plan.count).toBe(1);
+  });
+  it("明确续跑归属：继续类文本认领失败步，普通自由对话不洗绿（根治闲聊救绿）", () => {
+    const chatty = continuationOkOf("第三部分按上面说的改一下重新跑", {});
+    const explicit = continuationOkOf("继续，再把支付也查一下", {});
+    expect(chatty).toBe(false);
+    expect(explicit).toBe(true);
+    const m1 = byId(computeSlotStates(slots, [r("plan", "方案设计", "error"), { status: "done", continuationOk: chatty }]).states);
+    expect(m1.plan.state).toBe("failed");
+    expect(m1.plan.count).toBe(1);
+    const m2 = byId(computeSlotStates(slots, [r("plan", "方案设计", "error"), { status: "done", continuationOk: explicit }]).states);
+    expect(m2.plan.state).toBe("current");
+    expect(m2.plan.count).toBe(2);
+    // 系统补答 / 群记录 / 只给建议轮即便写着「继续」也不认领
+    expect(continuationOkOf("继续", { auto: true })).toBe(false);
+    expect(continuationOkOf("继续", { groupTagged: true })).toBe(false);
+    expect(continuationOkOf("继续", { pendingStep: { id: "plan", name: "方案设计" } })).toBe(false);
   });
 });

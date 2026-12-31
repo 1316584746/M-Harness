@@ -710,6 +710,9 @@ pre.mini {
   flex: 1;
   min-height: 0;
   overflow-y: auto;
+  /* 横向不滚：代码块/表格在自己盒子里横滚，别的长内容宁可裁掉也不准撑宽会话区
+     （只设 overflow-y 时横向溢出会算成 auto，底部凭空多一条全窗口宽的横向滚动条） */
+  overflow-x: hidden;
 }
 /* 对话列表的滚动条：平时不显示，鼠标放到列表上才出现——AI 输出时内容不断变长，滑块会一直在跳，常显很扎眼 */
 .thread {
@@ -1265,10 +1268,15 @@ pre.mini {
 }
 .activity {
   display: flex;
-  align-items: center;
+  /* 加载圈与首行状态文字对齐：状态行+命令预览是两行时居中会让圈飘到第二行（命令行）旁边 */
+  align-items: flex-start;
   gap: 10px;
   color: var(--text-2);
   font-size: 13px;
+}
+.activity .spinner {
+  flex: none;
+  margin-top: 4px;
 }
 .typing {
   display: inline-flex;
@@ -2499,8 +2507,10 @@ input[type="checkbox"] {
 }
 
 /* ───────── 对话消息：用户是卡片，助手是平铺文本，工具内联 ───────── */
+/* 宽度与输入框对齐：composer-inner 是 860px（composer-wrap 两侧各 24px 内边距），
+   会话内层同宽时左右边缘正好与输入框外框对齐，不再一边宽一边窄 */
 .thread-inner {
-  max-width: 820px;
+  max-width: 860px;
   gap: 18px;
 }
 .msg-a {
@@ -9791,6 +9801,9 @@ button.ft-row.tool:not(.can):hover{background:none}
 .ft-row .ft-line + .ft-at, .ft-tool .ft-row .ft-line + .ft-ms + .ft-at { margin-left: 0; }
 .flow-ai-main { display: inline-flex; align-items: baseline; gap: 8px; min-width: 0; max-width: 100%; }
 .flow-ai-detail { color: var(--text-3); font-size: 11.5px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
+/* 久等提示占整行另起一行（状态行+命令预览同行放不下时折行），不挤压首行 */
+.flow-ai-main { flex-wrap: wrap; }
+.flow-ai-hint { flex-basis: 100%; color: var(--text-3); font-size: 12px; }
 
 /* 分支选择器底部：「拉取最新分支」（参照 Flowship） */
 .branch-foot { display: flex; align-items: center; gap: 8px; padding: 6px 8px 4px; border-top: 1px solid var(--border); margin-top: 4px; }

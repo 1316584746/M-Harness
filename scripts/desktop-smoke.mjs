@@ -164,7 +164,10 @@ fs.writeFileSync(
   }),
 );
 
-const child = spawn(electron, [root, "--disable-renderer-backgrounding", "--disable-backgrounding-occluded-windows", "--disable-features=CalculateNativeWinOcclusion", `--remote-debugging-port=${DEBUG_PORT}`, `--user-data-dir=${path.join(home, ".ud")}`], { cwd: home, stdio: ["ignore", "pipe", "pipe"], env: { ...process.env, HARNESS_DATA_DIR: home, HARNESS_OFFICIAL_REPO: "none", HARNESS_DBX_CATALOG: `http://127.0.0.1:${LLM_PORT}/dbx-catalog.json`, HARNESS_DBX_DIR: path.join(home, "dbx-data"), HARNESS_PLUGINS_DIR: path.join(home, "plugins-local"), HARNESS_AUTOMATION_TICK_MS: "400", HARNESS_NO_NOTIFY: "1", HARNESS_NO_SETUP: "1", HARNESS_PLUGIN_SCRIPT_HOST: "1", HARNESS_DBX_OPEN_LOG: path.join(home, "dbx-open.log"), HARNESS_DBX_MCP: process.execPath, HARNESS_GITHUB_API: `http://127.0.0.1:${LLM_PORT}`, HARNESS_GITHUB_WEB: `http://127.0.0.1:${LLM_PORT}`, HARNESS_HOME_BASE: `http://127.0.0.1:${LLM_PORT}` } });
+// Linux CI 无头runner：关沙箱+GPU软件渲染才能起来（本机有桌面时这两项也无害）；
+// 仍需要 DISPLAY——release.yml 用 xvfb-run 提供虚拟显示，本机 Linux 桌面自带。
+const platformArgs = process.platform === "linux" ? ["--no-sandbox", "--disable-gpu"] : [];
+const child = spawn(electron, [root, ...platformArgs, "--disable-renderer-backgrounding", "--disable-backgrounding-occluded-windows", "--disable-features=CalculateNativeWinOcclusion", `--remote-debugging-port=${DEBUG_PORT}`, `--user-data-dir=${path.join(home, ".ud")}`], { cwd: home, detached: process.platform !== "win32", stdio: ["ignore", "pipe", "pipe"], env: { ...process.env, HARNESS_DATA_DIR: home, HARNESS_OFFICIAL_REPO: "none", HARNESS_DBX_CATALOG: `http://127.0.0.1:${LLM_PORT}/dbx-catalog.json`, HARNESS_DBX_DIR: path.join(home, "dbx-data"), HARNESS_PLUGINS_DIR: path.join(home, "plugins-local"), HARNESS_AUTOMATION_TICK_MS: "400", HARNESS_NO_NOTIFY: "1", HARNESS_NO_SETUP: "1", HARNESS_PLUGIN_SCRIPT_HOST: "1", HARNESS_DBX_OPEN_LOG: path.join(home, "dbx-open.log"), HARNESS_DBX_MCP: process.execPath, HARNESS_GITHUB_API: `http://127.0.0.1:${LLM_PORT}`, HARNESS_GITHUB_WEB: `http://127.0.0.1:${LLM_PORT}`, HARNESS_HOME_BASE: `http://127.0.0.1:${LLM_PORT}` } });
 let log = "";
 child.stdout.on("data", d => (log += d));
 child.stderr.on("data", d => (log += d));
@@ -2902,8 +2905,13 @@ else { console.error("unknown"); process.exit(2); }`,
   console.log(out.join("\n"));
   const failed = out.some(l => l.startsWith("FAIL") || l.startsWith("ERROR"));
   try { ws?.close(); } catch {}
-  // Windows 上只 kill 主进程会留下 Electron 子进程孤儿（占着 9333 端口和临时目录锁），整树杀掉
-  try { spawnSync("taskkill", ["/pid", String(child.pid), "/T", "/F"], { stdio: "ignore" }); } catch {}
+  // 只 kill 主进程会留下 Electron 子进程孤儿（占着 9333 端口和临时目录锁），整树杀掉：
+  // Windows 走 taskkill /T；posix 靠 spawn 时的 detached 进程组，整组 SIGKILL。
+  if (process.platform === "win32") {
+    try { spawnSync("taskkill", ["/pid", String(child.pid), "/T", "/F"], { stdio: "ignore" }); } catch {}
+  } else {
+    try { process.kill(-child.pid, "SIGKILL"); } catch {}
+  }
   try { child.kill(); } catch {}
   llm.close();
   setTimeout(() => {

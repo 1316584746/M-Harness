@@ -487,8 +487,8 @@ export class DbEngine {
     const key = `${id}\n${database ?? ""}`;
     const s = await this.session(key, got.conn, got.secrets, database);
     // 同一条会话上的请求排队，前一个失败不影响后面的
-    const job = s.tail.catch(() => {}).then(() => this.guarded(key, s, timeoutMs, () => fn(s.driver, got.conn)));
-    s.tail = job.catch(() => {});
+    const job = s.tail.catch(() => {}).then(() => this.guarded(key, s, timeoutMs, () => fn(s.driver, got.conn))); // 队列链必须保活：本项错误已在内部处理/落记录，吞掉让下一项还能跑
+    s.tail = job.catch(() => {}); // 队列链必须保活：本项错误已在内部处理/落记录，吞掉让下一项还能跑
     this.touch(key, s);
     return job;
   }
@@ -556,7 +556,7 @@ export class DbEngine {
     if (!s) return;
     this.sessions.delete(key);
     clearTimeout(s.timer);
-    await s.driver.close().catch(() => {});
+    await s.driver.close().catch(() => {}); // 清理失败不能盖掉原始错误（不变式 4）
   }
 
   private audit(e: { who: string; id: string; sql: string; ok: boolean; write?: boolean; rows?: number; ms?: number; truncated?: boolean; err?: string }): void {

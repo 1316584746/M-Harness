@@ -45,7 +45,8 @@ export function slimEvents(events: HarnessEvent[], running: boolean): HarnessEve
       }
       continue;
     }
-    if (e.type === "tool_result" && e.output.length > MAX_STORED_TOOL_OUT) {
+    // ask_user 的结果要在存档里回显完整问答记录，同 agent_progress 的保留口径：不截断（构造上有界，见 loop.ts）
+    if (e.type === "tool_result" && e.name !== "ask_user" && e.output.length > MAX_STORED_TOOL_OUT) {
       out.push({ ...e, output: e.output.slice(0, MAX_STORED_TOOL_OUT) + "\n…[存档已截断]" });
       continue;
     }

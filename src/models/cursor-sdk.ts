@@ -339,8 +339,8 @@ export function cursorSdk(o: CursorSdkOptions): AgentBackend {
       }
       let agent: any;
       let resumed = false;
+      // 续接/创建/提交/等待开始这类常规握手不再发 status 进度（界面底部状态行只留转圈+计时，嫌吵）；会话策略变化（连用超限/工具集变化/旧会话不可用）与断线重连仍提示
       if (known) {
-        onProgress?.("沿用上一轮的 Cursor 会话（它记得读过的文件）…", "status");
         try {
           agent = await withTimeout(mod.Agent.resume(known, agentOpts), CONNECT_TIMEOUT_MS, "续接 Cursor 会话");
           resumed = true;
@@ -352,7 +352,6 @@ export function cursorSdk(o: CursorSdkOptions): AgentBackend {
         }
       }
       if (!agent) {
-        onProgress?.(`正在创建 Cursor Agent（模型 ${o.model ?? "composer-2.5"}）…`, "status");
         try {
           agent = await withTimeout(mod.Agent.create(agentOpts), CONNECT_TIMEOUT_MS, "创建 Cursor 会话");
         } catch (e) {
@@ -360,7 +359,6 @@ export function cursorSdk(o: CursorSdkOptions): AgentBackend {
         }
       }
       if (keyId && agent.agentId) sessionSet(keyId, String(agent.agentId), file, sig);
-      onProgress?.("已创建，正在提交任务…", "status");
       // 中断监听要在 send 之前就挂上：创建 / 提交任务期间点停止，不能等到 run 出来才响应
       let run: any;
       const onAbort = () => void run?.cancel?.();
@@ -390,7 +388,6 @@ export function cursorSdk(o: CursorSdkOptions): AgentBackend {
           }
         }
         if (signal.aborted) onAbort(); // send 返回前已经被中断：补一次取消
-        onProgress?.("任务已提交，等待 Cursor 开始处理…", "status");
         const textMerge = new StreamMerge();
         const thinkMerge = new StreamMerge();
         try {
@@ -512,8 +509,13 @@ const clip = (v: unknown, n: number, tool?: string): string => {
     s = String(v);
   }
   s = s.replace(/\s+/g, " ").trim();
-  // 提问工具（自带 ask_user / 外部 MCP 的 ask_user）：问题和回答要完整显示在对话里当记录，放宽截断
-  if (/ask_user/.test(tool ?? "") || /"answered"\s*:\s*(?:true|false)/.test(s) || (tool === "mcp" && /ask_user/.test(s))) n = Math.max(n, 8000);
+  // 提问工具（自带 ask_user / 外部 MCP 的 ask_user）：问题和回答要完整显示在对话里当记录，放宽截断。
+  // 在去转义后的文本上判断：MCP 包裹层会把结果再 JSON 转义一层（\"answered\":），
+  // 直接在原文上匹配 "answered": 会因关引号被转义而漏判、按 600 截掉第二条以后的回答
+  // （2026-12-31 实证：两问答完卡片只显示第一条）。上限按回答构造的上界放宽（问题≤500 字×6、
+  // 自定义文本≤2000 字×6，转义后膨胀再留余量），而不是拍一个中间数。
+  const plain = s.includes('\\"') ? s.replace(/\\"/g, '"') : s;
+  if (/ask_user/.test(tool ?? "") || /"answered"\s*:\s*(?:true|false)/.test(plain) || (tool === "mcp" && /ask_user/.test(plain))) n = Math.max(n, 60000);
   return s.length > n ? s.slice(0, n) + "…" : s;
 };
 

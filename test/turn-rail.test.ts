@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { activeIndex, fmtClock, fmtDayLabel, groupRailItems, isAutoTurnText, plainSnippet, railBuckets, railItems, type RailItem, type RailTurn } from "../desktop/renderer/src/lib/turnRail";
+import { activeIndex, fmtClock, fmtDayLabel, groupRailItems, plainSnippet, railBuckets, railItems, type RailItem, type RailTurn } from "../desktop/renderer/src/lib/turnRail";
 
 const u = (id: string, text: string): RailTurn => ({ id, role: "user", text });
 const a = (id: string, text: string, status: string = "done"): RailTurn => ({ id, role: "assistant", text, status });
@@ -22,12 +22,9 @@ describe("提问导航", () => {
     const sys: RailTurn = { id: "s1", role: "user", text: "系统补答：上一条只同步了产物，还没回答你的问题，这条在对话里补上。", auto: true };
     const items = railItems([u("1", "真问题"), a("2", "答"), sys, a("3", "补答")]);
     expect(items.map(i => i.ask)).toEqual(["真问题"]);
-    // 旧版没有 auto 标记的补答原句也认得出来
-    expect(isAutoTurnText("刚才那条光同步产物了，你的问题还没在对话里回答，这条补上——请只在对话里逐条回答，不要输出完整产物正文。")).toBe(true);
-    expect(isAutoTurnText("（系统自动追问）上一条回复只给了产物全文……")).toBe(true);
-    expect(isAutoTurnText("真问题？")).toBe(false);
+    // 旧版无 auto 标记的补答原句兼容层已删（存量核查为 0）：无标记就按真提问算，只有 auto 标记才排除
     const legacy = railItems([u("1", "真问题"), a("2", "答"), u("3", "刚才那条光同步产物了，你的问题还没在对话里回答，这条补上——"), a("4", "补答")]);
-    expect(legacy.map(i => i.ask)).toEqual(["真问题"]);
+    expect(legacy.map(i => i.ask)).toHaveLength(2);
   });
 
   it("条目带时间和较完整原文：用户轮时间优先，没有就用回答轮的", () => {

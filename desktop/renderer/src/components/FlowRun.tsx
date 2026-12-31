@@ -187,7 +187,10 @@ export const ProcessSteps = memo(function ProcessSteps({ events, times, startedA
 
 export function FlowLive({ events, times, startedAt }: { events: HarnessEvent[]; times?: number[]; startedAt?: number }) {
   const now = useNow(true);
-  const { text, since, detail } = liveStatus(events, times, startedAt);
+  const { text, since, detail, toolRunning } = liveStatus(events, times, startedAt);
+  // 工具在跑且已逾 2 分钟没有新输出：给用户一个明确信息——长命令静默正常、卡住时怎么办。
+  // 只提示不自动处置：自动杀进程续跑要按命令幂等性分级（非幂等命令杀了重跑可能重复执行），不在界面层猜。
+  const longWait = !!toolRunning && since !== undefined && now - since > 120_000;
   return (
     <>
       <span className="spinner" />
@@ -197,6 +200,11 @@ export function FlowLive({ events, times, startedAt }: { events: HarnessEvent[];
           {since ? ` · ${sec(now - since)}` : ""}
         </b>
         {detail && <span className="flow-ai-detail mono">{detail}</span>}
+        {longWait && (
+          <span className="flow-ai-hint">
+            已运行 {sec(now - since!)} 还没有新输出：编译/测试等长任务静默是正常的；若怀疑卡住，可展开「工作过程」看最后输出，或点停止后发「继续」让它自检接着做。
+          </span>
+        )}
       </span>
     </>
   );

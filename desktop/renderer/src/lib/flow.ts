@@ -359,8 +359,8 @@ export function briefSegs(segs: FlowSeg[], running: boolean, max = 160): FlowSeg
 const TOOL_LABEL: Record<string, string> = { run_command: "shell", read_file: "read", write_file: "write", edit_file: "edit", list_dir: "ls", grep: "grep", glob: "glob", git_read: "git", git_write: "git", read_tool_output: "read", use_skill: "skill", ask_user: "ask", http_request: "http" };
 export const toolLabel = (n: string) => TOOL_LABEL[n] ?? n;
 
-/** 运行中的状态行：正在做什么 · 距上一次动静多久（如「正在分析 shell 的结果 · 8s」）；正在跑工具时把命令预览也带出来 */
-export function liveStatus(events: HarnessEvent[], times: number[] | undefined, startedAt: number | undefined): { text: string; since: number | undefined; detail?: string } {
+/** 运行中的状态行：正在做什么 · 距上一次动静多久（如「正在分析 shell 的结果 · 8s」）；正在跑工具时把命令预览也带出来（toolRunning 供界面在久等时给提示） */
+export function liveStatus(events: HarnessEvent[], times: number[] | undefined, startedAt: number | undefined): { text: string; since: number | undefined; detail?: string; toolRunning?: boolean } {
   const segs = buildFlow(events, times, startedAt ?? 0);
   const last = segs.at(-1);
   const it = last?.items.at(-1);
@@ -374,7 +374,7 @@ export function liveStatus(events: HarnessEvent[], times: number[] | undefined, 
   if (it.kind === "tool") {
     if (it.status === "running") {
       const arg = toolArgLine(it.name, it.arg ?? "");
-      return { text: `正在执行 ${toolLabel(it.name)}`, since, ...(arg ? { detail: arg } : {}) };
+      return { text: `正在执行 ${toolLabel(it.name)}`, since, toolRunning: true, ...(arg ? { detail: arg } : {}) };
     }
     return { text: `正在分析 ${toolLabel(it.name)} 的结果`, since };
   }

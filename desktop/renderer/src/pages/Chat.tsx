@@ -26,7 +26,6 @@ import { FlowLive, FlowTranscript, ProcessSteps } from "../components/FlowRun";
 import { ConvoAi, ConvoUser } from "../components/Convo";
 import { useAtBottom, useStickBottom } from "../lib/useStickBottom";
 import { JumpToBottom, TurnRail } from "../components/TurnRail";
-import { isAutoTurnText } from "../lib/turnRail";
 import { ChangesCard } from "../components/ChangesCard";
 import { SessionContextDialog } from "../components/SessionContext";
 
@@ -56,7 +55,7 @@ export function Chat({ state, store, onChanged, prefill }: { state: AppState; st
     typeAt.current = 0;
     requestAnimationFrame(() => {
       const raf = performance.now() - t0;
-      if (ms > 16 || raf > 40) void api.perfLog("chat-input", Math.round(ms), { raf: Math.round(raf), turns: turns.length, chars: input.length }).catch(() => {});
+      if (ms > 16 || raf > 40) void api.perfLog("chat-input", Math.round(ms), { raf: Math.round(raf), turns: turns.length, chars: input.length }).catch(() => {}); // 埋点失败不能打断输入
     });
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [input]);
@@ -370,7 +369,7 @@ const ChatTurns = memo(function ChatTurns({
       )}
       {list.map(t =>
         t.role === "user" ? (
-          <UserMsg key={t.id} id={t.id} text={t.text} images={t.images} pastes={t.pastes} auto={t.auto || isAutoTurnText(t.text)} />
+          <UserMsg key={t.id} id={t.id} text={t.text} images={t.images} pastes={t.pastes} auto={t.auto} />
         ) : (
           <AssistantMsg key={t.id} t={t} onRetry={t.id === lastId ? onRetry : undefined} />
         ),
@@ -396,6 +395,8 @@ export const AssistantMsg = memo(function AssistantMsg({ t, onRunSql, onRetry }:
   const view = useMemo(() => buildRunView(t.events, t.times?.length === t.events.length && t.startedAt ? [t.startedAt, ...t.times] : undefined), [t.events, t.times, t.startedAt]);
   const running = t.status === "running";
   const failed = t.status === "error" || t.status === "aborted";
+  // 正文里已渲染「工作过程」的时间线（运行中无正文 / 失败有事件）时，页脚不再重复一个内容相同的「查看过程」把状态行夹在中间
+  const transcriptShown = (running && !t.text) || (failed && t.events.length > 0);
   const times = t.times?.length === t.events.length ? t.times : undefined;
   const status =
     t.status === "running"
@@ -415,7 +416,7 @@ export const AssistantMsg = memo(function AssistantMsg({ t, onRunSql, onRetry }:
         footer={
           t.events.length ? (
             <div className="msg-a-foot">
-              <ProcessSteps events={t.events} times={times} startedAt={t.startedAt} running={running} />
+              {!transcriptShown && <ProcessSteps events={t.events} times={times} startedAt={t.startedAt} running={running} />}
               {t.traceFile && (
                 <a className="link" onClick={() => void api.openPath(t.traceFile!)}>
                   trace

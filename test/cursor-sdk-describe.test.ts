@@ -35,6 +35,24 @@ describe("describeMessage：工具调用要带上参数", () => {
     expect(b[0][0]).not.toContain("…");
   });
 
+  it("MCP 包裹的 ask_user 结果（转义层）不按 600 截断：第二条回答不能丢", () => {
+    // 2026-12-31 实证：结果被 MCP 包了一层 JSON 转义（\"answered\":），clip 在原文上匹配 "answered": 漏判，
+    // 按 600 截断把第二条自定义回答切掉，记录卡只显示第一条
+    const inner = JSON.stringify({
+      answered: true,
+      answers: [
+        { question: "全链路标准先从哪章返工？" + "补".repeat(120), picked: ["按00顺序逐章返工"], answer: "按00顺序逐章返工" },
+        { question: "全链路追到哪一层为止？" + "补".repeat(120), picked: ["一直追到最终源头"], text: "需要知道整体链路，因为花果是中间服务，业务逻辑不是很详细，需要全链路", answer: "一直追到最终源头；需要知道整体链路，因为花果是中间服务，业务逻辑不是很详细，需要全链路" },
+      ],
+    });
+    const result = { status: "success", value: { content: [{ text: { text: inner } }] } };
+    const out = describeMessage({ type: "tool_call", call_id: "k2", name: "mcp", status: "completed", result }, new Set());
+    const line = out.map(x => x[0]).find(x => x.includes("✓")) ?? "";
+    expect(line).toContain("一直追到最终源头");
+    expect(line).toContain("需要知道整体链路，因为花果是中间服务");
+    expect(line).not.toContain("…");
+  });
+
   it("没有 seen 时（旧调用方式）行为不崩", () => {
     expect(describeMessage({ type: "tool_call", name: "shell", status: "error", result: "boom" }).map(x => x[1])).toEqual(["error"]);
   });

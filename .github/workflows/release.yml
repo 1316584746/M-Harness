@@ -74,21 +74,37 @@ jobs:
 
       - run: npm ci
 
-      # 打包冒烟门禁（AGENTS.md 不变式：单测绿 ≠ 完成）：真 Electron 界面流程验证，只在 Windows 腿跑
-      # （用户平台、已在真机验证可跑）；红了本格失败、needs 链拦下发布。mac/linux 无头环境不强行。
+      # 打包冒烟门禁（AGENTS.md 不变式：单测绿 ≠ 完成）：真 Electron 界面流程验证，三平台腿都跑。
+      # Windows / Linux 是硬门禁（红了本格失败、needs 链拦下发布）；mac 腿先观察一轮——该格本就
+      # 常排不上构建机（job 级 continue-on-error），冒烟步骤再标 continue-on-error 只标红不拦截，
+      # 首绿后去掉步骤级 continue-on-error 转硬门禁（改法见 AGENTS.md「当前差距审计」）。
       # npm 安装不再自动跑 electron 的 postinstall（其 package.json 无 scripts），全新 npm ci 后
       # node_modules/electron/dist 里没有二进制，冒烟直 spawn 必 ENOENT
       # （2026-12-31 v0.2.98 首跑实证；本地 dist 是旧存量一直没暴露）。冒烟前显式补下载。
       - name: 补齐 Electron 二进制（冒烟前置）
-        if: matrix.name == 'win'
         run: node ./node_modules/electron/install.js
 
       - name: 桌面构建（冒烟前置）
-        if: matrix.name == 'win'
         run: npm run desktop:build
 
-      - name: 打包冒烟
+      # Linux runner 无显示：xvfb 虚拟显示 + 1920x1080 大视口（避免窄窗夹紧类误报，口径同 Windows 腿的 Emulation 固定视口）
+      - name: 安装 xvfb（Linux 冒烟前置）
+        if: matrix.name == 'linux'
+        run: sudo apt-get update && sudo apt-get install -y xvfb
+
+      - name: 打包冒烟（Windows）
         if: matrix.name == 'win'
+        run: npm run desktop:smoke
+
+      - name: 打包冒烟（Linux）
+        if: matrix.name == 'linux'
+        timeout-minutes: 20
+        run: xvfb-run -a -s "-screen 0 1920x1080x24" npm run desktop:smoke
+
+      - name: 打包冒烟（macOS · 首轮观察）
+        if: matrix.name == 'mac'
+        continue-on-error: true
+        timeout-minutes: 20
         run: npm run desktop:smoke
 
       # bundle-cli 会下载当前平台的 lark-cli / meegle / dws，所以每个平台要在自己的机器上打

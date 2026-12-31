@@ -46,7 +46,7 @@ export function PluginSettings({ state, onChanged, market, loading, reload, pkg 
   const [pkgUrl, setPkgUrl] = useState("");
   const [devOpen, setDevOpen] = useState(false);
   const fileRef = useRef<HTMLInputElement>(null);
-  const loadRepos = useCallback(() => void api.pluginRepos().then(setRepos).catch(() => {}), []);
+  const loadRepos = useCallback(() => void api.pluginRepos().then(setRepos).catch(() => {}), []); // 失败不阻塞界面：显示空态/旧数据，下次刷新重试
   useEffect(loadRepos, [loadRepos]);
   const countOf = (name: string) => (market?.entries ?? []).filter(e => e.source === name).length;
   const repoAct = async (p: Promise<{ ok: boolean; error?: string }>) => {

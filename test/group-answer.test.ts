@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { approvalWaitExtra, asksQuestion, artifactBlock, chatAnswer, chatStepIntent, groupStepIntent, isApprovalToApply, isPlainQuestion, isProductRevision, isPureProductReply, latestProductsFromTurns, productBody, productDisplayRound, productRevisionExtra, questionHoldExtra, resolveMentionedProduct, resolveProductRevision, stepKeyInfo, waitsForApproval } from "../desktop/renderer/src/lib/taskArtifacts";
+import { approvalWaitExtra, asksQuestion, artifactBlock, chatAnswer, chatStepIntent, groupStepIntent, hasProductEditIntent, isApprovalToApply, isPlainQuestion, isProductRevision, isPureProductReply, latestProductsFromTurns, productBody, productDisplayRound, productRevisionExtra, questionHoldExtra, resolveMentionedProduct, resolveProductRevision, stepKeyInfo, waitsForApproval } from "../desktop/renderer/src/lib/taskArtifacts";
 import { groupSystem, type TaskGroupBinding } from "../src/channels/group-task";
 import { GROUP_ANSWER_GUIDE, unboundGroupRules } from "../src/prompt/group";
 
@@ -133,6 +133,18 @@ describe("哪些话算「改产物」（才同步左侧）", () => {
     expect(approvalWaitExtra("方案设计")).toContain("不要调用提问工具");
   });
 
+  it("否定作用域的改法词不算改稿：明说不要把某处改掉时绝不往反方向改产物", () => {
+    expect(isProductRevision("不要把65天改成62天", "方案设计")).toBe(false);
+    expect(isProductRevision("别把第三节改短", "方案设计")).toBe(false);
+    expect(isProductRevision("不用把接口清单补上", "方案设计")).toBe(false);
+    expect(isProductRevision("千万别把方案里的支付流程删了", "方案设计")).toBe(false);
+    expect(hasProductEditIntent("不要把65天改成62天", "方案设计")).toBe(false);
+    expect(isPlainQuestion("不要把65天改成62天，对吗？")).toBe(true);
+    // 正向口令对照组照常认；「别把字段改错了」管的是「错」、不在否定守卫内
+    expect(isProductRevision("把65天改成62天", "方案设计")).toBe(true);
+    expect(hasProductEditIntent("别把字段改错了", "方案设计")).toBe(false);
+  });
+
   it("联调/提测的关键结果留对话：MR 链接和部署环境从回复或工具结果里捞出来", () => {
     const reply = "# 联调\n| 仓 | MR |\n| wk-crm | [MR](https://gitlab.wukongedu.net/x/-/merge_requests/123) |\n部署环境：测试环境 https://test.example.com 已更新。\n其余正文略。";
     const got = stepKeyInfo({ id: "dev", name: "联调" }, reply);
@@ -219,6 +231,18 @@ describe("哪些话算「改产物」（才同步左侧）", () => {
     expect(isPlainQuestion("通过，写入文档")).toBe(false);
     expect(isPlainQuestion("按新方案重新输出一遍")).toBe(false);
     expect(isPlainQuestion("")).toBe(false);
+  });
+
+  it("isPlainQuestion 的「把…」动词表与 hasProductEditIntent 对齐：改短/改长/重写/补充问句不是纯提问", () => {
+    // 探针复现：这四个词原来不在 isPlainQuestion 的表里，带问句时被误判纯提问（弹窗补充指令会只回答不重跑）
+    expect(isPlainQuestion("把第三节改短一点，可以吗？")).toBe(false);
+    expect(isPlainQuestion("把第三节改长一点，对吗？")).toBe(false);
+    expect(isPlainQuestion("把第三节重写一遍，可以吗？")).toBe(false);
+    expect(isPlainQuestion("把第三节补充一下，对吗？")).toBe(false);
+    expect(hasProductEditIntent("把第三节改短一点，可以吗？", "方案设计")).toBe(true);
+    // 否定守卫先判、对照组不变：明说别这样改的问句仍是纯提问；没「把」的可行性问句仍是纯提问
+    expect(isPlainQuestion("不要把第三节改短，对吗？")).toBe(true);
+    expect(isPlainQuestion("第三节能改短一点吗？")).toBe(true);
   });
 
   it("群里让按对方结论改方案 → 绑到「方案设计」产物", () => {

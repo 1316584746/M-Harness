@@ -221,7 +221,7 @@ export class AutomationEngine {
     if (this.queued.has(id) || this.active.has(id)) return this.chain;
     this.queued.add(id);
     this.notify();
-    this.chain = this.chain.then(() => this.execute(id, manual)).catch(() => {});
+    this.chain = this.chain.then(() => this.execute(id, manual)).catch(() => {}); // 队列链必须保活：本项错误已在内部处理/落记录，吞掉让下一项还能跑
     return this.chain;
   }
 

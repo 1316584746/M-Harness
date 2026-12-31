@@ -1,4 +1,5 @@
-import { ACTION_FILES, builtinPrompt, fillVars, withShared, type PromptVars } from "./actionPrompts";
+import { parseContinue } from "../../../../src/prompt/continue";
+import { ACTION_ATTACH, ACTION_FILES, builtinPrompt, fillVars, withShared, type PromptVars } from "./actionPrompts";
 export interface ActionItem {
   id: string;
   name: string;
@@ -30,17 +31,23 @@ export interface BuiltinStep {
   readOnly?: boolean;
   /** 没有关联仓库不能跑（见 blockedSteps） */
   requiresRepo?: boolean;
+  /** 附带「服务识别方法」（值来自 ACTION_ATTACH 标记，见 actionPrompts.ts） */
+  attachServices?: boolean;
+  /** 附完整阿里巴巴 Java 开发手册（值来自 ACTION_ATTACH 标记） */
+  attachAlibaba?: boolean;
+  /** 推进时带上游哪几步的产物（值来自 ACTION_ATTACH 标记，见 upstream.ts） */
+  upstream?: readonly string[];
 }
 
 /** 通用的几步：软件自带（可以隐藏、调顺序，不能删）。提示词来自 src/prompts/*.md */
 export const BUILTIN_STEPS: BuiltinStep[] = [
-  { id: "analysis", slug: "analysis", name: "业务分析", description: "读飞书需求 / PRD 对照代码仓库，做业务分析（不改代码）", prompt: builtinPrompt("analysis"), file: "action-analysis.md", readOnly: true },
-  { id: "plan", slug: "plan", name: "方案设计", description: "读需求扫仓库，按团队模板出技术方案：整体流程、自动识别涉及的服务、业务边界、库表、接口和核心方法流程图（高亮改动）、变更、灰度、风险、配置（不改代码）", prompt: builtinPrompt("plan"), file: "action-plan.md", readOnly: true },
-  { id: "build", slug: "build", name: "进行开发", description: "按方案或指令改代码并自检", prompt: builtinPrompt("build"), file: "action-build.md" },
-  { id: "review", slug: "review", name: "代码CR", description: "换个视角对账、找问题（不改代码）", prompt: builtinPrompt("review"), file: "action-review.md", readOnly: true },
-  { id: "dev", slug: "dev", name: "联调", description: "有未提交改动先提交（提交前问你确认）→ 把开发分支合到 master 并推送，返回代码 MR", prompt: builtinPrompt("dev"), file: "action-dev.md", requiresRepo: true },
-  { id: "ship", slug: "ship", name: "提测", description: "有未提交改动先提交（提交前问你确认）→ 推分支并准备提测 MR（目标是测试分支）", prompt: builtinPrompt("ship"), file: "action-ship.md", requiresRepo: true },
-  { id: "release", slug: "release", name: "上线检查", description: "列出本次改动涉及服务要新增的配置：xxl-job、MQ、数据库字段、Nacos / 机器配置文件等（不改代码）", prompt: builtinPrompt("release"), file: "action-release.md", readOnly: true },
+  { id: "analysis", ...ACTION_ATTACH.analysis, slug: "analysis", name: "业务分析", description: "读飞书需求 / PRD 对照代码仓库，做业务分析（不改代码）", prompt: builtinPrompt("analysis"), file: "action-analysis.md", readOnly: true },
+  { id: "plan", ...ACTION_ATTACH.plan, slug: "plan", name: "方案设计", description: "读需求扫仓库，按团队模板出技术方案：整体流程、自动识别涉及的服务、业务边界、库表、接口和核心方法流程图（高亮改动）、变更、灰度、风险、配置（不改代码）", prompt: builtinPrompt("plan"), file: "action-plan.md", readOnly: true },
+  { id: "build", ...ACTION_ATTACH.build, slug: "build", name: "进行开发", description: "按方案或指令改代码并自检", prompt: builtinPrompt("build"), file: "action-build.md" },
+  { id: "review", ...ACTION_ATTACH.review, slug: "review", name: "代码CR", description: "换个视角对账、找问题（不改代码）", prompt: builtinPrompt("review"), file: "action-review.md", readOnly: true },
+  { id: "dev", ...ACTION_ATTACH.dev, slug: "dev", name: "联调", description: "有未提交改动先提交（提交前问你确认）→ 把开发分支合到 master 并推送，返回代码 MR", prompt: builtinPrompt("dev"), file: "action-dev.md", requiresRepo: true },
+  { id: "ship", ...ACTION_ATTACH.ship, slug: "ship", name: "提测", description: "有未提交改动先提交（提交前问你确认）→ 推分支并准备提测 MR（目标是测试分支）", prompt: builtinPrompt("ship"), file: "action-ship.md", requiresRepo: true },
+  { id: "release", ...ACTION_ATTACH.release, slug: "release", name: "上线检查", description: "列出本次改动涉及服务要新增的配置：xxl-job、MQ、数据库字段、Nacos / 机器配置文件等（不改代码）", prompt: builtinPrompt("release"), file: "action-release.md", readOnly: true },
 ];
 
 /** 只读步 id 集：认 BUILTIN_STEPS 的 readOnly 标记（任务页懒建工作区用），新增只读步只改标记一处 */
@@ -132,13 +139,23 @@ export function flowSteps(cfg: Cfg): FlowSlot[] {
   return out;
 }
 
-/** 流程条/落点共用的归一化轮次：带步轮有 stepId；无标记轮靠 continuationOk 判定能否归属为失败步的续跑 */
+/**
+ * 无标记轮的续跑归属资格（单一口径）：只有「明确续跑」文本（继续 / 接着做 / go on…，口径同发送时的 parseContinue）
+ * 且不是系统补答、不是群记录、不是只给建议（pendingStep）轮，才认领给最近失败步。
+ * 普通自由对话（哪怕花式续写）不认领——失败节点保持红，直到用户明确续跑（发送时绑步）或点该步重跑，
+ * 杜绝无关闲聊把失败节点「救」绿。带步轮在发送时已绑定，不走这条。
+ */
+export function continuationOkOf(text: string, flags: { auto?: boolean; pendingStep?: unknown; groupTagged?: boolean }): boolean {
+  return !flags.auto && !flags.pendingStep && !flags.groupTagged && parseContinue(text) !== undefined;
+}
+
+/** 流程条/落点共用的归一化轮次：带步轮有 stepId；无标记轮靠 continuationOk（见 continuationOkOf）判定能否归属为失败步的续跑 */
 export interface SlotRoundLike {
   stepId?: string;
   stepName?: string;
   /** 该轮 AI 状态：done / running / error / aborted 等 */
   status?: string;
-  /** 无标记轮的续跑归属资格：系统补答、群记录、只给建议（pendingStep）轮为 false */
+  /** 无标记轮的续跑归属资格：明确续跑文本且非系统补答/群记录/只给建议轮（continuationOkOf 判定） */
   continuationOk?: boolean;
 }
 
@@ -163,7 +180,8 @@ export interface SlotState {
  */
 /**
  * 流程条节点状态的单一事实来源：带步轮按槽位取最新一轮；一步失败后、下一轮带步运行之前出现的无标记轮次
- * （输入框续跑，continuationOk 为真、状态 done/running）归属到这一步合算——它跑完/跑起来，这步节点就不再是红的。
+ * 里只有明确续跑（continuationOkOf 为真、状态 done/running）归属到这一步合算——它跑完/跑起来，这步节点就不再是红的；
+ * 普通自由对话不归属，失败节点保持红（防闲聊洗绿）。
  * 任务页流程条与默认落点（landingStepName）共用这份计算，不许再各算一份（曾出现流程条亮绿、落点却停在旧步的不一致）。
  */
 export function computeSlotStates(slots: FlowSlot[], rounds: SlotRoundLike[]): { states: SlotState[]; runningId?: string; lastExecutedId?: string } {

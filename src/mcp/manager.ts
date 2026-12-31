@@ -189,7 +189,7 @@ export class McpManager {
     const c = e.client;
     e.client = undefined;
     e.tools = [];
-    if (c) await c.close().catch(() => {});
+    if (c) await c.close().catch(() => {}); // 清理失败不能盖掉原始错误（不变式 4）
   }
 
   private async connect(name: string, e: Entry): Promise<void> {
@@ -253,13 +253,13 @@ export class McpManager {
         await first.connect(new StreamableHTTPClientTransport(url, opts));
         return first;
       } catch (err) {
-        await first.close().catch(() => {});
+        await first.close().catch(() => {}); // 清理失败不能盖掉原始错误（不变式 4）
         const second = mk();
         try {
           await second.connect(new SSEClientTransport(url, opts));
           return second;
         } catch {
-          await second.close().catch(() => {});
+          await second.close().catch(() => {}); // 清理失败不能盖掉原始错误（不变式 4）
           throw err;
         }
       }

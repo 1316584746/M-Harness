@@ -49,6 +49,18 @@ describe("会话存档瘦身", () => {
     expect(slimEvents(events, false)).toHaveLength(2);
   });
 
+  it("tool_result 超长存档截断，但 ask_user 的回答不截（问答记录要完整回显）", () => {
+    const long = "答".repeat(20_000);
+    const events: HarnessEvent[] = [
+      { type: "tool_result", step: 1, name: "read_file", output: long, ms: 1 },
+      { type: "tool_result", step: 2, name: "ask_user", output: long, ms: 1 },
+    ];
+    const slimmed = slimEvents(events, false);
+    const byName = (n: string) => slimmed.find(e => e.type === "tool_result" && e.name === n) as Extract<HarnessEvent, { type: "tool_result" }> | undefined;
+    expect(byName("read_file")?.output.length).toBeLessThan(long.length);
+    expect(byName("ask_user")?.output).toBe(long);
+  });
+
   it("slim 会话时压 history.reasoning", () => {
     const ss = [
       {

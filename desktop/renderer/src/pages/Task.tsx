@@ -33,9 +33,8 @@ import { usePasteText } from "../lib/pasteText";
 import { useAtBottom, useStickBottom } from "../lib/useStickBottom";
 import { parseGroupTag } from "../../../../src/channels/group-task";
 import { isRunning, type ChatStore, type StepRef, type Turn } from "../lib/chatStore";
-import { blockedSteps, branchNote, composeStep, computeSlotStates, flowSteps, landingStepName, READ_ONLY_STEP_IDS, visibleSteps, type SlotRoundLike } from "../lib/actionSteps";
+import { blockedSteps, branchNote, composeStep, computeSlotStates, continuationOkOf, flowSteps, landingStepName, READ_ONLY_STEP_IDS, visibleSteps, type SlotRoundLike } from "../lib/actionSteps";
 import { answerFirstExtra, approvalWaitExtra, asksQuestion, chatAnswer, chatStepIntent, hasProductEditIntent, isApprovalToApply, isPlainQuestion, isProductRevision, isPureProductReply, latestProductsFromTurns, productBody, productDisplayRound, productRevisionExtra, questionHoldExtra, resolveMentionedProduct, resolveProductRevision, stepKeyInfo, waitsForApproval } from "../lib/taskArtifacts";
-import { isAutoTurnText } from "../lib/turnRail";
 import { parseContinue } from "../../../../src/prompt/continue";
 import { verifyAdvance } from "../lib/advance";
 import { ChangesCard } from "../components/ChangesCard";
@@ -246,7 +245,7 @@ export function TaskPage({
       .then(r => {
         if (r.ok) tasks.update(task.id, { testerNotifiedTurn: last.user.id });
       })
-      .catch(() => {});
+      .catch(() => {}); // 失败不阻塞界面：显示空态/旧数据，下次刷新重试
   }, [rounds, task.id, task.groupId, task.chatId, task.projectKey, task.itemId, task.testerNotifiedTurn, tasks]);
   // 右侧「提问导航」（和对话页同一套）：每一问一根短线，悬停看摘要、点击跳过去；步骤轮显示「执行 / 继续」而不是整段提示词
   const railTurns = useMemo(() => {
@@ -279,14 +278,14 @@ export function TaskPage({
   const selRound = rounds.find(r => r.n === sel && r.user.step);
   // 进入任务默认停在流程当前节点（见 landingStepName：正在跑的 > 黄点当前步 > 最远已完成步 > 最近执行步）；
   // 一个动作都没跑过时，左边什么产物都没有
-  // 流程条与落点共用的轮次归一化（单一口径）：带步轮带 stepId；无标记轮的 continuationOk 按既有口径排除系统补答/群记录/只给建议轮
+  // 流程条与落点共用的轮次归一化（单一口径）：带步轮带 stepId；无标记轮只认明确续跑（continuationOkOf，防闲聊把失败节点洗绿）
   const slotRounds = useMemo<SlotRoundLike[]>(
     () =>
       rounds.map(r => ({
         stepId: r.user.step?.id,
         stepName: r.user.step?.name,
         status: r.ai?.status,
-        continuationOk: !(r.user.auto || isAutoTurnText(r.user.text) || r.user.pendingStep || parseGroupTag(r.user.text)),
+        continuationOk: continuationOkOf(r.user.text, { auto: r.user.auto, pendingStep: r.user.pendingStep, groupTagged: !!parseGroupTag(r.user.text) }),
       })),
     [rounds],
   );
@@ -413,7 +412,7 @@ export function TaskPage({
     void api
       .dataDirGet()
       .then(v => setDataHome(v?.current ?? ""))
-      .catch(() => {});
+      .catch(() => {}); // 失败不阻塞界面：显示空态/旧数据，下次刷新重试
   }, []);
   const bar = useRef<HTMLDivElement>(null);
   useEffect(() => {
@@ -596,7 +595,7 @@ export function TaskPage({
     typeAt.current = 0;
     requestAnimationFrame(() => {
       const raf = performance.now() - t0;
-      if (ms > 16 || raf > 40) void api.perfLog("task-input", Math.round(ms), { raf: Math.round(raf), rounds: rounds.length, chars: input.length }).catch(() => {});
+      if (ms > 16 || raf > 40) void api.perfLog("task-input", Math.round(ms), { raf: Math.round(raf), rounds: rounds.length, chars: input.length }).catch(() => {}); // 埋点失败不能打断输入
     });
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [input]);
@@ -1079,7 +1078,7 @@ export function TaskPage({
         const v = r.ai ? cachedRunView(r.ai.events, r.ai.times?.length === r.ai.events.length ? r.ai.times : undefined) : null;
         const st = r.ai?.status;
         const grp = parseGroupTag(r.user.text); // 飞书群里 @ 机器人问的：标出是谁问的
-        const autoTurn = !!r.user.auto || isAutoTurnText(r.user.text); // 系统自动补答：不挂用户名（旧版存下来的按原句认）
+        const autoTurn = !!r.user.auto; // 系统自动补答：不挂用户名
         return (
           <div key={r.n} className="flow-round" data-testid="flow-round" data-turn={r.user.id}>
             <ConvoUser

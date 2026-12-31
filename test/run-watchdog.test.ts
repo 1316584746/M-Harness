@@ -97,10 +97,18 @@ describe("运行路径兜底定时器不再用 unref", () => {
     expect(s).toContain('lastSettle.current.set(sid, "error")');
   });
 
-  it("打包冒烟是发版硬门禁（Windows 腿先 desktop:build 再 desktop:smoke）", () => {
+  it("打包冒烟是发版硬门禁（三平台腿都先 desktop:build 再 desktop:smoke，Linux 走 xvfb）", () => {
     const y = read(".github/workflows/release.yml");
     expect(y).toContain("desktop:build");
     expect(y).toContain("desktop:smoke");
+    // 不许退回只在 Windows 腿跑：三平台各一格冒烟步骤，Linux 必须 xvfb-run（无头 runner 没显示）
+    expect(y).toContain("matrix.name == 'linux'");
+    expect(y).toContain("matrix.name == 'mac'");
+    expect(y).toContain("xvfb-run");
+    // mac 是首轮观察步（步骤级 continue-on-error），Windows/Linux 不许带步骤级放行：红了必须拦发布
+    expect(y).toContain("打包冒烟（macOS · 首轮观察）");
+    expect(y).not.toContain("打包冒烟（Windows）\n        continue-on-error");
+    expect(y).not.toContain("打包冒烟（Linux）\n        continue-on-error");
   });
 
   it("状态文件走统一原子写（core/atomic-file），步骤 id 名单不许再手抄第二份", () => {
