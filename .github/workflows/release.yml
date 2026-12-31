@@ -76,6 +76,13 @@ jobs:
 
       # 打包冒烟门禁（AGENTS.md 不变式：单测绿 ≠ 完成）：真 Electron 界面流程验证，只在 Windows 腿跑
       # （用户平台、已在真机验证可跑）；红了本格失败、needs 链拦下发布。mac/linux 无头环境不强行。
+      # npm 安装不再自动跑 electron 的 postinstall（其 package.json 无 scripts），全新 npm ci 后
+      # node_modules/electron/dist 里没有二进制，冒烟直 spawn 必 ENOENT
+      # （2026-12-31 v0.2.98 首跑实证；本地 dist 是旧存量一直没暴露）。冒烟前显式补下载。
+      - name: 补齐 Electron 二进制（冒烟前置）
+        if: matrix.name == 'win'
+        run: node ./node_modules/electron/install.js
+
       - name: 桌面构建（冒烟前置）
         if: matrix.name == 'win'
         run: npm run desktop:build

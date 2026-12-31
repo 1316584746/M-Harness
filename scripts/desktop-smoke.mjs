@@ -168,6 +168,10 @@ const child = spawn(electron, [root, "--disable-renderer-backgrounding", "--disa
 let log = "";
 child.stdout.on("data", d => (log += d));
 child.stderr.on("data", d => (log += d));
+child.on("error", e => {
+  console.error(`FAIL Electron 启动失败：${e.message}（多半是 electron 二进制没装：跑 node node_modules/electron/install.js 补下载）`);
+  process.exit(1);
+});
 
 const sleep = ms => new Promise(r => setTimeout(r, ms));
 async function pageWs() {
