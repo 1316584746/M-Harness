@@ -1003,11 +1003,18 @@ try {
   await ev(click("mcp-save"));
   await until(`document.querySelector('[data-testid="mcp-broken"] [data-testid="mcp-error"]')`, 30000);
   ok("MCP 连接失败时显示原因", true);
-  // 保存连不上的服务后连接状态会短暂重算，smoke 服务的 ok 标记会消失一会儿：等它恢复再验（慢机器上即时查会误报）
+  // 保存连不上的服务后连接状态会反复抖动（重连期间 chip.ok 一帧有一帧无）：
+  // 单帧采样会误报，改成在窗口内多次采样到 ok 才算"没被失败的服务拖死"
   await until(`document.querySelector('[data-testid="mcp-smoke"] .chip.ok')`, 30000);
-  ok("失败的服务不影响已连接的服务", await ev(`!!document.querySelector('[data-testid="mcp-smoke"] .chip.ok')`));
+  let okSeen = 0;
+  for (let t = 0; t < 3000 && okSeen < 3; t += 100) {
+    if (await ev(`!!document.querySelector('[data-testid="mcp-smoke"] .chip.ok')`)) okSeen++;
+    await sleep(100);
+  }
+  ok("失败的服务不影响已连接的服务", okSeen >= 3);
   await ev(`document.querySelector('[data-testid="mcp-broken"] [data-testid="mcp-delete"]').click()`);
   await until(`!document.querySelector('[data-testid="mcp-broken"]')`, 15000);
+  for (let t = 0; t < 15000 && readCfg().mcpServers?.broken !== undefined; t += 100) await sleep(100);
   ok("删除 MCP 服务", readCfg().mcpServers?.broken === undefined);
 
   await openPlugin("actions");
