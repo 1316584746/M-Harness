@@ -1012,12 +1012,12 @@ try {
     await sleep(100);
   }
   if (okSeen < 3) console.log("SMOKE_DIAG smoke-not-ready seen=" + okSeen + " card=" + JSON.stringify(String(await ev(`document.querySelector('[data-testid="mcp-smoke"]')?.innerText ?? "(no-card)"`)).slice(0, 200)) + " cfgSmoke=" + JSON.stringify(readCfg().mcpServers?.smoke ?? null));
-  ok("失败的服务不影响已连接的服务", okSeen >= 3);
+  ok(`失败的服务不影响已连接的服务（seen=${okSeen}）`, okSeen >= 3);
   await ev(`document.querySelector('[data-testid="mcp-broken"] [data-testid="mcp-delete"]').click()`);
   await until(`!document.querySelector('[data-testid="mcp-broken"]')`, 15000);
   for (let t = 0; t < 15000 && readCfg().mcpServers?.broken !== undefined; t += 100) await sleep(100);
   if (readCfg().mcpServers?.broken !== undefined) console.log("SMOKE_DIAG delete-lingers keys=" + Object.keys(readCfg().mcpServers ?? {}).join(",") + " card=" + JSON.stringify(String(await ev(`document.querySelector('[data-testid="mcp-broken"]')?.innerText ?? "(no-card)"`)).slice(0, 200)));
-  ok("删除 MCP 服务", readCfg().mcpServers?.broken === undefined);
+  ok(`删除 MCP 服务（keys=${Object.keys(readCfg().mcpServers ?? {}).join(",")}）`, readCfg().mcpServers?.broken === undefined);
 
   await openPlugin("actions");
   await until(`document.querySelector('[data-testid="action-add"]')`);
