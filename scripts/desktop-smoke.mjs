@@ -1003,9 +1003,11 @@ try {
   await ev(click("mcp-save"));
   await until(`document.querySelector('[data-testid="mcp-broken"] [data-testid="mcp-error"]')`, 30000);
   ok("MCP 连接失败时显示原因", true);
+  // 保存连不上的服务后连接状态会短暂重算，smoke 服务的 ok 标记会消失一会儿：等它恢复再验（慢机器上即时查会误报）
+  await until(`document.querySelector('[data-testid="mcp-smoke"] .chip.ok')`, 30000);
   ok("失败的服务不影响已连接的服务", await ev(`!!document.querySelector('[data-testid="mcp-smoke"] .chip.ok')`));
   await ev(`document.querySelector('[data-testid="mcp-broken"] [data-testid="mcp-delete"]').click()`);
-  await sleep(600);
+  await until(`!document.querySelector('[data-testid="mcp-broken"]')`, 15000);
   ok("删除 MCP 服务", readCfg().mcpServers?.broken === undefined);
 
   await openPlugin("actions");
